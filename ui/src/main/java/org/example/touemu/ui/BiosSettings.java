@@ -1,0 +1,116 @@
+package org.example.touemu.ui;
+
+import org.example.touemu.core.ConsoleType;
+
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Properties;
+
+final class BiosSettings {
+    private final Path home = Path.of(System.getProperty("user.home")).toAbsolutePath();
+    private final Path config = home.resolve(".emulador/config.properties");
+    private final Map<ConsoleType, Path> sessionDirectories = new EnumMap<>(ConsoleType.class);
+
+    BiosSettings(String directoryOverride) {
+        if (directoryOverride != null) {
+            Path directory = resolve(directoryOverride, Path.of("").toAbsolutePath());
+            sessionDirectories.put(ConsoleType.GBA, directory);
+            sessionDirectories.put(ConsoleType.GBC, directory);
+        }
+    }
+
+    synchronized Path pathFor(ConsoleType type) throws IOException {
+        Path sessionDirectory = sessionDirectories.get(type);
+        if (sessionDirectory != null) {
+            return findInDirectory(sessionDirectory, type);
+        }
+        String configured = readProperties().getProperty(key(type));
+        if (configured != null && !configured.isBlank()) {
+            return resolve(configured, config.getParent());
+        }
+        Path userPath = findInDirectory(config.getParent().resolve("bios"), type);
+        if (mayExist(userPath)) {
+            return userPath;
+        }
+        Path localPath = findInDirectory(Path.of("BIOS").toAbsolutePath(), type);
+        return mayExist(localPath) ? localPath : userPath;
+    }
+
+    private static Path findInDirectory(Path directory, ConsoleType type) {
+        Path archive = directory.resolve(switch (type) {
+            case GBA -> "gba_bios.zip";
+            case GBC -> "GBC Bios (gbc_bios.bin).zip";
+            case NES -> throw new IllegalArgumentException("O NES não usa BIOS.");
+        });
+        return mayExist(archive) ? archive : directory.resolve(defaultFilename(type));
+    }
+
+    private static boolean mayExist(Path path) {
+        return !Files.notExists(path);
+    }
+
+    synchronized void select(ConsoleType type, Path path) throws IOException {
+        Properties properties = readProperties();
+        properties.setProperty(key(type), path.toAbsolutePath().normalize().toString());
+
+        Files.createDirectories(config.getParent());
+        Path temporary = Files.createTempFile(config.getParent(), "config-", ".properties");
+        try {
+            try (var writer = Files.newBufferedWriter(temporary)) {
+                properties.store(writer, "TouEmu");
+            }
+            try {
+                Files.move(temporary, config, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, config, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+        sessionDirectories.remove(type);
+    }
+
+    private Properties readProperties() throws IOException {
+        Properties properties = new Properties();
+        try (var reader = Files.newBufferedReader(config)) {
+            properties.load(reader);
+        } catch (NoSuchFileException e) {
+            return properties;
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Configuração de BIOS inválida em " + config, e);
+        }
+        return properties;
+    }
+
+    private Path resolve(String value, Path base) {
+        if (value.equals("~")) {
+            return home;
+        }
+        if (value.startsWith("~/")) {
+            return Path.of(home + value.substring(1)).normalize();
+        }
+        return base.resolve(value).normalize();
+    }
+
+    private static String key(ConsoleType type) {
+        return switch (type) {
+            case GBA -> "bios.gba";
+            case GBC -> "bios.gbc";
+            case NES -> throw new IllegalArgumentException("O NES não usa BIOS.");
+        };
+    }
+
+    private static String defaultFilename(ConsoleType type) {
+        return switch (type) {
+            case GBA -> "gba_bios.bin";
+            case GBC -> "gbc_bios.bin";
+            case NES -> throw new IllegalArgumentException("O NES não usa BIOS.");
+        };
+    }
+}

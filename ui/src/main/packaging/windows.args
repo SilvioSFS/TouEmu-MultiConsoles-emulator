@@ -1,0 +1,7 @@
+--type exe
+--win-dir-chooser
+--win-menu
+--win-menu-group TouEmu
+--win-shortcut
+--win-shortcut-prompt
+--win-upgrade-uuid 383ca97a-4ee1-4eb5-ba5c-5c6ccb7d82c4

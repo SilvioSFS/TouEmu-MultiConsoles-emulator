@@ -1,0 +1,6 @@
+--type deb
+--linux-package-name touemu
+--linux-app-release 1
+--linux-app-category games
+--linux-menu-group Game
+--linux-shortcut
