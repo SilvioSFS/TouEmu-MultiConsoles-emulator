@@ -29,3 +29,5 @@ set_target_properties(touemu_mgba PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${native_resources}>"
 )
 configure_file("${mgba_SOURCE_DIR}/LICENSE" "${JAVA_OUTPUT}/META-INF/licenses/mGBA.txt" COPYONLY)
+
+include(binjnes.cmake)

@@ -13,7 +13,7 @@
 | Start | Enter | Start (7) | Botão 7 |
 | Select | Backspace | Back (6) | Botão 6 |
 
-Os números são índices a partir de zero em `InputBindings`. Em um controle genérico, a disposição física depende do dispositivo. Os botões L/R são ações de GBA. O módulo NES recebe o estado da entrada na interface, com emulação do cartucho ainda pendente.
+Os números são índices a partir de zero em `InputBindings`. Em um controle genérico, a disposição física depende do dispositivo. Os botões L/R são ações de GBA. O NES usa o mapeamento das demais ações no primeiro controle emulado.
 
 ## Reconfigurar e testar
 

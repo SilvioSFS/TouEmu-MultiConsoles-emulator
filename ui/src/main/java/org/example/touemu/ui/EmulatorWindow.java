@@ -1,5 +1,6 @@
 package org.example.touemu.ui;
 
+import org.example.touemu.core.Audio;
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
@@ -30,7 +31,6 @@ import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingWorker;
-import javax.swing.Timer;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
@@ -46,12 +46,9 @@ import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 
 final class EmulatorWindow extends JFrame {
-    private static final long NANOS_PER_SECOND = 1_000_000_000L;
-
     private final BiosSettings biosSettings;
     private final InputController controls;
     private final DisplayPanel display = new DisplayPanel(this::chooseRom);
@@ -66,12 +63,10 @@ final class EmulatorWindow extends JFrame {
     private final JCheckBoxMenuItem pause = new JCheckBoxMenuItem("Pausar");
     private final JMenuItem reset = new JMenuItem("Resetar");
     private final JFileChooser chooser = new JFileChooser();
-    private final Timer emulation = new Timer(4, event -> emulateFrame());
+    private final AudioOutput audioOutput = new AudioOutput(this::showAudioError);
+    private final AudioMenu audioMenu = new AudioMenu(audioOutput, this::changeSampleRate, this::changeAudioTrack);
+    private final EmulationLoop emulation = new EmulationLoop(audioOutput, this::presentFrame, this::showEmulationError);
     private Console console;
-    private long framePeriod;
-    private long nextFrame;
-    private long fpsStart;
-    private int frames;
 
     EmulatorWindow(BiosSettings biosSettings) {
         super("TouEmu");
@@ -108,7 +103,8 @@ final class EmulatorWindow extends JFrame {
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent event) {
-                emulation.stop();
+                emulation.close();
+                audioOutput.close();
                 controls.close();
                 if (console != null) {
                     console.close();
@@ -183,6 +179,7 @@ final class EmulatorWindow extends JFrame {
             updateStatus();
         });
         reset.addActionListener(event -> {
+            emulation.stop();
             console.reset();
             display.showVideo(console.type(), console.video());
             pause.setSelected(false);
@@ -237,10 +234,12 @@ final class EmulatorWindow extends JFrame {
         RetroTheme.topMenu(fileMenu);
         RetroTheme.topMenu(emulationMenu);
         RetroTheme.topMenu(controlsMenu);
+        RetroTheme.topMenu(audioMenu);
         RetroTheme.topMenu(screenMenu);
         menu.add(fileMenu);
         menu.add(emulationMenu);
         menu.add(controlsMenu);
+        menu.add(audioMenu);
         menu.add(screenMenu);
         return menu;
     }
@@ -358,6 +357,7 @@ final class EmulatorWindow extends JFrame {
                             console.close();
                         }
                         console = result.console();
+                        audioMenu.setConsole(console);
                         display.showVideo(console.type(), console.video());
                         if (currentRom == null) {
                             pause.setSelected(false);
@@ -422,29 +422,53 @@ final class EmulatorWindow extends JFrame {
     private void restartEmulation() {
         emulation.stop();
         fps.setText("— FPS");
-        if (console != null && !pause.isSelected() && console.frameRate() > 0) {
-            framePeriod = Math.round(NANOS_PER_SECOND / console.frameRate());
-            nextFrame = fpsStart = System.nanoTime();
-            frames = 0;
-            emulation.start();
+        if (console != null) {
+            audioMenu.apply(console);
+            if (!pause.isSelected() && console.frameRate() > 0) {
+                audioMenu.outputError(null);
+                emulation.start(console);
+            }
         }
     }
 
-    private void emulateFrame() {
-        long now = System.nanoTime();
-        if (!isDisplayable() || now - nextFrame < 0) {
-            return;
+    private void changeSampleRate() {
+        if (console != null && open.isEnabled()) {
+            restartEmulation();
         }
-        console.runFrame();
-        display.showVideo(console.type(), console.video());
-        nextFrame = Math.max(nextFrame + framePeriod, now);
+    }
 
-        frames++;
-        long elapsed = now - fpsStart;
-        if (elapsed >= NANOS_PER_SECOND) {
-            fps.setText(String.format(Locale.ROOT, "%.0f FPS", frames * (double) NANOS_PER_SECOND / elapsed));
-            fpsStart = now;
-            frames = 0;
+    private void changeAudioTrack(Audio.Track track, boolean enabled) {
+        if (console != null) {
+            emulation.setTrackEnabled(console, track, enabled);
+        }
+    }
+
+    private void presentFrame(Console current, int framesPerSecond) {
+        if (isDisplayable()) {
+            display.showVideo(current.type(), current.video());
+            if (framesPerSecond > 0) {
+                String measured = framesPerSecond + " FPS";
+                if (!measured.equals(fps.getText())) {
+                    fps.setText(measured);
+                }
+            }
+        }
+    }
+
+    private void showAudioError(String message) {
+        if (isDisplayable()) {
+            audioMenu.outputError(message);
+        }
+    }
+
+    private void showEmulationError(RuntimeException error) {
+        if (isDisplayable()) {
+            pause.setSelected(true);
+            controls.setPaused(true);
+            fps.setText("— FPS");
+            updateStatus();
+            JOptionPane.showMessageDialog(this, error.getLocalizedMessage(),
+                    "Falha na emulação", JOptionPane.ERROR_MESSAGE);
         }
     }
 

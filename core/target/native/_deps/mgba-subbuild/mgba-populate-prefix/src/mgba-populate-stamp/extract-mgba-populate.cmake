@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.5)
 
 # Make file names absolute:
 #
-get_filename_component(filename "/tmp/touemu-part1-sources/mgba-0.10.5.tar.gz" ABSOLUTE)
+get_filename_component(filename "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/mgba-populate-prefix/src/archive.tar" ABSOLUTE)
 get_filename_component(directory "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src" ABSOLUTE)
 
 message(STATUS "extracting...
@@ -28,8 +28,8 @@ file(MAKE_DIRECTORY "${ut_dir}")
 
 # Extract it:
 #
-message(STATUS "extracting... [tar xfz]")
-execute_process(COMMAND ${CMAKE_COMMAND} -E tar xfz ${filename} 
+message(STATUS "extracting... [tar xf]")
+execute_process(COMMAND ${CMAKE_COMMAND} -E tar xf ${filename} 
   WORKING_DIRECTORY ${ut_dir}
   RESULT_VARIABLE rv
 )

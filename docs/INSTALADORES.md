@@ -1,6 +1,6 @@
 # Instaladores Linux e Windows
 
-Gere cada pacote no sistema de destino, na pasta que contém o [POM principal](../pom.xml). A versão atual do POM é `0.1.0`. O Maven precisa rodar com um JDK completo que inclua `jpackage` e `jlink`. O JDK 21 é a referência do workflow. Use também Maven, CMake 3.24 ou superior e um compilador C/C++ para a ponte do mGBA.
+Gere cada pacote no sistema de destino, na pasta que contém o [POM principal](../pom.xml). A versão atual do POM é `0.1.0`. O Maven precisa rodar com um JDK completo que inclua `jpackage` e `jlink`. O JDK 21 é a referência do workflow. Use também Maven, CMake 3.24 ou superior e um compilador C/C++ para as bibliotecas nativas do mGBA e binjnes.
 
 ## Como o Maven chama o jpackage
 
@@ -48,8 +48,8 @@ Get-ChildItem ui/target/installers/*.exe
 
 Abra o executável produzido. O assistente está configurado para oferecer as opções de pasta, menu Iniciar e atalho na área de trabalho. A geração e a instalação do `.exe` ainda precisam de verificação em Windows.
 
-## Build com o código-fonte do mGBA já baixado
+## Build com código-fonte local
 
-O Maven pode usar o arquivo oficial do mGBA 0.10.5 em disco com `-Dmgba.archive=/caminho/mgba-0.10.5.tar.gz`. O CMake verifica o SHA-256 também nesse caso. O parâmetro `-o` do Maven usa o cache local de plugins e dependências Java. Ele não substitui o download do mGBA pelo CMake se o arquivo local não for indicado.
+Use `-Dmgba.archive=/caminho/mgba-0.10.5.tar.gz` para o mGBA e `-Dbinjnes.source=/caminho/binjnes` para o diretório extraído da revisão fixada do binjnes. O CMake verifica o SHA-256 também com fontes locais. `mvn -o` usa o cache de plugins e dependências Java. Para compilar sem rede, indique os dois caminhos e tenha os plugins e dependências Java no cache. [Revisão fixada do binjnes](https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd)
 
 A confirmação do pacote Linux e o que falta testar estão em [Estado do projeto](ESTADO-DO-PROJETO.md). O fluxo de referência para publicar os instaladores está em [GitHub Actions](GITHUB-ACTIONS.md).

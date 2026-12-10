@@ -1,9 +1,19 @@
 # Histórico do projeto
 
-A consulta a `git log --all --name-status` na raiz do projeto Maven encontrou dois commits. As mudanças posteriores abaixo foram identificadas comparando `HEAD` com a árvore de trabalho. A ordem entre elas não pode ser reconstruída pelo Git.
+## Etapa 1 · Áudio e execução de NES
+
+- Áudio de GBA e GB/GBC via mGBA, com controle dos quatro canais PSG e Direct Sound A/B no GBA e dos quatro canais no GB/GBC.
+- CPU, PPU e APU de NES via binjnes, com controle dos dois pulsos, triângulo, ruído e DMC. O build busca apenas fontes do núcleo e licença na revisão fixada.
+- Buffer circular PCM16, saída Java Sound em thread dedicada, ajustes graduais de ganho e sincronização pela cadência de quadros. O menu **Áudio** oferece volume, mudo, canais e 44.100 ou 48.000 Hz.
+- Compilação Linux x86-64, sete testes automatizados e teste da janela com saída ALSA virtual. Audição em hardware, Windows e compatibilidade ampla de NES continuam pendentes. [Estado do projeto](ESTADO-DO-PROJETO.md)
+
+## Histórico anterior à etapa 1
+
+O levantamento original comparou `737ceb9` com a árvore de trabalho disponível na época. A ordem das mudanças dessa comparação não pode ser reconstruída pelo Git.
 
 - **9 de dezembro de 2026 · `9bcd30c` · Initial commit.** Adiciona `.gitattributes`.
 - **9 de dezembro de 2026 · `737ceb9` · feat: corrige BIOS, visual retrô, suporte a .zip e instaladores.** Introduz os cinco módulos, a interface, os carregadores, a configuração de empacotamento, o README, a licença e as capturas de tela. O título e o corpo do commit incluem itens que o conteúdo versionado não comprova. As diferenças estão descritas abaixo.
+- **9 de dezembro de 2026 · `0e3199b` · docs: documenta arquitetura, BIOS, instaladores e histórico do projeto.** Registra o levantamento anterior à etapa de áudio.
 
 ## BIOS e boot ROM
 
@@ -13,7 +23,7 @@ A consulta a `git log --all --name-status` na raiz do projeto Maven encontrou do
 ## Tela preta e execução
 
 - **Em `737ceb9`.** As classes de console retornam `BlankVideo`. O código do commit abre os cartuchos, mas a alegação de correção da tela preta na mensagem do commit não corresponde a um loop de CPU e vídeo nessa revisão.
-- **Na árvore de trabalho.** `MgbaConsole` e `mgba_bridge.c` ligam GBA e GB/GBC ao loop de quadros. A janela desenha a imagem e mede FPS. O NES ainda entrega um framebuffer preto provisório, com taxa de quadros zero.
+- **Antes da etapa 1.** `MgbaConsole` e `mgba_bridge.c` ligaram GBA e GB/GBC ao loop de quadros. A janela passou a desenhar a imagem e medir FPS. O NES ainda entregava um framebuffer preto provisório, com taxa de quadros zero.
 
 ## Visual retrô e controles
 

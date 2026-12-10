@@ -7,7 +7,7 @@
 #include <mgba/internal/gba/gba.h>
 #include <mgba-util/vfs.h>
 
-enum { GBA_BIOS_BYTES = 16 * 1024, MAX_PIXELS = 240 * 160 };
+enum { GBA_BIOS_BYTES = 16 * 1024, MAX_PIXELS = 240 * 160, AUDIO_FRAMES = 2048 };
 
 struct Session {
     struct mCore* core;
@@ -15,6 +15,7 @@ struct Session {
     uint8_t* bios;
     color_t pixels[MAX_PIXELS];
     jint argb[MAX_PIXELS];
+    jshort pcm[2 * AUDIO_FRAMES];
     unsigned width;
     unsigned height;
 };
@@ -70,6 +71,7 @@ JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_openCore(
     }
     mCoreInitConfig(core, NULL);
     core->opts.useBios = false; // The frontend supplies the selected BIOS in memory.
+    core->opts.volume = 0x100; // Unity gain. The frontend applies user volume after PCM generation.
     if (!gba) {
         mCoreConfigSetDefaultIntValue(&core->config, "sgb.borders", 0);
         core->loadConfig(core, &core->config);
@@ -90,6 +92,7 @@ JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_openCore(
         return 0;
     }
     core->setVideoBuffer(core, session->pixels, session->width);
+    core->setAudioBufferSize(core, AUDIO_FRAMES);
     return (jlong) (intptr_t) session;
 }
 
@@ -150,15 +153,54 @@ JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_runCoreFrame(
     struct mCore* core = session->core;
     core->setKeys(core, (uint32_t) keys);
     core->runFrame(core);
-    // No audio consumer is attached yet. Drain the native buffers after each frame.
-    blip_clear(core->getAudioChannel(core, 0));
-    blip_clear(core->getAudioChannel(core, 1));
 
     unsigned pixelCount = session->width * session->height;
     for (unsigned i = 0; i < pixelCount; i++) {
         session->argb[i] = (jint) (0xFF000000u | M_RGB8_TO_NATIVE(session->pixels[i]));
     }
     (*env)->SetIntArrayRegion(env, pixels, 0, (jsize) pixelCount, session->argb);
+}
+
+JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_configureSampleRate(
+        JNIEnv* env, jclass type, jlong handle, jint sampleRate) {
+    struct Session* session = (struct Session*) (intptr_t) handle;
+    struct mCore* core = session->core;
+    for (int channel = 0; channel < 2; ++channel) {
+        blip_t* buffer = core->getAudioChannel(core, channel);
+        // Drop queued samples at the previous rate without resetting the waveform integrator.
+        int available = blip_samples_avail(buffer);
+        while (available > 0) {
+            int count = available < AUDIO_FRAMES ? available : AUDIO_FRAMES;
+            available -= blip_read_samples(buffer, session->pcm, count, 0);
+        }
+        blip_set_rates(buffer, core->frequency(core), sampleRate);
+    }
+}
+
+JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_enableTrack(
+        JNIEnv* env, jclass type, jlong handle, jint id, jboolean enabled) {
+    struct Session* session = (struct Session*) (intptr_t) handle;
+    session->core->enableAudioChannel(session->core, (size_t) id, enabled == JNI_TRUE);
+}
+
+JNIEXPORT jint JNICALL Java_org_example_touemu_core_MgbaConsole_drainCoreSamples(
+        JNIEnv* env, jclass type, jlong handle, jshortArray destination) {
+    struct Session* session = (struct Session*) (intptr_t) handle;
+    struct mCore* core = session->core;
+    blip_t* left = core->getAudioChannel(core, 0);
+    blip_t* right = core->getAudioChannel(core, 1);
+    int count = (*env)->GetArrayLength(env, destination) / 2;
+    count = count < AUDIO_FRAMES ? count : AUDIO_FRAMES;
+    int available = blip_samples_avail(left);
+    count = count < available ? count : available;
+    available = blip_samples_avail(right);
+    count = count < available ? count : available;
+    if (count > 0) {
+        blip_read_samples(left, session->pcm, count, 1);
+        blip_read_samples(right, session->pcm + 1, count, 1);
+        (*env)->SetShortArrayRegion(env, destination, 0, 2 * count, session->pcm);
+    }
+    return 2 * count;
 }
 
 JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_closeCore(

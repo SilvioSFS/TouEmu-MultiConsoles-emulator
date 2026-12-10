@@ -11,6 +11,8 @@ public interface Console extends AutoCloseable {
 
     Video video();
 
+    Audio audio();
+
     Input input();
 
     /** Hardware frame rate, or zero for a console without an execution core. */

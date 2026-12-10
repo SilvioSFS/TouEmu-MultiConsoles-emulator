@@ -34,7 +34,7 @@ bios.gbc=bios/gbc_bios.bin
 | Tamanho incorreto | `BIOS inválida (tamanho X, esperado Y)` | Inicialização direta |
 | ZIP inválido | `ZIP de BIOS inválido em <caminho>: usando inicialização direta` | Inicialização direta |
 | Conteúdo rejeitado ou caminho que não é arquivo regular, fora do caso ZIP | `BIOS inválida em <caminho>: usando inicialização direta` | Inicialização direta |
-| NES | `O NES inicia pelo cartucho.` | Abre o cartucho. O núcleo de NES atual só fornece imagem provisória |
+| NES | `O NES inicia pelo cartucho.` | O binjnes executa o cartucho sem BIOS |
 
 Erros de configuração ou de leitura, como permissão negada, podem interromper o carregamento e aparecer em diálogo. Se o caminho salvo se tornou obsoleto ao mover o arquivo, selecione a nova localização pelo menu.
 

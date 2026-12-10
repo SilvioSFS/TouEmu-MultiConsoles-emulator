@@ -1,0 +1,61 @@
+package org.example.touemu.ui;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class PcmAudioTest {
+    @Test
+    void ringWrapsWithoutSplittingStereoFrames() {
+        var ring = new PcmRingBuffer(3, 2);
+        ring.write(new short[] {1, 2, 3, 4}, 4);
+        short[] first = new short[3];
+        assertEquals(2, ring.read(first));
+        assertArrayEquals(new short[] {1, 2, 0}, first);
+        ring.write(new short[] {5, 6, 7, 8}, 4);
+
+        short[] rest = new short[6];
+        assertEquals(6, ring.read(rest));
+        assertArrayEquals(new short[] {3, 4, 5, 6, 7, 8}, rest);
+        assertEquals(0, ring.availableFrames());
+        assertThrows(IllegalArgumentException.class, () -> ring.write(first, 3));
+    }
+
+    @Test
+    void overflowKeepsTheMostRecentFrames() {
+        var ring = new PcmRingBuffer(2, 2);
+        ring.write(new short[] {1, 2}, 2);
+        ring.write(new short[] {3, 4, 5, 6, 7, 8}, 6);
+        assertEquals(4, ring.droppedSamples());
+
+        short[] output = new short[4];
+        assertEquals(4, ring.read(output));
+        assertArrayEquals(new short[] {5, 6, 7, 8}, output);
+    }
+
+    @Test
+    void mixerDuplicatesMonoAndRampsMuteAndUnderrun() {
+        var mixer = new AudioOutput.PcmMixer(1, 4);
+        short[] tone = {-4000, -4000, -4000, -4000};
+        byte[] output = new byte[16];
+        mixer.render(tone, 4, 1, false, output);
+        assertArrayEquals(new short[] {-1000, -1000, -2000, -2000, -3000, -3000, -4000, -4000}, pcm(output));
+
+        mixer.render(tone, 4, 0, false, output);
+        assertArrayEquals(new short[] {-3000, -3000, -2000, -2000, -1000, -1000, 0, 0}, pcm(output));
+
+        mixer.render(tone, 4, 1, false, output);
+        mixer.render(tone, 1, 1, false, output);
+        assertArrayEquals(new short[] {-4000, -4000, -2667, -2667, -1333, -1333, 0, 0}, pcm(output));
+    }
+
+    private static short[] pcm(byte[] bytes) {
+        short[] samples = new short[bytes.length / 2];
+        for (int i = 0; i < samples.length; i++) {
+            samples[i] = (short) ((bytes[i * 2] & 0xFF) | (bytes[i * 2 + 1] << 8));
+        }
+        return samples;
+    }
+}

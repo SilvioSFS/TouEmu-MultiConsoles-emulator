@@ -8,7 +8,7 @@
 | GB/GBC | `.gb`, `.gbc` | Mínimo de `0x150` bytes, checksum e tamanho mínimo calculado a partir do código de tamanho do cartucho |
 | NES | `.nes` | Assinatura iNES/NES 2.0, PRG presente e tamanho suficiente para PRG, CHR e trainer opcional |
 
-O carregador compara as extensões sem distinguir maiúsculas de minúsculas. A extensão escolhe o validador e o cabeçalho confirma se a entrada é aceita. Arquivos soltos têm limite de **128 MiB**. No NES, aceitar o cabeçalho e carregar o cartucho ainda não executa CPU, PPU ou mapeadores.
+O carregador compara as extensões sem distinguir maiúsculas de minúsculas. A extensão escolhe o validador e o cabeçalho confirma se a entrada é aceita. Arquivos soltos têm limite de **128 MiB**. No NES, o binjnes verifica se o cartucho pode ser executado após a leitura do cabeçalho. Um mapeador incompatível ou tamanho NES 2.0 codificado por expoente gera uma mensagem ao abrir.
 
 ## Leitura do ZIP
 

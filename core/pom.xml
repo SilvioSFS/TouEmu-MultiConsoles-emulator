@@ -11,6 +11,7 @@
 
   <properties>
     <mgba.archive>https://codeload.github.com/mgba-emu/mgba/tar.gz/refs/tags/0.10.5</mgba.archive>
+    <binjnes.source></binjnes.source>
   </properties>
 
   <build>
@@ -34,6 +35,7 @@
                 <argument>-DJAVA_HOME=${java.home}</argument>
                 <argument>-DJAVA_OUTPUT=${project.build.outputDirectory}</argument>
                 <argument>-DMGBA_ARCHIVE=${mgba.archive}</argument>
+                <argument>-DBINJNES_SOURCE=${binjnes.source}</argument>
                 <argument>-DCMAKE_BUILD_TYPE=Release</argument>
               </arguments>
             </configuration>
@@ -46,7 +48,7 @@
               <arguments>
                 <argument>--build</argument><argument>${project.build.directory}/native</argument>
                 <argument>--config</argument><argument>Release</argument>
-                <argument>--target</argument><argument>touemu_mgba</argument>
+                <argument>--target</argument><argument>touemu_mgba</argument><argument>touemu_nes</argument>
                 <argument>--parallel</argument>
               </arguments>
             </configuration>

@@ -1,12 +1,12 @@
 # TouEmu
 
-TouEmu é um emulador de desktop em Java para Linux e Windows. A interface Swing usa um tema retrô, aceita cartuchos soltos ou em ZIP e oferece uma moldura para cada console. A execução de GBA e GB/GBC usa o núcleo nativo mGBA.
+TouEmu é um emulador de desktop em Java para Linux e Windows. A interface Swing usa um tema retrô, aceita cartuchos soltos ou em ZIP e oferece uma moldura para cada console. GBA e GB/GBC usam o núcleo nativo mGBA, e NES usa o binjnes.
 
 | Console | Cartuchos aceitos, inclusive dentro de ZIP | Estado atual |
 | --- | --- | --- |
 | Game Boy Advance | `.gba` | Executa com BIOS ou inicialização direta |
 | Game Boy / Game Boy Color | `.gb`, `.gbc` | Executa com boot ROM ou inicialização direta |
-| NES | `.nes` com cabeçalho iNES ou NES 2.0 | Abre e valida o cartucho. A execução do jogo ainda está pendente |
+| NES | `.nes` com cabeçalho iNES ou NES 2.0 | Executa cartuchos aceitos pelo binjnes. A cobertura de mapeadores ainda é parcial |
 
 ![Tela inicial do TouEmu com o logo e os consoles disponíveis](docs/tela-inicial.png)
 
@@ -33,7 +33,7 @@ mvn clean verify
 java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar
 ```
 
-O build compila o mGBA 0.10.5 para o sistema e a arquitetura da máquina e verifica o SHA-256 do código-fonte. Para usar o arquivo oficial já baixado, acrescente `-Dmgba.archive=/caminho/mgba-0.10.5.tar.gz` ao comando Maven. A janela requer uma sessão gráfica.
+O build compila o mGBA 0.10.5 e o binjnes para o sistema e a arquitetura da máquina e verifica o SHA-256 dos fontes. Para usar cópias locais, passe `-Dmgba.archive=/caminho/mgba-0.10.5.tar.gz` e `-Dbinjnes.source=/caminho/binjnes` para o Maven. Use os arquivos originais da revisão fixada no build. A janela requer uma sessão gráfica. [Opções de build](docs/INSTALADORES.md#build-com-código-fonte-local)
 
 Para gerar o instalador no sistema de destino, use `mvn -Pinstaller clean verify`. Consulte [Instaladores](docs/INSTALADORES.md) para os pré-requisitos do `.deb` e do `.exe`.
 
@@ -53,6 +53,10 @@ java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar "/caminho/Meu jogo.zip"
 
 O rodapé mostra o console, o nome da ROM, os FPS quando há emulação em execução e o estado da BIOS. Em **Tela**, escolha escala de 1× a 6×, filtro **Pixel perfeito** ou **Suavizado** e ligue ou desligue **Scanlines**. Em **Emulação**, use **Pausar** e **Resetar**. Os caminhos para saves e save states já estão definidos, com leitura e gravação ainda pendentes. Consulte [Formatos](docs/FORMATOS.md).
 
+## Áudio
+
+Com um jogo aberto, use **Áudio** para ajustar volume, mudo, canais e taxa de amostragem. A taxa padrão é **48.000 Hz** e a alternativa é **44.100 Hz**. **Canais** mostra os geradores de som do console atual. As escolhas valem enquanto a janela estiver aberta.
+
 ## Controles
 
 | Ação | Teclado | Gamepad padrão |
@@ -71,4 +75,4 @@ Abra **Controles → Configurar e testar…** para remapear botões e ver as aç
 - [Histórico reconstruído](docs/CHANGELOG.md)
 - [Estado do projeto e verificações](docs/ESTADO-DO-PROJETO.md)
 
-O TouEmu usa a [licença MIT](LICENSE). O núcleo mGBA usa MPL 2.0. A fonte Pixelify Sans incluída usa SIL Open Font License 1.1. [Código-fonte do mGBA 0.10.5](https://github.com/mgba-emu/mgba/tree/0.10.5), [licença da fonte](ui/src/main/resources/org/example/touemu/ui/font/OFL.txt).
+O TouEmu e o binjnes usam licença MIT. O núcleo mGBA usa MPL 2.0. A fonte Pixelify Sans incluída usa SIL Open Font License 1.1. [Licença do TouEmu](LICENSE) · [Código-fonte do mGBA 0.10.5](https://github.com/mgba-emu/mgba/tree/0.10.5) · [Código-fonte do binjnes](https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd) · [Licença da fonte](ui/src/main/resources/org/example/touemu/ui/font/OFL.txt)
