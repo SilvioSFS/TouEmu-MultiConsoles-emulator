@@ -8,6 +8,7 @@ set(CMAKE_DEPENDS_GENERATOR "Unix Makefiles")
 set(CMAKE_MAKEFILE_DEPENDS
   "CMakeCache.txt"
   "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/native/CMakeLists.txt"
+  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/native/binjnes.cmake"
   "CMakeFiles/3.28.3/CMakeCCompiler.cmake"
   "CMakeFiles/3.28.3/CMakeCXXCompiler.cmake"
   "CMakeFiles/3.28.3/CMakeSystem.cmake"
@@ -28,6 +29,9 @@ set(CMAKE_MAKEFILE_DEPENDS
   "_deps/mgba-src/src/sm83/CMakeLists.txt"
   "_deps/mgba-src/src/util/CMakeLists.txt"
   "_deps/mgba-src/version.cmake"
+  "binjnes-source/LICENSE"
+  "binjnes-source/src/emulator.c"
+  "binjnes-source/src/emulator.h"
   "/usr/share/cmake-3.28/Modules/CMakeCCompiler.cmake.in"
   "/usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c"
   "/usr/share/cmake-3.28/Modules/CMakeCInformation.cmake"
@@ -162,6 +166,9 @@ set(CMAKE_MAKEFILE_PRODUCTS
   "CMakeFiles/3.28.3/CMakeCXXCompiler.cmake"
   "_deps/mgba-subbuild/CMakeLists.txt"
   "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/META-INF/licenses/mGBA.txt"
+  "binjnes/emulator.h"
+  "binjnes/emulator.c"
+  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/META-INF/licenses/binjnes.txt"
   "CMakeFiles/CMakeDirectoryInformation.cmake"
   "_deps/mgba-build/version.c"
   "_deps/mgba-build/include/mgba/flags.h"
@@ -182,6 +189,7 @@ set(CMAKE_MAKEFILE_PRODUCTS
 # Dependency information for all targets:
 set(CMAKE_DEPEND_INFO_FILES
   "CMakeFiles/touemu_mgba.dir/DependInfo.cmake"
+  "CMakeFiles/touemu_nes.dir/DependInfo.cmake"
   "_deps/mgba-build/CMakeFiles/mgba-version-info.dir/DependInfo.cmake"
   "_deps/mgba-build/CMakeFiles/mgba.dir/DependInfo.cmake"
   )

@@ -1,4 +1,5 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/touemu_mgba.dir
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/touemu_nes.dir
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/package.dir
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/package_source.dir
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/edit_cache.dir

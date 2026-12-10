@@ -195,6 +195,19 @@ touemu_mgba/fast:
 .PHONY : touemu_mgba/fast
 
 #=============================================================================
+# Target rules for targets named touemu_nes
+
+# Build rule for target.
+touemu_nes: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 touemu_nes
+.PHONY : touemu_nes
+
+# fast build rule for target.
+touemu_nes/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/build
+.PHONY : touemu_nes/fast
+
+#=============================================================================
 # Target rules for targets named mgba-version-info
 
 # Build rule for target.
@@ -220,6 +233,78 @@ mgba/fast:
 	$(MAKE) $(MAKESILENT) -f _deps/mgba-build/CMakeFiles/mgba.dir/build.make _deps/mgba-build/CMakeFiles/mgba.dir/build
 .PHONY : mgba/fast
 
+binjnes-source/src/cartdb.o: binjnes-source/src/cartdb.c.o
+.PHONY : binjnes-source/src/cartdb.o
+
+# target to build an object file
+binjnes-source/src/cartdb.c.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/binjnes-source/src/cartdb.c.o
+.PHONY : binjnes-source/src/cartdb.c.o
+
+binjnes-source/src/cartdb.i: binjnes-source/src/cartdb.c.i
+.PHONY : binjnes-source/src/cartdb.i
+
+# target to preprocess a source file
+binjnes-source/src/cartdb.c.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/binjnes-source/src/cartdb.c.i
+.PHONY : binjnes-source/src/cartdb.c.i
+
+binjnes-source/src/cartdb.s: binjnes-source/src/cartdb.c.s
+.PHONY : binjnes-source/src/cartdb.s
+
+# target to generate assembly for a file
+binjnes-source/src/cartdb.c.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/binjnes-source/src/cartdb.c.s
+.PHONY : binjnes-source/src/cartdb.c.s
+
+binjnes-source/src/common.o: binjnes-source/src/common.c.o
+.PHONY : binjnes-source/src/common.o
+
+# target to build an object file
+binjnes-source/src/common.c.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/binjnes-source/src/common.c.o
+.PHONY : binjnes-source/src/common.c.o
+
+binjnes-source/src/common.i: binjnes-source/src/common.c.i
+.PHONY : binjnes-source/src/common.i
+
+# target to preprocess a source file
+binjnes-source/src/common.c.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/binjnes-source/src/common.c.i
+.PHONY : binjnes-source/src/common.c.i
+
+binjnes-source/src/common.s: binjnes-source/src/common.c.s
+.PHONY : binjnes-source/src/common.s
+
+# target to generate assembly for a file
+binjnes-source/src/common.c.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/binjnes-source/src/common.c.s
+.PHONY : binjnes-source/src/common.c.s
+
+binjnes/emulator.o: binjnes/emulator.c.o
+.PHONY : binjnes/emulator.o
+
+# target to build an object file
+binjnes/emulator.c.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/binjnes/emulator.c.o
+.PHONY : binjnes/emulator.c.o
+
+binjnes/emulator.i: binjnes/emulator.c.i
+.PHONY : binjnes/emulator.i
+
+# target to preprocess a source file
+binjnes/emulator.c.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/binjnes/emulator.c.i
+.PHONY : binjnes/emulator.c.i
+
+binjnes/emulator.s: binjnes/emulator.c.s
+.PHONY : binjnes/emulator.s
+
+# target to generate assembly for a file
+binjnes/emulator.c.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/binjnes/emulator.c.s
+.PHONY : binjnes/emulator.c.s
+
 mgba_bridge.o: mgba_bridge.c.o
 .PHONY : mgba_bridge.o
 
@@ -244,6 +329,30 @@ mgba_bridge.c.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_mgba.dir/build.make CMakeFiles/touemu_mgba.dir/mgba_bridge.c.s
 .PHONY : mgba_bridge.c.s
 
+nes_bridge.o: nes_bridge.c.o
+.PHONY : nes_bridge.o
+
+# target to build an object file
+nes_bridge.c.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/nes_bridge.c.o
+.PHONY : nes_bridge.c.o
+
+nes_bridge.i: nes_bridge.c.i
+.PHONY : nes_bridge.i
+
+# target to preprocess a source file
+nes_bridge.c.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/nes_bridge.c.i
+.PHONY : nes_bridge.c.i
+
+nes_bridge.s: nes_bridge.c.s
+.PHONY : nes_bridge.s
+
+# target to generate assembly for a file
+nes_bridge.c.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/nes_bridge.c.s
+.PHONY : nes_bridge.c.s
+
 # Help Target
 help:
 	@echo "The following are some of the valid targets for this Makefile:"
@@ -261,9 +370,22 @@ help:
 	@echo "... mgba-version-info"
 	@echo "... mgba"
 	@echo "... touemu_mgba"
+	@echo "... touemu_nes"
+	@echo "... binjnes-source/src/cartdb.o"
+	@echo "... binjnes-source/src/cartdb.i"
+	@echo "... binjnes-source/src/cartdb.s"
+	@echo "... binjnes-source/src/common.o"
+	@echo "... binjnes-source/src/common.i"
+	@echo "... binjnes-source/src/common.s"
+	@echo "... binjnes/emulator.o"
+	@echo "... binjnes/emulator.i"
+	@echo "... binjnes/emulator.s"
 	@echo "... mgba_bridge.o"
 	@echo "... mgba_bridge.i"
 	@echo "... mgba_bridge.s"
+	@echo "... nes_bridge.o"
+	@echo "... nes_bridge.i"
+	@echo "... nes_bridge.s"
 .PHONY : help
 
 

@@ -1,8 +1,10 @@
 org/example/touemu/core/MgbaConsole.class
+org/example/touemu/core/Audio$Track.class
 org/example/touemu/core/Input$Button.class
 org/example/touemu/core/Cpu.class
 org/example/touemu/core/BlankVideo.class
 org/example/touemu/core/RomLoader$1.class
+org/example/touemu/core/NativeLibrary.class
 org/example/touemu/core/Console.class
 org/example/touemu/core/RomLoader.class
 org/example/touemu/core/InputState.class
