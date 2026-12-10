@@ -1,6 +1,6 @@
 package org.example.touemu.core;
 
-public interface Console {
+public interface Console extends AutoCloseable {
     default ConsoleType type() {
         return rom().type();
     }
@@ -11,5 +11,19 @@ public interface Console {
 
     Video video();
 
+    Input input();
+
+    /** Hardware frame rate, or zero for a console without an execution core. */
+    default double frameRate() {
+        return 0;
+    }
+
+    default void runFrame() {
+    }
+
     void reset();
+
+    @Override
+    default void close() {
+    }
 }

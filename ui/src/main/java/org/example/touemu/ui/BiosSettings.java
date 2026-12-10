@@ -57,7 +57,7 @@ final class BiosSettings {
 
     synchronized void select(ConsoleType type, Path path) throws IOException {
         Properties properties = readProperties();
-        properties.setProperty(key(type), path.toAbsolutePath().normalize().toString());
+        properties.setProperty(key(type), resolve(path.toString(), Path.of("").toAbsolutePath()).toString());
 
         Files.createDirectories(config.getParent());
         Path temporary = Files.createTempFile(config.getParent(), "config-", ".properties");
@@ -92,7 +92,7 @@ final class BiosSettings {
         if (value.equals("~")) {
             return home;
         }
-        if (value.startsWith("~/")) {
+        if (value.startsWith("~/") || value.startsWith("~" + home.getFileSystem().getSeparator())) {
             return Path.of(home + value.substring(1)).normalize();
         }
         return base.resolve(value).normalize();

@@ -4,10 +4,13 @@ import org.example.touemu.core.BlankVideo;
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.Input;
+import org.example.touemu.core.InputState;
 import org.example.touemu.core.RomImage;
 import org.example.touemu.core.Video;
 
 public final class NesConsole implements Console {
+    private final Input input = new InputState();
     private final RomImage rom;
     private final BootRom bootRom = BootRom.notRequired();
     private final BlankVideo video = new BlankVideo(256, 240);
@@ -32,6 +35,11 @@ public final class NesConsole implements Console {
     @Override
     public Video video() {
         return video;
+    }
+
+    @Override
+    public Input input() {
+        return input;
     }
 
     @Override

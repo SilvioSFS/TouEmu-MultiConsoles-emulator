@@ -1,0 +1,1 @@
+/usr/bin/cc -fPIC -O3 -DNDEBUG -shared -Wl,-soname,libtouemu_mgba.so -o /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/org/example/touemu/core/native/libtouemu_mgba.so CMakeFiles/touemu_mgba.dir/mgba_bridge.c.o  _deps/mgba-build/libmgba.a -lm 

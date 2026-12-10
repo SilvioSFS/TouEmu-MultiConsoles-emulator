@@ -1,0 +1,3 @@
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/CMakeFiles/mgba-populate.dir
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/CMakeFiles/edit_cache.dir
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/CMakeFiles/rebuild_cache.dir

@@ -1,0 +1,2 @@
+# Hashes of file build rules.
+60890803caf786ae7c09bedb5b91e5fc _deps/mgba-build/CMakeFiles/mgba-version-info

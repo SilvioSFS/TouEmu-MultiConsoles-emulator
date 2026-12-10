@@ -14,6 +14,7 @@
     <touemu.desktopJar>${project.build.finalName}-jar-with-dependencies.jar</touemu.desktopJar>
     <touemu.art>${project.basedir}/src/main/resources/org/example/touemu/ui/art</touemu.art>
     <jpackage.input>${project.build.directory}/jpackage-input</jpackage.input>
+    <lwjgl.version>3.4.3</lwjgl.version>
   </properties>
 
   <dependencies>
@@ -37,6 +38,72 @@
       <artifactId>nes</artifactId>
       <version>${project.version}</version>
     </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl</artifactId>
+      <version>${lwjgl.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-glfw</artifactId>
+      <version>${lwjgl.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-linux</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-glfw</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-linux</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-linux-arm64</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-glfw</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-linux-arm64</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-windows</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-glfw</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-windows</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-windows-arm64</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-glfw</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-windows-arm64</classifier>
+      <scope>runtime</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -50,6 +117,10 @@
             <manifest>
               <mainClass>${touemu.mainClass}</mainClass>
             </manifest>
+            <manifestEntries>
+              <Multi-Release>true</Multi-Release>
+              <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
+            </manifestEntries>
           </archive>
           <descriptorRefs>
             <descriptorRef>jar-with-dependencies</descriptorRef>
@@ -132,7 +203,8 @@
                     <argument>--input</argument><argument>${jpackage.input}</argument>
                     <argument>--main-jar</argument><argument>${touemu.desktopJar}</argument>
                     <argument>--main-class</argument><argument>${touemu.mainClass}</argument>
-                    <argument>--add-modules</argument><argument>java.desktop</argument>
+                    <argument>--add-modules</argument><argument>java.desktop,jdk.unsupported</argument>
+                    <argument>--java-options</argument><argument>--enable-native-access=ALL-UNNAMED</argument>
                     <argument>--icon</argument><argument>${touemu.art}/touemu-icon.${jpackage.iconExtension}</argument>
                     <argument>--license-file</argument><argument>${project.basedir}/../LICENSE</argument>
                   </arguments>

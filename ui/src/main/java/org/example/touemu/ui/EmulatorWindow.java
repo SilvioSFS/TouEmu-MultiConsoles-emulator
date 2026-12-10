@@ -28,7 +28,9 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
@@ -39,23 +41,37 @@ import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 
 final class EmulatorWindow extends JFrame {
+    private static final long NANOS_PER_SECOND = 1_000_000_000L;
+
     private final BiosSettings biosSettings;
+    private final InputController controls;
     private final DisplayPanel display = new DisplayPanel(this::chooseRom);
     private final JLabel status = new JLabel();
     private final JLabel fps = new JLabel("— FPS");
+    private final JTextArea romName = new JTextArea(2, 1);
+    private final JScrollPane romNameScroll = new JScrollPane(romName,
+            ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
     private final JTextArea bootStatus = new JTextArea(3, 1);
     private final JMenuItem open = new JMenuItem("Abrir ROM…");
     private final JMenu biosMenu = new JMenu("BIOS");
     private final JCheckBoxMenuItem pause = new JCheckBoxMenuItem("Pausar");
     private final JMenuItem reset = new JMenuItem("Resetar");
     private final JFileChooser chooser = new JFileChooser();
+    private final Timer emulation = new Timer(4, event -> emulateFrame());
     private Console console;
+    private long framePeriod;
+    private long nextFrame;
+    private long fpsStart;
+    private int frames;
 
     EmulatorWindow(BiosSettings biosSettings) {
         super("TouEmu");
@@ -87,6 +103,19 @@ final class EmulatorWindow extends JFrame {
 
         fitWindow();
         setLocationRelativeTo(null);
+        Path inputSettings = Path.of(System.getProperty("user.home"), ".emulador", "controles.properties");
+        controls = new InputController(this, inputSettings, new GamepadBackend());
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent event) {
+                emulation.stop();
+                controls.close();
+                if (console != null) {
+                    console.close();
+                    console = null;
+                }
+            }
+        });
     }
 
     private JPanel createFooter() {
@@ -108,9 +137,21 @@ final class EmulatorWindow extends JFrame {
         fps.setOpaque(true);
         fps.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(RetroTheme.LINE),
                 BorderFactory.createEmptyBorder(2, 8, 2, 8)));
-        fps.setToolTipText("Taxa de quadros indisponível sem o núcleo de emulação.");
+        fps.setToolTipText("Quadros emulados por segundo");
         sessionLine.add(status, BorderLayout.CENTER);
         sessionLine.add(fps, BorderLayout.EAST);
+
+        romName.setFont(RetroTheme.font(16));
+        romName.setForeground(RetroTheme.INK);
+        romName.setEditable(false);
+        romName.setFocusable(false);
+        romName.setOpaque(false);
+        romName.setLineWrap(true);
+        romName.setWrapStyleWord(true);
+        romName.getAccessibleContext().setAccessibleName("Nome da ROM");
+        romNameScroll.setBorder(BorderFactory.createEmptyBorder());
+        romNameScroll.setOpaque(false);
+        romNameScroll.getViewport().setOpaque(false);
 
         bootStatus.setFont(RetroTheme.font(16));
         bootStatus.setForeground(RetroTheme.MUTED);
@@ -121,7 +162,8 @@ final class EmulatorWindow extends JFrame {
         bootStatus.setWrapStyleWord(true);
         bootStatus.setPreferredSize(bootStatus.getPreferredSize());
         footer.add(sessionLine, BorderLayout.NORTH);
-        footer.add(bootStatus, BorderLayout.CENTER);
+        footer.add(romNameScroll, BorderLayout.CENTER);
+        footer.add(bootStatus, BorderLayout.SOUTH);
         return footer;
     }
 
@@ -135,15 +177,26 @@ final class EmulatorWindow extends JFrame {
         fileMenu.add(biosMenu);
 
         JMenu emulationMenu = new JMenu("Emulação");
-        pause.addActionListener(event -> updateStatus());
+        pause.addActionListener(event -> {
+            controls.setPaused(pause.isSelected());
+            restartEmulation();
+            updateStatus();
+        });
         reset.addActionListener(event -> {
             console.reset();
             display.showVideo(console.type(), console.video());
             pause.setSelected(false);
+            controls.setPaused(false);
+            restartEmulation();
             updateStatus();
         });
         emulationMenu.add(pause);
         emulationMenu.add(reset);
+
+        JMenu controlsMenu = new JMenu("Controles");
+        JMenuItem configure = new JMenuItem("Configurar e testar…");
+        configure.addActionListener(event -> new InputDialog(this, controls).showDialog());
+        controlsMenu.add(configure);
 
         JMenu screenMenu = new JMenu("Tela");
         JMenu scaleMenu = new JMenu("Escala");
@@ -183,9 +236,11 @@ final class EmulatorWindow extends JFrame {
         menu.setBackground(RetroTheme.SHELL);
         RetroTheme.topMenu(fileMenu);
         RetroTheme.topMenu(emulationMenu);
+        RetroTheme.topMenu(controlsMenu);
         RetroTheme.topMenu(screenMenu);
         menu.add(fileMenu);
         menu.add(emulationMenu);
+        menu.add(controlsMenu);
         menu.add(screenMenu);
         return menu;
     }
@@ -243,6 +298,7 @@ final class EmulatorWindow extends JFrame {
     }
 
     private void loadConsole(Path path, RomImage currentRom, String archiveEntry) {
+        emulation.stop();
         open.setEnabled(false);
         biosMenu.setEnabled(false);
         pause.setEnabled(false);
@@ -279,25 +335,35 @@ final class EmulatorWindow extends JFrame {
 
             @Override
             protected void done() {
-                if (!isDisplayable()) {
-                    return;
-                }
                 String error = null;
                 try {
                     RomLoad result = get();
+                    if (!isDisplayable()) {
+                        if (result.console() != null) {
+                            result.console().close();
+                        }
+                        return;
+                    }
                     if (!result.entries().isEmpty()) {
                         String selected = chooseArchiveEntry(result.entries());
-                        if (selected != null && isDisplayable()) {
+                        if (!isDisplayable()) {
+                            return;
+                        }
+                        if (selected != null) {
                             loadConsole(path, null, selected);
                             return;
                         }
                     } else {
-                        result.console().reset();
+                        if (console != null) {
+                            console.close();
+                        }
                         console = result.console();
                         display.showVideo(console.type(), console.video());
                         if (currentRom == null) {
                             pause.setSelected(false);
                         }
+                        controls.setPaused(pause.isSelected());
+                        controls.attach(console.input());
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -307,10 +373,14 @@ final class EmulatorWindow extends JFrame {
                     error = cause.getMessage() == null ? cause.toString() : cause.getMessage();
                 }
 
+                if (!isDisplayable()) {
+                    return;
+                }
                 open.setEnabled(true);
                 biosMenu.setEnabled(true);
                 pause.setEnabled(console != null);
                 reset.setEnabled(console != null);
+                restartEmulation();
                 updateStatus();
                 if (error == null) {
                     fitWindow();
@@ -349,10 +419,40 @@ final class EmulatorWindow extends JFrame {
 
     private record RomLoad(Console console, List<String> entries) { }
 
+    private void restartEmulation() {
+        emulation.stop();
+        fps.setText("— FPS");
+        if (console != null && !pause.isSelected() && console.frameRate() > 0) {
+            framePeriod = Math.round(NANOS_PER_SECOND / console.frameRate());
+            nextFrame = fpsStart = System.nanoTime();
+            frames = 0;
+            emulation.start();
+        }
+    }
+
+    private void emulateFrame() {
+        long now = System.nanoTime();
+        if (!isDisplayable() || now - nextFrame < 0) {
+            return;
+        }
+        console.runFrame();
+        display.showVideo(console.type(), console.video());
+        nextFrame = Math.max(nextFrame + framePeriod, now);
+
+        frames++;
+        long elapsed = now - fpsStart;
+        if (elapsed >= NANOS_PER_SECOND) {
+            fps.setText(String.format(Locale.ROOT, "%.0f FPS", frames * (double) NANOS_PER_SECOND / elapsed));
+            fpsStart = now;
+            frames = 0;
+        }
+    }
+
     private void updateStatus() {
         if (console == null) {
             status.setText("Nenhuma ROM aberta");
             status.setToolTipText(null);
+            romNameScroll.setVisible(false);
             bootStatus.setText("");
             bootStatus.setToolTipText(null);
             bootStatus.setVisible(false);
@@ -366,16 +466,20 @@ final class EmulatorWindow extends JFrame {
         };
         String state = pause.isSelected() ? "Pausado" : "ROM carregada";
         RomImage rom = console.rom();
-        status.setText(state + " · " + platform + " · " + rom.fileName());
+        status.setText(state + " · " + platform);
         status.setToolTipText(rom.zipEntry()
                 .map(entry -> rom.path() + " → " + entry)
                 .orElseGet(() -> rom.path().toString()));
+        romName.setText(rom.fileName());
+        romName.setToolTipText(rom.fileName());
+        romName.setCaretPosition(0);
+        romNameScroll.setVisible(true);
 
         BootRom boot = console.bootRom();
         bootStatus.setVisible(true);
         bootStatus.setForeground(switch (boot.status()) {
             case LOADED, NOT_REQUIRED -> RetroTheme.MUTED;
-            case MISSING, INVALID_SIZE, INVALID_ARCHIVE -> RetroTheme.WARNING;
+            case MISSING, INVALID_SIZE, INVALID_ARCHIVE, INVALID_CONTENT -> RetroTheme.WARNING;
         });
         bootStatus.setText(switch (boot.status()) {
             case LOADED -> "BIOS carregada: " + boot.path().orElseThrow();
@@ -383,6 +487,7 @@ final class EmulatorWindow extends JFrame {
             case INVALID_SIZE -> "BIOS inválida (tamanho " + boot.actualBytes() + ", esperado "
                     + boot.expectedBytes() + ")";
             case INVALID_ARCHIVE -> "ZIP de BIOS inválido em " + boot.path().orElseThrow() + ": usando inicialização direta";
+            case INVALID_CONTENT -> "BIOS inválida em " + boot.path().orElseThrow() + ": usando inicialização direta";
             case NOT_REQUIRED -> "O NES inicia pelo cartucho.";
         });
         bootStatus.setToolTipText(bootStatus.getText());

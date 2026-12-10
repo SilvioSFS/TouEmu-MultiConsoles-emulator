@@ -8,4 +8,51 @@
     <version>0.1.0</version>
   </parent>
   <artifactId>core</artifactId>
+
+  <properties>
+    <mgba.archive>https://codeload.github.com/mgba-emu/mgba/tar.gz/refs/tags/0.10.5</mgba.archive>
+  </properties>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <configuration>
+          <executable>cmake</executable>
+        </configuration>
+        <executions>
+          <execution>
+            <id>configure-mgba</id>
+            <phase>generate-resources</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <arguments>
+                <argument>-S</argument><argument>${project.basedir}/src/main/native</argument>
+                <argument>-B</argument><argument>${project.build.directory}/native</argument>
+                <argument>-DJAVA_HOME=${java.home}</argument>
+                <argument>-DJAVA_OUTPUT=${project.build.outputDirectory}</argument>
+                <argument>-DMGBA_ARCHIVE=${mgba.archive}</argument>
+                <argument>-DCMAKE_BUILD_TYPE=Release</argument>
+              </arguments>
+            </configuration>
+          </execution>
+          <execution>
+            <id>build-mgba</id>
+            <phase>generate-resources</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <arguments>
+                <argument>--build</argument><argument>${project.build.directory}/native</argument>
+                <argument>--config</argument><argument>Release</argument>
+                <argument>--target</argument><argument>touemu_mgba</argument>
+                <argument>--parallel</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
 </project>

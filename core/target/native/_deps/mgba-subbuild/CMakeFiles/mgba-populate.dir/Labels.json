@@ -1,0 +1,46 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/CMakeFiles/mgba-populate"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/CMakeFiles/mgba-populate.rule"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/CMakeFiles/mgba-populate-complete.rule"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/mgba-populate-prefix/src/mgba-populate-stamp/mgba-populate-build.rule"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/mgba-populate-prefix/src/mgba-populate-stamp/mgba-populate-configure.rule"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/mgba-populate-prefix/src/mgba-populate-stamp/mgba-populate-download.rule"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/mgba-populate-prefix/src/mgba-populate-stamp/mgba-populate-install.rule"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/mgba-populate-prefix/src/mgba-populate-stamp/mgba-populate-mkdir.rule"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/mgba-populate-prefix/src/mgba-populate-stamp/mgba-populate-patch.rule"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/mgba-populate-prefix/src/mgba-populate-stamp/mgba-populate-test.rule"
+		},
+		{
+			"file" : "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-subbuild/mgba-populate-prefix/src/mgba-populate-stamp/mgba-populate-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"mgba-populate"
+		],
+		"name" : "mgba-populate"
+	}
+}

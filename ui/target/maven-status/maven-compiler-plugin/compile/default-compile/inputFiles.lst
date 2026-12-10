@@ -1,5 +1,10 @@
-/home/silviofrancisco/IdeaProjects/TouEmu/ui/src/main/java/org/example/touemu/ui/BiosSettings.java
-/home/silviofrancisco/IdeaProjects/TouEmu/ui/src/main/java/org/example/touemu/ui/DisplayPanel.java
-/home/silviofrancisco/IdeaProjects/TouEmu/ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java
-/home/silviofrancisco/IdeaProjects/TouEmu/ui/src/main/java/org/example/touemu/ui/Main.java
-/home/silviofrancisco/IdeaProjects/TouEmu/ui/src/main/java/org/example/touemu/ui/RetroTheme.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/BiosSettings.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DisplayPanel.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/GamepadBackend.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/InputBindings.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/InputController.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/InputDialog.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/Main.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/PadControl.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/RetroTheme.java

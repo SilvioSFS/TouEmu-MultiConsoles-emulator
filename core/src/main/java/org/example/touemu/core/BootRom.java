@@ -16,7 +16,7 @@ import java.util.zip.ZipFile;
 
 public final class BootRom {
     public enum Status {
-        LOADED, MISSING, INVALID_SIZE, INVALID_ARCHIVE, NOT_REQUIRED
+        LOADED, MISSING, INVALID_SIZE, INVALID_ARCHIVE, INVALID_CONTENT, NOT_REQUIRED
     }
 
     private final Status status;
@@ -36,7 +36,7 @@ public final class BootRom {
     public static BootRom load(Path path, int expectedBytes) throws IOException {
         try {
             if (!Files.readAttributes(path, BasicFileAttributes.class).isRegularFile()) {
-                throw new IOException("A BIOS deve ser um arquivo regular: " + path);
+                return new BootRom(Status.INVALID_CONTENT, path, null, -1, expectedBytes);
             }
             try (var file = Files.newByteChannel(path)) {
                 long size = file.size();
@@ -68,6 +68,19 @@ public final class BootRom {
             return load(path, expectedBytes);
         }
 
+        try {
+            if (!Files.readAttributes(path, BasicFileAttributes.class).isRegularFile()) {
+                return new BootRom(Status.INVALID_ARCHIVE, path, null, -1, expectedBytes);
+            }
+            return loadArchive(path, entryName, expectedBytes);
+        } catch (NoSuchFileException e) {
+            return new BootRom(Status.MISSING, path, null, -1, expectedBytes);
+        } catch (ZipException | EOFException e) {
+            return new BootRom(Status.INVALID_ARCHIVE, path, null, -1, expectedBytes);
+        }
+    }
+
+    private static BootRom loadArchive(Path path, String entryName, int expectedBytes) throws IOException {
         try (var zip = new ZipFile(path.toFile())) {
             var matches = zip.stream()
                     .filter(entry -> !entry.isDirectory() && hasFilename(entry, entryName))
@@ -90,16 +103,16 @@ public final class BootRom {
                 }
                 return new BootRom(Status.LOADED, path, bytes, bytes.length, expectedBytes);
             }
-        } catch (NoSuchFileException e) {
-            return new BootRom(Status.MISSING, path, null, -1, expectedBytes);
-        } catch (ZipException | EOFException e) {
-            return new BootRom(Status.INVALID_ARCHIVE, path, null, -1, expectedBytes);
         }
     }
 
     private static boolean hasFilename(ZipEntry entry, String filename) {
         String name = entry.getName();
         return name.substring(name.lastIndexOf('/') + 1).equalsIgnoreCase(filename);
+    }
+
+    BootRom rejectedByCore() {
+        return new BootRom(Status.INVALID_CONTENT, path, null, actualBytes, expectedBytes);
     }
 
     public static BootRom notRequired() {

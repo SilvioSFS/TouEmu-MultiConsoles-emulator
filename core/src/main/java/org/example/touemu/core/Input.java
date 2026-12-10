@@ -6,4 +6,6 @@ public interface Input {
     }
 
     void setPressed(Button button, boolean pressed);
+
+    boolean isPressed(Button button);
 }
