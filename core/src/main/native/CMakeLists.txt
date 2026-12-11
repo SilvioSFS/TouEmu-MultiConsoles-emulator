@@ -1,4 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
+
+if(JAVA_HOME AND NOT EXISTS "${JAVA_HOME}/include/jni.h")
+    message(FATAL_ERROR
+        "O Java usado pelo Maven (${JAVA_HOME}) não tem include/jni.h. "
+        "Defina JAVA_HOME para um JDK completo e confira com mvn -v antes de compilar.")
+endif()
+
 project(touemu_native LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
@@ -18,7 +25,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(mgba)
 
-add_library(touemu_mgba SHARED mgba_bridge.c)
+add_library(touemu_mgba SHARED mgba_bridge.c mgba_link.c)
 target_include_directories(touemu_mgba PRIVATE ${JNI_INCLUDE_DIRS})
 target_compile_definitions(touemu_mgba PRIVATE "$<TARGET_PROPERTY:mgba,COMPILE_DEFINITIONS>")
 target_link_libraries(touemu_mgba PRIVATE mgba)

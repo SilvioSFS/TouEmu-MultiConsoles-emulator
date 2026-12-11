@@ -13,6 +13,7 @@ import org.example.touemu.core.Video;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 public final class NesConsole implements Console, Video, Audio {
     private static final int WIDTH = 256;
@@ -26,6 +27,7 @@ public final class NesConsole implements Console, Video, Audio {
     private static boolean libraryLoaded;
 
     private final Input input = new InputState();
+    private final Input secondInput = new InputState();
     private final RomImage rom;
     private final BootRom bootRom = BootRom.notRequired();
     private final int[] pixels = new int[WIDTH * HEIGHT];
@@ -75,6 +77,28 @@ public final class NesConsole implements Console, Video, Audio {
     public Input input() {
         return input;
     }
+
+    @Override
+    public Input secondInput() {
+        return secondInput;
+    }
+
+    @Override
+    public void setCheats(List<String> codes) {
+        if (codes.size() > 64) {
+            throw new IllegalArgumentException("Use no máximo 64 códigos Game Genie.");
+        }
+        int[] patches = new int[codes.size() * 3];
+        for (int i = 0; i < codes.size(); i++) {
+            GameGenie code = GameGenie.decode(codes.get(i));
+            patches[3 * i] = code.address();
+            patches[3 * i + 1] = code.value();
+            patches[3 * i + 2] = code.compare();
+        }
+        configureCheats(openHandle(), patches);
+    }
+
+    private static native void configureCheats(long handle, int[] patches);
 
     @Override
     public double frameRate() {
@@ -136,13 +160,33 @@ public final class NesConsole implements Console, Video, Audio {
 
     @Override
     public void runFrame() {
+        runCoreFrame(openHandle(), buttonMask(input), buttonMask(secondInput), pixels);
+    }
+
+    private static int buttonMask(Input input) {
         int keys = 0;
         for (int bit = 0; bit < KEYS.length; bit++) {
             if (input.isPressed(KEYS[bit])) {
                 keys |= 1 << bit;
             }
         }
-        runCoreFrame(openHandle(), keys, pixels);
+        return keys;
+    }
+
+    @Override
+    public byte[] captureState() {
+        byte[] snapshot = captureCoreState(openHandle());
+        if (snapshot == null) {
+            throw new IllegalStateException("Não foi possível capturar o estado para rebobinar.");
+        }
+        return snapshot;
+    }
+
+    @Override
+    public void restoreState(byte[] snapshot) {
+        if (!restoreCoreState(openHandle(), Objects.requireNonNull(snapshot), pixels)) {
+            throw new IllegalStateException("O binjnes rejeitou o estado da rebobinagem.");
+        }
     }
 
     @Override
@@ -177,7 +221,11 @@ public final class NesConsole implements Console, Video, Audio {
 
     private static native double coreFrameRate(long handle);
 
-    private static native void runCoreFrame(long handle, int keys, int[] pixels);
+    private static native void runCoreFrame(long handle, int keys, int secondKeys, int[] pixels);
+
+    private static native byte[] captureCoreState(long handle);
+
+    private static native boolean restoreCoreState(long handle, byte[] snapshot, int[] pixels);
 
     private static native void resetCore(long handle);
 

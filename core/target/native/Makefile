@@ -329,6 +329,30 @@ mgba_bridge.c.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_mgba.dir/build.make CMakeFiles/touemu_mgba.dir/mgba_bridge.c.s
 .PHONY : mgba_bridge.c.s
 
+mgba_link.o: mgba_link.c.o
+.PHONY : mgba_link.o
+
+# target to build an object file
+mgba_link.c.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_mgba.dir/build.make CMakeFiles/touemu_mgba.dir/mgba_link.c.o
+.PHONY : mgba_link.c.o
+
+mgba_link.i: mgba_link.c.i
+.PHONY : mgba_link.i
+
+# target to preprocess a source file
+mgba_link.c.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_mgba.dir/build.make CMakeFiles/touemu_mgba.dir/mgba_link.c.i
+.PHONY : mgba_link.c.i
+
+mgba_link.s: mgba_link.c.s
+.PHONY : mgba_link.s
+
+# target to generate assembly for a file
+mgba_link.c.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_mgba.dir/build.make CMakeFiles/touemu_mgba.dir/mgba_link.c.s
+.PHONY : mgba_link.c.s
+
 nes_bridge.o: nes_bridge.c.o
 .PHONY : nes_bridge.o
 
@@ -383,6 +407,9 @@ help:
 	@echo "... mgba_bridge.o"
 	@echo "... mgba_bridge.i"
 	@echo "... mgba_bridge.s"
+	@echo "... mgba_link.o"
+	@echo "... mgba_link.i"
+	@echo "... mgba_link.s"
 	@echo "... nes_bridge.o"
 	@echo "... nes_bridge.i"
 	@echo "... nes_bridge.s"

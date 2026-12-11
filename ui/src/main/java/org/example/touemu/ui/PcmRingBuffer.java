@@ -47,6 +47,11 @@ final class PcmRingBuffer {
         return droppedSamples;
     }
 
+    synchronized void clear() {
+        droppedSamples += size;
+        remove(size);
+    }
+
     private void remove(int count) {
         readIndex = (readIndex + count) % samples.length;
         size -= count;

@@ -19,6 +19,11 @@
 
   <dependencies>
     <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-core</artifactId>
+      <version>2.21.6</version>
+    </dependency>
+    <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
       <version>5.14.4</version>
@@ -51,7 +56,7 @@
     </dependency>
     <dependency>
       <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-glfw</artifactId>
+      <artifactId>lwjgl-sdl</artifactId>
       <version>${lwjgl.version}</version>
     </dependency>
     <dependency>
@@ -63,7 +68,7 @@
     </dependency>
     <dependency>
       <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-glfw</artifactId>
+      <artifactId>lwjgl-sdl</artifactId>
       <version>${lwjgl.version}</version>
       <classifier>natives-linux</classifier>
       <scope>runtime</scope>
@@ -77,7 +82,7 @@
     </dependency>
     <dependency>
       <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-glfw</artifactId>
+      <artifactId>lwjgl-sdl</artifactId>
       <version>${lwjgl.version}</version>
       <classifier>natives-linux-arm64</classifier>
       <scope>runtime</scope>
@@ -91,7 +96,7 @@
     </dependency>
     <dependency>
       <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-glfw</artifactId>
+      <artifactId>lwjgl-sdl</artifactId>
       <version>${lwjgl.version}</version>
       <classifier>natives-windows</classifier>
       <scope>runtime</scope>
@@ -105,7 +110,7 @@
     </dependency>
     <dependency>
       <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-glfw</artifactId>
+      <artifactId>lwjgl-sdl</artifactId>
       <version>${lwjgl.version}</version>
       <classifier>natives-windows-arm64</classifier>
       <scope>runtime</scope>
@@ -113,6 +118,17 @@
   </dependencies>
 
   <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+        <excludes><exclude>touemu-version.properties</exclude></excludes>
+      </resource>
+      <resource>
+        <directory>src/main/resources</directory>
+        <includes><include>touemu-version.properties</include></includes>
+        <filtering>true</filtering>
+      </resource>
+    </resources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

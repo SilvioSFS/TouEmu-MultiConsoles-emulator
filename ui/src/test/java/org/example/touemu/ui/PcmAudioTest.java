@@ -2,6 +2,8 @@ package org.example.touemu.ui;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -49,6 +51,26 @@ class PcmAudioTest {
         mixer.render(tone, 4, 1, false, output);
         mixer.render(tone, 1, 1, false, output);
         assertArrayEquals(new short[] {-4000, -4000, -2667, -2667, -1333, -1333, 0, 0}, pcm(output));
+    }
+
+    @Test
+    void speedupKeepsPartialGroupsAndPreservesStereo() {
+        var converter = new PcmSpeed(2, 8);
+        assertEquals(0, converter.convert(new short[] {10, -10, 20, -20}, 4, 4));
+        int count = converter.convert(new short[] {30, -30, 40, -40, 50, -50}, 6, 4);
+        assertArrayEquals(new short[] {25, -25}, Arrays.copyOf(converter.output(), count));
+        converter.reset();
+        count = converter.convert(new short[] {30, -30, 70, -70}, 4, 2);
+        assertArrayEquals(new short[] {50, -50}, Arrays.copyOf(converter.output(), count));
+    }
+
+    @Test
+    void halfSpeedInterpolatesBetweenBlocks() {
+        var converter = new PcmSpeed(1, 2);
+        int count = converter.convert(new short[] {10, 20}, 2, 0.5);
+        assertArrayEquals(new short[] {10, 10, 15, 20}, Arrays.copyOf(converter.output(), count));
+        count = converter.convert(new short[] {40}, 1, 0.5);
+        assertArrayEquals(new short[] {30, 40}, Arrays.copyOf(converter.output(), count));
     }
 
     private static short[] pcm(byte[] bytes) {

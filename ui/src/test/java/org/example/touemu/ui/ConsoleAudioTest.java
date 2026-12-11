@@ -91,6 +91,13 @@ class ConsoleAudioTest {
             assertEquals(expected, measured.frames(), 130, "Amostras por taxa para " + console.type());
             assertTrue(measured.peak() > 16);
         }
+
+        byte[] sounding = console.captureState();
+        audio.setTrackEnabled(Audio.Track.PULSE_1, false);
+        console.restoreState(sounding);
+        readFrames(console, pcm, 18);
+        assertEquals(0, readFrames(console, pcm, 2).peak(), "A rebobinagem preserva a seleção atual do canal");
+        audio.setTrackEnabled(Audio.Track.PULSE_1, true);
         console.reset();
         assertEquals(0, audio.drainSamples(pcm));
         assertTrue(readFrames(console, pcm, 25).peak() > 16);

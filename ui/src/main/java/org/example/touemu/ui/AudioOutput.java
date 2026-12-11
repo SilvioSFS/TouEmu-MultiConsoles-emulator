@@ -59,6 +59,7 @@ final class AudioOutput implements AutoCloseable {
                     play(playback);
                 } catch (LineUnavailableException | RuntimeException e) {
                     Playback failed = playback;
+                    failed.deviceFailed = true;
                     SwingUtilities.invokeLater(() -> {
                         if (requested == failed) {
                             onError.accept("Saída de áudio indisponível em " + failed.sampleRate + " Hz. "
@@ -137,6 +138,7 @@ final class AudioOutput implements AutoCloseable {
         private final int startFrames;
         private final PcmRingBuffer ring;
         private volatile boolean deviceActive;
+        private volatile boolean deviceFailed;
 
         private Playback(int sampleRate, int channels) {
             this.sampleRate = sampleRate;
@@ -147,6 +149,14 @@ final class AudioOutput implements AutoCloseable {
 
         void write(short[] samples, int count) {
             ring.write(samples, count);
+        }
+
+        void discardQueuedSamples() {
+            ring.clear();
+        }
+
+        boolean failed() {
+            return deviceFailed;
         }
 
         long clockCorrection(long framePeriod) {

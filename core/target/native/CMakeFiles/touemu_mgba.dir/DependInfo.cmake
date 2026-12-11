@@ -9,6 +9,7 @@ set(CMAKE_DEPENDS_LANGUAGES
 # The set of dependency files which are needed:
 set(CMAKE_DEPENDS_DEPENDENCY_FILES
   "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/native/mgba_bridge.c" "CMakeFiles/touemu_mgba.dir/mgba_bridge.c.o" "gcc" "CMakeFiles/touemu_mgba.dir/mgba_bridge.c.o.d"
+  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/native/mgba_link.c" "CMakeFiles/touemu_mgba.dir/mgba_link.c.o" "gcc" "CMakeFiles/touemu_mgba.dir/mgba_link.c.o.d"
   )
 
 # Targets to which this target links which contain Fortran sources.

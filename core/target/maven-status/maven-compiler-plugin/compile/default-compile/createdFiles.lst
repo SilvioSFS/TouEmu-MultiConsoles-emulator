@@ -1,5 +1,6 @@
 org/example/touemu/core/MgbaConsole.class
 org/example/touemu/core/Audio$Track.class
+org/example/touemu/core/LinkedConsole.class
 org/example/touemu/core/Input$Button.class
 org/example/touemu/core/Cpu.class
 org/example/touemu/core/BlankVideo.class

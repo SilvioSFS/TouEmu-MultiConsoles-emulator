@@ -6,6 +6,7 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/Cpu.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/Input.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/InputState.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/LinkedConsole.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/Memory.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/MgbaConsole.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/NativeLibrary.java

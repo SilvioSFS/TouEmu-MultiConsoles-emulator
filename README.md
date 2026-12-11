@@ -35,6 +35,8 @@ java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar
 
 O build compila o mGBA 0.10.5 e o binjnes para o sistema e a arquitetura da máquina e verifica o SHA-256 dos fontes. Para usar cópias locais, passe `-Dmgba.archive=/caminho/mgba-0.10.5.tar.gz` e `-Dbinjnes.source=/caminho/binjnes` para o Maven. Use os arquivos originais da revisão fixada no build. A janela requer uma sessão gráfica. [Opções de build](docs/INSTALADORES.md#build-com-código-fonte-local)
 
+Se o CMake indicar ausência de `jni.h`, confira o caminho do Java em `mvn -v`. Defina `JAVA_HOME` para um JDK completo que contenha `bin/javac` e `include/jni.h`. No Linux Mint ou Ubuntu, o pacote `openjdk-21-jdk` fornece esses arquivos.
+
 Para gerar o instalador no sistema de destino, use `mvn -Pinstaller clean verify`. Consulte [Instaladores](docs/INSTALADORES.md) para os pré-requisitos do `.deb` e do `.exe`.
 
 ## BIOS e boot ROM
@@ -51,11 +53,23 @@ Abra **Arquivo → Abrir ROM…** (`Ctrl+O`). Um ZIP com uma única ROM compatí
 java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar "/caminho/Meu jogo.zip"
 ```
 
-O rodapé mostra o console, o nome da ROM, os FPS quando há emulação em execução e o estado da BIOS. Em **Tela**, escolha escala de 1× a 6×, filtro **Pixel perfeito** ou **Suavizado** e ligue ou desligue **Scanlines**. Em **Emulação**, use **Pausar** e **Resetar**. Os caminhos para saves e save states já estão definidos, com leitura e gravação ainda pendentes. Consulte [Formatos](docs/FORMATOS.md).
+O rodapé mostra o console, o nome da ROM, os FPS quando há emulação em execução e o estado da BIOS. Em **Arquivo → Biblioteca…**, busque por nome ou console, marque seus favoritos e veja o tempo jogado. **Arquivo → Recentes** reabre os últimos oito jogos, inclusive entradas de ZIP.
+
+Em **Tela**, escolha escala de 1× a 6×, proporção, escala inteira e tela cheia. Use os filtros **Pixel perfeito**, **Suavizado**, **Scanlines**, **Grade de LCD** ou **CRT**. O GB/GBC também oferece paletas de apresentação. Pelo mesmo menu, capture uma imagem PNG ou grave vídeo AVI ou áudio WAV. [Formatos de captura](docs/FORMATOS.md#captura-e-gravação)
+
+## Estados, códigos e preferências
+
+Use **Emulação → Estados salvos…** para gravar e carregar cinco slots por jogo, com miniatura e data. Em **Preferências**, ative o **Estado automático** para retomar ao reabrir a ROM. O mesmo menu oferece **Pausar ao perder o foco** e permite escolher português ou inglês. O idioma é aplicado ao reabrir o TouEmu.
+
+Em **Emulação → Códigos de trapaça…**, edite a lista do jogo. Use Game Genie no NES e GameShark ou CodeBreaker no GBA e GB/GBC. [Estados e formatos de código](docs/FORMATOS.md#estados-e-save-de-bateria)
+
+## Temas por console
+
+Em **Preferências → Temas por console…**, escolha o visual de GBA, GB/GBC e NES. O TouEmu aplica a escolha de acordo com a ROM aberta. Edite as cores ou importe um JSON com paleta, moldura, fonte, logo e ícone. **Retrô (padrão)** recupera o tema original. [Formato JSON e como personalizar](docs/TEMAS.md)
 
 ## Áudio
 
-Com um jogo aberto, use **Áudio** para ajustar volume, mudo, canais e taxa de amostragem. A taxa padrão é **48.000 Hz** e a alternativa é **44.100 Hz**. **Canais** mostra os geradores de som do console atual. As escolhas valem enquanto a janela estiver aberta.
+Com um jogo aberto, use **Áudio** para ajustar volume, mudo, canais e taxa de amostragem. A taxa padrão é **48.000 Hz** e a alternativa é **44.100 Hz**. **Canais** mostra os geradores de som do console atual. Os ajustes são reaplicados ao reabrir o TouEmu.
 
 ## Controles
 
@@ -66,7 +80,11 @@ Com um jogo aberto, use **Áudio** para ajustar volume, mudo, canais e taxa de a
 | L / R | A / S | Ombros esquerdo / direito |
 | Start / Select | Enter / Backspace | Start / Back |
 
-Abra **Controles → Configurar e testar…** para remapear botões e ver as ações pressionadas. **Salvar** atualiza `~/.emulador/controles.properties`. Consulte [Entrada](docs/ENTRADA.md) para o mapeamento de controles genéricos e o teste de detecção.
+Abra **Controles → Configurar e testar…** para remapear botões e atalhos, ajustar analógicos e testar a vibração. Escolha o console, jogador e perfil. **Salvar** atualiza `~/.emulador/controles.properties`. [Atalhos, perfis e testes](docs/ENTRADA.md)
+
+## Multiplayer
+
+Em **Emulação → Multiplayer local**, atribua os dois controles do NES ou abra o segundo cartucho para o cabo link do GBA e GB/GBC. Para jogar pela rede, use **Netplay experimental** com os mesmos cartuchos nos dois computadores. [Configuração da sala, atraso e compatibilidade](docs/MULTIPLAYER.md)
 
 ## Desenvolvimento
 
@@ -75,4 +93,4 @@ Abra **Controles → Configurar e testar…** para remapear botões e ver as aç
 - [Histórico reconstruído](docs/CHANGELOG.md)
 - [Estado do projeto e verificações](docs/ESTADO-DO-PROJETO.md)
 
-O TouEmu e o binjnes usam licença MIT. O núcleo mGBA usa MPL 2.0. A fonte Pixelify Sans incluída usa SIL Open Font License 1.1. [Licença do TouEmu](LICENSE) · [Código-fonte do mGBA 0.10.5](https://github.com/mgba-emu/mgba/tree/0.10.5) · [Código-fonte do binjnes](https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd) · [Licença da fonte](ui/src/main/resources/org/example/touemu/ui/font/OFL.txt)
+O TouEmu e o binjnes usam licença MIT. O núcleo mGBA usa MPL 2.0. A fonte Pixelify Sans incluída usa SIL Open Font License 1.1. O leitor de temas usa Jackson Core, sob a licença Apache 2.0. [Licença do TouEmu](LICENSE) · [Código-fonte do mGBA 0.10.5](https://github.com/mgba-emu/mgba/tree/0.10.5) · [Código-fonte do binjnes](https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd) · [Licença da fonte](ui/src/main/resources/org/example/touemu/ui/font/OFL.txt) · [Jackson Core](https://github.com/FasterXML/jackson-core)

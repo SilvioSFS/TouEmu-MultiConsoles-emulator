@@ -1604,8 +1604,18 @@ static void oam_write(E* e, u8 addr, u8 val) {
   e->s.p.oam[addr] = (addr & 3) == 2 ? val & 0xe3 : val;
 }
 
+static inline u8 game_genie_read(E* e, u16 address, u8 original) {
+  for (unsigned i = 0; i < e->game_genie_count; ++i) {
+    if (e->game_genie[i].address == address &&
+        (e->game_genie[i].compare < 0 || e->game_genie[i].compare == original)) {
+      return e->game_genie[i].value;
+    }
+  }
+  return original;
+}
+
 static inline u8 rom_read(E *e, u16 addr) {
-  return e->s.c.open_bus = e->prg_rom_map[(addr >> 13) & 3][addr & 0x1fff];
+  return e->s.c.open_bus = game_genie_read(e, addr, e->prg_rom_map[(addr >> 13) & 3][addr & 0x1fff]);
 }
 
 static u8 cpu_read(E *e, u16 addr) {
@@ -1613,7 +1623,7 @@ static u8 cpu_read(E *e, u16 addr) {
   if (LIKELY(addr >= 0x8000)) {
     // Some mappers (just mmc5?) snoop on access to the vectors.
     if (UNLIKELY(addr >= 0xfffa)) {
-      return c->open_bus = e->mapper_read(e, addr);
+      return c->open_bus = game_genie_read(e, addr, e->mapper_read(e, addr));
     }
     return rom_read(e, addr);
   }

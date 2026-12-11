@@ -31,7 +31,7 @@ CMakeFiles/touemu_mgba.dir/mgba_bridge.c.o: \
  /usr/include/x86_64-linux-gnu/bits/stdio2.h \
  /home/silviofrancisco/.jdks/openjdk-27.0.1.0.3/include/linux/jni_md.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/blip_buf.h \
- /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/core.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/cheats.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba-util/common.h \
  /usr/include/assert.h /usr/include/ctype.h \
  /usr/include/x86_64-linux-gnu/bits/endian.h \
@@ -113,16 +113,18 @@ CMakeFiles/touemu_mgba.dir/mgba_bridge.c.o: \
  /usr/include/linux/close_range.h \
  /usr/include/x86_64-linux-gnu/sys/time.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba-util/dllexports.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/cpu.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/log.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba-util/table.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba-util/vector.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/core.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/config.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba-util/configuration.h \
- /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba-util/table.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/directories.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/input.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/interface.h \
- /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba-util/vector.h \
- /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/log.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/serialize.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/arm/arm.h \
- /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/cpu.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gb/gb.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/core/timing.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gb/audio.h \
@@ -131,6 +133,7 @@ CMakeFiles/touemu_mgba.dir/mgba_bridge.c.o: \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gb/sio.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gb/timer.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gb/video.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gb/serialize.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gba/gba.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gba/memory.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gba/dma.h \
@@ -146,4 +149,6 @@ CMakeFiles/touemu_mgba.dir/mgba_bridge.c.o: \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gba/sio.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gba/sio/gbp.h \
  /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gba/timer.h \
- /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba-util/vfs.h
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba/internal/gba/serialize.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/include/mgba-util/vfs.h \
+ /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/native/mgba_link.h

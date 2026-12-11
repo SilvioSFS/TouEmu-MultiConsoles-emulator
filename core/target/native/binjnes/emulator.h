@@ -345,6 +345,8 @@ typedef struct {
 
 typedef struct Emulator {
   EmulatorConfig config;
+  unsigned game_genie_count;
+  struct { u16 address; u8 value; int compare; } game_genie[64];
   S s;
   CartInfo ci;
   u8 *prg_rom_map[4], *prg_ram_map, *ppu_map[16], *ppu_map_write[16];

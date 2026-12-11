@@ -1,5 +1,49 @@
 # Histórico do projeto
 
+## Etapa 7 · Temas por console e contraste dos menus
+
+- Corrige o fundo claro dos submenus que dificultava ler os rótulos. Os menus usam as cores do tema ativo, com contraste nos estados normal, selecionado e desativado.
+- Seleção persistente de tema para GBA, GB/GBC e NES, com troca automática ao abrir uma ROM. O tema retrô continua como padrão.
+- Editor de cores, importação e exportação de JSON com moldura, fonte, logo da tela inicial e ícone da janela. [Como personalizar o tema](TEMAS.md)
+- Build Linux x86-64 com 37 testes aprovados. A janela em Xvfb confirmou a troca entre os três consoles, edição de cores, importação, exportação e restauração da seleção após reabrir. [Como validar](ESTADO-DO-PROJETO.md#como-validar-a-etapa-7)
+
+## Etapa 6 · Recursos de desktop
+
+- Cinco slots de estado por ROM, com miniatura e data, mais um slot de estado automático opcional. A biblioteca registra jogos recentes, favoritos e tempo jogado, com busca por nome ou console.
+- Lista editável de códigos por jogo, com Game Genie no NES e GameShark e CodeBreaker no GBA e GB/GBC.
+- Captura PNG, vídeo AVI com quadros MJPEG e áudio WAV PCM. O menu **Tela** oferece escala inteira, proporção, filtros e paletas de apresentação para GB/GBC.
+- Preferências persistentes para vídeo, áudio, velocidade, estado automático, pausa por foco e idioma português ou inglês. As gravações da biblioteca e das preferências preservam alterações feitas em outras instâncias.
+- Build Linux x86-64 com 34 testes aprovados. A janela do NES foi exercitada em Xvfb e os arquivos de gravação foram decodificados no Linux. Alguns diagnósticos continuam em português. [Validação e itens pendentes](ESTADO-DO-PROJETO.md#como-validar-a-etapa-6)
+
+## Etapa 5 · Multiplayer online experimental
+
+- Salas para dois jogadores por IP e porta, com atraso configurável e verificação da versão, SHA-256 das ROMs e estado inicial.
+- Sincronização das entradas no NES e replicação do cabo link entre as duas instâncias do mGBA em cada computador. Sessões de GBA e GB/GBC usam boot direto e relógio fixo.
+- Verificação de estado a cada 60 quadros e interrupção com mensagem quando a emulação diverge.
+- Testes TCP no loopback para NES, GBA e GB/GBC, incluindo divergência induzida e cancelamento da sala. [Netplay e limitações](MULTIPLAYER.md)
+
+## Etapa 4 · Multiplayer local e áudio no avanço rápido
+
+- Avanço rápido inicia com áudio acelerado. A troca entre velocidades audíveis mantém a linha Java Sound aberta e descarta o PCM pendente da velocidade anterior. **Mudo** continua disponível no menu.
+- As duas portas do NES recebem entradas independentes. O menu **Emulação → Multiplayer local** associa controles aos jogadores e preserva os perfis de teclado.
+- Dois cartuchos do mesmo console podem jogar em tela dividida no GBA e GB/GBC. O cabo usa a sincronização serial do mGBA e o reset reinicia as duas instâncias.
+- Build Linux x86-64 com 24 testes aprovados. Cartuchos sintéticos trocaram dados seriais nos dois tipos de núcleo mGBA. Atribuição de controle e tela dividida foram exercitadas em Xvfb. PCM em todas as velocidades foi capturado por ALSA virtual. [Estado do projeto](ESTADO-DO-PROJETO.md)
+
+## Etapa 3 · Controles e atalhos
+
+- SDL3 com banco de mapeamentos, conexão e desconexão durante a sessão, leitura de controles genéricos e vibração para dispositivos compatíveis.
+- Perfis por console, jogador e dispositivo, ajuste de zona morta e de gatilhos, turbo, remapeamento e teste visual. A configuração do jogador 1 é aplicada à partida atual.
+- Atalhos configuráveis para avanço, rebobinagem, pausa, menu, tela cheia, captura em PNG e um estado rápido em memória.
+- Diagnóstico do CMake para ausência de cabeçalhos JNI no Java selecionado pelo Maven. A compilação exige um JDK completo.
+- Verificação no Linux com controle virtual SDL, cartucho sintético de GB/GBC com sinal de vibração e teste da janela via Xvfb. Controles físicos e Windows seguem pendentes. [Estado do projeto](ESTADO-DO-PROJETO.md)
+
+## Etapa 2 · Velocidade e rebobinagem
+
+- Avanço rápido em 2×, 4×, 8× ou sem limite, com atalho de teclado e gamepad nos modos segurar e alternar. A câmera lenta roda a 0,5×.
+- Opções de áudio mudo ou acelerado durante o avanço rápido. O modo sem limite adapta a conversão do PCM à velocidade medida.
+- Rebobinagem de GBA, GB/GBC e NES com estados em memória, restauração do quadro e continuação do jogo a partir do ponto escolhido. O limite do histórico é ajustável entre 16 e 128 MiB, com 64 MiB por padrão e opção de desligar.
+- Build Linux x86-64 com 14 testes aprovados, medição da cadência nos três núcleos e captura do áudio de GBA em ALSA virtual. Validação da janela com foco, controles físicos, audição em hardware e Windows seguem pendentes. [Estado do projeto](ESTADO-DO-PROJETO.md)
+
 ## Etapa 1 · Áudio e execução de NES
 
 - Áudio de GBA e GB/GBC via mGBA, com controle dos quatro canais PSG e Direct Sound A/B no GBA e dos quatro canais no GB/GBC.
@@ -33,7 +77,7 @@ O levantamento original comparou `737ceb9` com a árvore de trabalho disponível
 ## ROMs em ZIP
 
 - **Em `737ceb9`.** `RomLoader` e a janela listam entradas compatíveis, oferecem seleção quando há várias e leem a entrada escolhida em memória, com limite de 64 MiB. `RomImage` identifica o arquivo externo e a entrada. `SaveStorage` calcula nomes de arquivos.
-- **Na árvore de trabalho.** Os núcleos GBA/GB/GBC consomem os mesmos bytes de uma ROM solta ou em ZIP. Gravação e leitura persistentes de saves e estados, assim como jogos recentes, seguem pendentes.
+- **Antes da etapa 1.** Os núcleos GBA/GB/GBC já consumiam os mesmos bytes de uma ROM solta ou em ZIP. Os estados persistentes e o histórico ganharam integração com a janela na etapa 6.
 
 ## Instaladores
 

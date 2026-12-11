@@ -3,7 +3,6 @@ package org.example.touemu.ui;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.Video;
 
-import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import java.awt.Color;
@@ -13,38 +12,56 @@ import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.RadialGradientPaint;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
-import java.io.IOException;
+
+import static org.example.touemu.ui.RetroTheme.Role.*;
 
 final class DisplayPanel extends JPanel {
+    enum Filter { PIXEL, SMOOTH, SCANLINES, LCD, CRT }
+    enum Aspect { NATIVE, FOUR_THREE, STRETCH }
+    enum Palette {
+        ORIGINAL(), GREEN(0x18260E, 0x536830, 0x8DAD43, 0xD0E878),
+        GRAY(0x101010, 0x575757, 0xA7A7A7, 0xF5F5F5),
+        AMBER(0x271509, 0x694127, 0xB97738, 0xFFD47D);
+
+        private final int[] colors;
+
+        Palette(int... colors) {
+            this.colors = colors;
+        }
+
+        int color(int argb) {
+            int luminance = (((argb >>> 16) & 255) * 54 + ((argb >>> 8) & 255) * 183 + (argb & 255) * 19) >>> 8;
+            return 0xFF000000 | colors[luminance >>> 6];
+        }
+    }
     private static final int SIDE = 20;
     private static final int TOP = 17;
     private static final int BOTTOM = 28;
     private static final int WELCOME_WIDTH = 520;
     private static final int WELCOME_HEIGHT = 366;
-    private static final Color RECESS = new Color(0x14121B);
-    private static final Color START_SCREEN = new Color(0x191624);
     private static final Color SCANLINE = new Color(0, 0, 0, 55);
-    private static final Bezel GBA = new Bezel(new Color(0x50436E), new Color(0x736493), new Color(0xC5A7FF));
-    private static final Bezel GBC = new Bezel(new Color(0x344D4B), new Color(0x5D7771), new Color(0xB5E2AF));
-    private static final Bezel NES = new Bezel(new Color(0x494951), new Color(0x73737D), new Color(0xF28C88));
-    private static final Bezel WELCOME = new Bezel(RetroTheme.SHELL, new Color(0x655B78), RetroTheme.ACCENT);
 
-    private final BufferedImage logo = loadLogo();
     private final JButton openButton = new JButton("Abrir ROM");
+    private RetroTheme theme = RetroTheme.DEFAULT;
     private BufferedImage image;
-    private Bezel bezel = WELCOME;
+    private BufferedImage paletteImage;
+    private ConsoleType consoleType;
     private int scale = 2;
-    private boolean scanlines;
-    private boolean smoothFilter;
+    private boolean integerScale = true;
+    private boolean fullscreen;
+    private Filter filter = Filter.PIXEL;
+    private Aspect aspect = Aspect.NATIVE;
+    private Palette palette = Palette.ORIGINAL;
 
     DisplayPanel(Runnable openRom) {
         super(new GridBagLayout());
         setOpaque(false);
         getAccessibleContext().setAccessibleName("TouEmu · GBA · GBC · NES");
-        RetroTheme.button(openButton);
+        theme.button(openButton);
         openButton.addActionListener(event -> openRom.run());
 
         GridBagConstraints buttonPosition = new GridBagConstraints();
@@ -62,22 +79,42 @@ final class DisplayPanel extends JPanel {
         repaint();
     }
 
-    void setScanlines(boolean scanlines) {
-        this.scanlines = scanlines;
+    void setFilter(Filter filter) {
+        this.filter = filter;
         repaint();
     }
 
-    void setSmoothFilter(boolean smoothFilter) {
-        this.smoothFilter = smoothFilter;
+    void setAspect(Aspect aspect) {
+        this.aspect = aspect;
+        revalidate();
+        repaint();
+    }
+
+    void setIntegerScale(boolean integerScale) {
+        this.integerScale = integerScale;
+        repaint();
+    }
+
+    void setFullscreen(boolean fullscreen) {
+        this.fullscreen = fullscreen;
+        revalidate();
+        repaint();
+    }
+
+    void setPalette(Palette palette) {
+        this.palette = palette;
+        updatePalette();
+        repaint();
+    }
+
+    void setTheme(RetroTheme theme) {
+        this.theme = theme;
+        theme.button(openButton);
         repaint();
     }
 
     void showVideo(ConsoleType type, Video video) {
-        bezel = switch (type) {
-            case GBA -> GBA;
-            case GBC -> GBC;
-            case NES -> NES;
-        };
+        consoleType = type;
         if (image == null || image.getWidth() != video.width() || image.getHeight() != video.height()) {
             image = new BufferedImage(video.width(), video.height(), BufferedImage.TYPE_INT_ARGB);
             revalidate();
@@ -87,7 +124,30 @@ final class DisplayPanel extends JPanel {
             getAccessibleContext().setAccessibleName("Tela do jogo");
         }
         video.copyArgbTo(((DataBufferInt) image.getRaster().getDataBuffer()).getData());
+        updatePalette();
         repaint();
+    }
+
+    private void updatePalette() {
+        if (image == null || consoleType != ConsoleType.GBC || palette == Palette.ORIGINAL) {
+            paletteImage = null;
+            return;
+        }
+        if (paletteImage == null || paletteImage.getWidth() != image.getWidth()
+                || paletteImage.getHeight() != image.getHeight()) {
+            paletteImage = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_ARGB);
+        }
+        int[] nativePixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        int[] previewPixels = ((DataBufferInt) paletteImage.getRaster().getDataBuffer()).getData();
+        for (int i = 0; i < nativePixels.length; i++) {
+            previewPixels[i] = palette.color(nativePixels[i]);
+        }
+    }
+
+    BufferedImage copyFrame() {
+        var copy = new BufferedImage(image.getWidth(), image.getHeight(), image.getType());
+        copy.setData(image.getRaster());
+        return copy;
     }
 
     @Override
@@ -95,7 +155,27 @@ final class DisplayPanel extends JPanel {
         if (image == null) {
             return new Dimension(WELCOME_WIDTH, WELCOME_HEIGHT);
         }
-        return new Dimension(image.getWidth() * scale + SIDE * 2, image.getHeight() * scale + TOP + BOTTOM);
+        double baseWidth = aspect == Aspect.FOUR_THREE ? image.getHeight() * 4.0 / 3 : image.getWidth();
+        return new Dimension((int) Math.round(baseWidth * scale) + SIDE * 2, image.getHeight() * scale + TOP + BOTTOM);
+    }
+
+    private Dimension fittedFrame() {
+        Dimension frame = getPreferredSize();
+        if (image == null || (!fullscreen && integerScale)) {
+            return frame;
+        }
+        int availableWidth = Math.max(1, getWidth() - SIDE * 2);
+        int availableHeight = Math.max(1, getHeight() - TOP - BOTTOM);
+        if (aspect == Aspect.STRETCH && !integerScale) {
+            return new Dimension(availableWidth + SIDE * 2, availableHeight + TOP + BOTTOM);
+        }
+        double baseWidth = aspect == Aspect.FOUR_THREE ? image.getHeight() * 4.0 / 3 : image.getWidth();
+        double factor = Math.min(availableWidth / baseWidth, (double) availableHeight / image.getHeight());
+        if (integerScale && factor >= 1) {
+            factor = Math.floor(factor);
+        }
+        return new Dimension(Math.max(1, (int) Math.round(baseWidth * factor)) + SIDE * 2,
+                Math.max(1, (int) Math.round(image.getHeight() * factor)) + TOP + BOTTOM);
     }
 
     @Override
@@ -103,14 +183,14 @@ final class DisplayPanel extends JPanel {
         super.paintComponent(graphics);
         Graphics2D surface = (Graphics2D) graphics.create();
         try {
-            Dimension frame = getPreferredSize();
+            Dimension frame = fittedFrame();
             int x = (getWidth() - frame.width) / 2;
             int y = (getHeight() - frame.height) / 2;
             paintBezel(surface, x, y, frame.width, frame.height);
             if (image == null) {
                 paintWelcome(surface, x, y, frame.width, frame.height);
             } else {
-                paintVideo(surface, x + SIDE, y + TOP);
+                paintVideo(surface, x + SIDE, y + TOP, frame.width - SIDE * 2, frame.height - TOP - BOTTOM);
             }
         } finally {
             surface.dispose();
@@ -118,66 +198,76 @@ final class DisplayPanel extends JPanel {
     }
 
     private void paintBezel(Graphics2D surface, int x, int y, int width, int height) {
-        surface.setColor(bezel.face());
+        surface.setColor(theme.color(FRAME));
         surface.fillRect(x + 2, y, width - 4, height);
         surface.fillRect(x, y + 2, width, height - 4);
-        surface.setColor(bezel.highlight());
+        surface.setColor(theme.color(FRAME_LIGHT));
         surface.fillRect(x + 2, y, width - 4, 2);
         surface.fillRect(x, y + 2, 2, height - 4);
-        surface.setColor(RetroTheme.EDGE);
+        surface.setColor(theme.color(EDGE));
         surface.fillRect(x + 2, y + height - 2, width - 4, 2);
         surface.fillRect(x + width - 2, y + 2, 2, height - 4);
 
-        surface.setColor(RECESS);
+        surface.setColor(theme.color(RECESS));
         surface.fillRect(x + SIDE - 4, y + TOP - 4, width - 2 * SIDE + 8, height - TOP - BOTTOM + 8);
 
         int bottom = y + height - 14;
-        surface.setColor(bezel.accent());
+        surface.setColor(theme.color(FRAME_ACCENT));
         surface.fillRect(x + SIDE, bottom, 6, 4);
         surface.fillRect(x + SIDE + 10, bottom + 1, 20, 2);
-        surface.setColor(RECESS);
+        surface.setColor(theme.color(RECESS));
         for (int slot = 0; slot < 4; slot++) {
             surface.fillRect(x + width - SIDE - 4 - slot * 7, bottom - 1, 4, 6);
         }
     }
 
     private void paintWelcome(Graphics2D surface, int x, int y, int width, int height) {
-        surface.setColor(START_SCREEN);
+        surface.setColor(theme.color(WELCOME));
         surface.fillRect(x + SIDE, y + TOP, width - 2 * SIDE, height - TOP - BOTTOM);
         int centerX = x + width / 2;
         int centerY = y + height / 2;
-        surface.setColor(RetroTheme.INK);
+        surface.setColor(theme.text(INK, WELCOME));
+        BufferedImage logo = theme.logo();
         if (logo == null) {
-            surface.setFont(RetroTheme.font(42));
+            surface.setFont(theme.font(42));
             drawCentered(surface, "TouEmu", centerX, centerY - 29);
         } else {
             surface.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
                     RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-            int logoWidth = logo.getWidth() * 3;
-            int logoHeight = logo.getHeight() * 3;
+            double scale = Math.min(3, Math.min((width - 2 * SIDE - 24.0) / logo.getWidth(), 110.0 / logo.getHeight()));
+            int logoWidth = Math.max(1, (int) (logo.getWidth() * scale));
+            int logoHeight = Math.max(1, (int) (logo.getHeight() * scale));
             surface.drawImage(logo, centerX - logoWidth / 2, centerY - 18 - logoHeight,
                     logoWidth, logoHeight, null);
         }
-        surface.setFont(RetroTheme.font(21));
-        surface.setColor(RetroTheme.MUTED);
+        surface.setFont(theme.font(21));
+        surface.setColor(theme.text(MUTED, WELCOME));
         drawCentered(surface, "GBA  ·  GBC  ·  NES", centerX, centerY + 14);
     }
 
-    private void paintVideo(Graphics2D surface, int x, int y) {
-        int width = image.getWidth() * scale;
-        int height = image.getHeight() * scale;
+    private void paintVideo(Graphics2D surface, int x, int y, int width, int height) {
         surface.setColor(Color.BLACK);
         surface.fillRect(x, y, width, height);
-        surface.setRenderingHint(RenderingHints.KEY_INTERPOLATION, smoothFilter
+        surface.setRenderingHint(RenderingHints.KEY_INTERPOLATION, filter == Filter.SMOOTH || filter == Filter.CRT
                 ? RenderingHints.VALUE_INTERPOLATION_BILINEAR
                 : RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-        surface.drawImage(image, x, y, width, height, null);
-        if (scanlines) {
+        surface.drawImage(paletteImage != null ? paletteImage : image, x, y, width, height, null);
+        if ((filter == Filter.SCANLINES || filter == Filter.LCD || filter == Filter.CRT) && height >= 2 * image.getHeight()) {
             surface.setColor(SCANLINE);
-            int spacing = Math.max(2, scale);
-            for (int row = spacing - 1; row < height; row += spacing) {
-                surface.fillRect(x, y + row, width, 1);
+            for (int row = 1; row <= image.getHeight(); row++) {
+                surface.fillRect(x, y + row * height / image.getHeight() - 1, width, 1);
             }
+        }
+        if (filter == Filter.LCD && width >= 2 * image.getWidth()) {
+            surface.setColor(SCANLINE);
+            for (int column = 1; column <= image.getWidth(); column++) {
+                surface.fillRect(x + column * width / image.getWidth() - 1, y, 1, height);
+            }
+        }
+        if (filter == Filter.CRT) {
+            surface.setPaint(new RadialGradientPaint(x + width / 2f, y + height / 2f, Math.max(width, height) * 0.64f,
+                    new float[] {0.45f, 1f}, new Color[] {new Color(0, 0, 0, 0), new Color(0, 0, 0, 135)}));
+            surface.fillRect(x, y, width, height);
         }
     }
 
@@ -185,13 +275,4 @@ final class DisplayPanel extends JPanel {
         surface.drawString(text, x - surface.getFontMetrics().stringWidth(text) / 2, baseline);
     }
 
-    private static BufferedImage loadLogo() {
-        try (var stream = DisplayPanel.class.getResourceAsStream("art/touemu-logo.png")) {
-            return stream == null ? null : ImageIO.read(stream);
-        } catch (IOException e) {
-            return null;
-        }
-    }
-
-    private record Bezel(Color face, Color highlight, Color accent) { }
 }

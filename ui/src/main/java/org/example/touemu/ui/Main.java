@@ -39,7 +39,8 @@ public final class Main {
         Path startupRom = rom;
         BiosSettings biosSettings = new BiosSettings(biosDirectory);
         SwingUtilities.invokeLater(() -> {
-            RetroTheme.install();
+            var settings = new DesktopSettings(DesktopFiles.directory().resolve("desktop.properties"), System.err::println);
+            UiText.use(settings.text("language", "pt"));
             EmulatorWindow window = new EmulatorWindow(biosSettings);
             window.setVisible(true);
             if (startupRom != null) {

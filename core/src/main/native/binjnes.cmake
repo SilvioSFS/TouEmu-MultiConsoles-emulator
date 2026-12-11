@@ -49,9 +49,29 @@ endfunction()
 file(READ "${binjnes_source}/emulator.h" header)
 binjnes_replace(header "bool allow_simulataneous_dpad_opposites;"
     "bool allow_simulataneous_dpad_opposites;\n  u8 muted_channels;")
+binjnes_replace(header "EmulatorConfig config;" [=[
+EmulatorConfig config;
+  unsigned game_genie_count;
+  struct { u16 address; u8 value; int compare; } game_genie[64];]=])
 file(CONFIGURE OUTPUT "${binjnes_generated}/emulator.h" CONTENT "${header}" @ONLY)
 
 file(READ "${binjnes_source}/emulator.c" source)
+binjnes_replace(source "static inline u8 rom_read(E *e, u16 addr) {" [=[
+static inline u8 game_genie_read(E* e, u16 address, u8 original) {
+  for (unsigned i = 0; i < e->game_genie_count; ++i) {
+    if (e->game_genie[i].address == address &&
+        (e->game_genie[i].compare < 0 || e->game_genie[i].compare == original)) {
+      return e->game_genie[i].value;
+    }
+  }
+  return original;
+}
+
+static inline u8 rom_read(E *e, u16 addr) {]=])
+binjnes_replace(source "return e->s.c.open_bus = e->prg_rom_map[(addr >> 13) & 3][addr & 0x1fff];"
+    "return e->s.c.open_bus = game_genie_read(e, addr, e->prg_rom_map[(addr >> 13) & 3][addr & 0x1fff]);")
+binjnes_replace(source "return c->open_bus = e->mapper_read(e, addr);\n    }\n    return rom_read(e, addr);"
+    "return c->open_bus = game_genie_read(e, addr, e->mapper_read(e, addr));\n    }\n    return rom_read(e, addr);")
 # Mute at the mixer to preserve timers, envelopes, DMA and IRQs in the emulated APU.
 binjnes_replace(source "if (a->update & 0b11) {" [=[
 for (int track = 0; track < 4; ++track) {

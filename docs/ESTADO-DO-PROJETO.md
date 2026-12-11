@@ -1,29 +1,46 @@
 # Estado do projeto
 
-Levantamento de 9 de dezembro de 2026, atualizado ao fim da etapa 1. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
+Atualizado em 10 de dezembro de 2026, ao fim da etapa 7. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
 
 | Recurso | GBA | GB/GBC | NES | Evidência |
 | --- | --- | --- | --- | --- |
 | Abrir e validar ROM solta | Funcionando | Funcionando | Funcionando | FireRed no GBA e cartuchos sintéticos para GBC e NES em testes Linux. `RomLoader` verifica extensão e cabeçalho |
-| Abrir ROM em ZIP | Funcionando | Funcionando | Funcionando | FireRed em ZIP verificado anteriormente no Linux. Nesta etapa, a janela executou o cartucho sintético de NES em um ZIP. GB/GBC usa o fluxo comum de `RomLoader` |
+| Abrir ROM em ZIP | Funcionando | Funcionando | Funcionando | FireRed em ZIP verificado anteriormente no Linux. Na etapa 1, a janela executou o cartucho sintético de NES em um ZIP. GB/GBC usa o fluxo comum de `RomLoader` |
 | Lista de escolha para ZIP com várias ROMs | Funcionando | Funcionando | Funcionando | Fluxo comum confirmado por leitura de `EmulatorWindow` e `RomLoader` |
 | Configurar e executar a BIOS ou boot ROM | Funcionando | Funcionando | Não se aplica | Reset em `0x00000000` verificado para GBA e GBC. O NES usa `BootRom.notRequired()` |
 | Inicializar a CPU pelo cartucho sem BIOS | Funcionando | Funcionando | Funcionando | Inicialização direta exercitada nos três consoles com cartuchos sintéticos. O teste de NES executa instruções 6502 que configuram o vídeo e a APU |
 | Executar quadros e desenhar o jogo | Funcionando | Funcionando | Parcial | GBA/GBC foram testados anteriormente com firmware e inicialização direta. Para NES, a CPU, a PPU e a APU rodaram com um cartucho NROM sintético. A cobertura de outros mapeadores ainda precisa de testes |
-| Tela retrô, moldura, escala, filtros e scanlines | Funcionando | Funcionando | Funcionando | Validados na janela em testes anteriores. Nesta etapa o NES forneceu imagem gerada pela PPU ao componente de vídeo |
+| Tela retrô, moldura, escala, filtros e scanlines | Funcionando | Funcionando | Funcionando | Validados na janela em testes anteriores. Na etapa 1, o NES forneceu imagem gerada pela PPU ao componente de vídeo |
 | Rodapé com console, nome da ROM, BIOS e FPS | Funcionando | Funcionando | Funcionando | O teste da janela observou o indicador de FPS ativo nos três consoles |
-| Teclado configurável e integração com o jogo | Funcionando | Funcionando | Parcial | `InputController` entrega os botões ao mGBA e à primeira porta do binjnes. A resposta a teclas em jogos de NES ainda não foi verificada |
-| Gamepad físico, conexão e remapeamento | Não verificado | Não verificado | Não verificado | Implementação GLFW e diálogo presentes. Teste com dispositivos físicos pendente |
+| Teclado configurável e integração com o jogo | Funcionando | Funcionando | Funcionando | Entradas entregues ao mGBA e às duas portas do binjnes. Dois conjuntos de teclas foram verificados na janela com NES sintético |
+| Gamepads, perfis e teste visual | Parcial | Parcial | Parcial | SDL3 testado com gamepad padronizado e joystick genérico virtuais. Testes cobriram conexão, desconexão, direcional, gatilho, persistência e remapeamento. Xbox, PlayStation, Switch Pro e genéricos físicos **não verificados** |
+| Vibração | Parcial | Parcial | Parcial | Pulso confirmado pelo retorno de um controle virtual SDL. Um cartucho sintético MBC5 confirmou o sinal do mGBA em GB/GBC. Motores físicos e sinal de cartuchos de GBA **não verificados** |
+| Atalhos configuráveis do aplicativo | Parcial | Parcial | Funcionando | Teste da janela com NES sintético exercitou avanço, rebobinagem, pausa, menu, tela cheia, estado rápido, PNG e remapeamento. A desconexão do controle virtual liberou a rebobinagem. A janela com GBA e GB/GBC nesta etapa e o uso de gamepads físicos estão **não verificados** |
+| Perfis de jogador durante a partida | Parcial | Funcionando | Funcionando | Perfis 1 e 2 usados pelo multiplayer local. Atribuição e desconexão verificadas com controle virtual no NES. Tela dividida verificada em GB/GBC. A janela de GBA e os controles físicos estão **não verificados** |
+| Multiplayer local de NES | Não se aplica | Não se aplica | Funcionando | As duas portas foram lidas separadamente por cartucho sintético. O binjnes desta versão expõe duas portas e carece de Four Score |
+| Cabo link local | Funcionando | Funcionando | Não se aplica | Os cartuchos sintéticos de GBA trocaram palavras no modo multiplayer. Os de GB/GBC trocaram bytes com cada lado fornecendo o clock. Jogos comerciais e outros modos de SIO seguem **não verificados** |
+| Netplay experimental | Parcial | Parcial | Parcial | TCP no loopback com atraso negociado e comparação periódica de estados. Duas janelas em JVMs independentes passaram de 180 quadros em cada console. O NES interrompeu uma divergência induzida. Internet, jogos comerciais e Windows **não verificados** |
 | PCM e controle por canal | Funcionando | Funcionando | Funcionando | Testes isolaram os seis canais do GBA, os quatro do GBC e os cinco do NES, e mediram a contagem de amostras a 44.100 e 48.000 Hz |
 | Menu e saída Java Sound | Parcial | Parcial | Parcial | PCM capturado por uma saída ALSA virtual no Linux. A janela foi testada com volume, mudo, canais, troca de taxa, pausa, retomada e reset |
 | Audição em dispositivo físico, estalos e atraso perceptível | Não verificado | Não verificado | Não verificado | O dispositivo virtual comprova a entrega do PCM. A audição, a latência com hardware real e o comportamento no Windows continuam pendentes |
-| Cálculo de caminho de `.sav` e de estado | Funcionando | Funcionando | Funcionando | Funções de `SaveStorage` usam o nome do cartucho, inclusive de entradas ZIP |
-| Leitura e gravação persistentes de `.sav` e save states | Não implementado | Não implementado | Não implementado | Nenhuma sessão ou menu chama uma implementação de `SaveStorage` |
-| Histórico de jogos recentes | Não implementado | Não implementado | Não implementado | `RomImage` mantém a origem durante a sessão. Não há histórico persistente ou menu de recentes |
+| Velocidade de 0,5×, 2×, 4×, 8× e sem limite | Funcionando | Funcionando | Funcionando | Cadência medida no loop de emulação no Linux com cartuchos sintéticos. O modo sem limite executou mais quadros que 8× nos três consoles |
+| Modos segurar e alternar na janela principal | Parcial | Parcial | Parcial | O modo segurar foi exercitado na janela com NES sintético. A alternância tem teste de interface com sinais simulados. A entrada com controles físicos **não verificada** |
+| Áudio no avanço rápido | Parcial | Parcial | Parcial | **Acelerado** é o padrão. A saída ALSA virtual do GBA recebeu PCM em 1×, 2×, 4×, 8×, sem limite e de volta a 1× na mesma sessão, com **Mudo** silencioso. Audição em hardware e saída acelerada de GB/GBC e NES **não verificadas** |
+| Rebobinagem em memória | Funcionando | Funcionando | Funcionando | Testes restauraram a imagem e confirmaram a retomada a partir do estado anterior nos três núcleos. O histórico descartou estados antigos e respeitou a redução do limite. Jogos comerciais, rebobinagem durante o boot da BIOS e compatibilidade ampla de mapeadores **não verificados** |
+| Estados persistentes com miniatura e estado automático opcional | Parcial | Parcial | Funcionando | Cinco slots por ROM e um slot automático. Os três núcleos restauraram o estado de um arquivo em uma nova instância. Os testes de NES também conferiram miniaturas e rejeitaram dados corrompidos. O autosave pela janela em GBA e GB/GBC está **não verificado** |
+| Save de bateria `.sav` | Parcial | Parcial | Parcial | O core calcula o caminho do arquivo. A sessão de jogo ainda carece de integração para ler e gravar `.sav` de forma independente |
+| Biblioteca, favoritos, recentes e tempo jogado | Parcial | Parcial | Funcionando | Persistência por SHA-256 da ROM, incluindo a origem ZIP. Busca, favoritos e registro de tempo foram exercitados na janela do NES no Linux. Os testes também recuperaram a entrada de um ZIP e preservaram alterações de duas instâncias da biblioteca. A reabertura pela janela de entradas ZIP de GBA e GB/GBC está **não verificada** |
+| Códigos de trapaça | Parcial | Parcial | Parcial | Cartuchos sintéticos exercitaram GameShark e CodeBreaker no mGBA e Game Genie com byte de comparação no binjnes. Compatibilidade com outros tipos de código, mapeadores e jogos comerciais **não verificada**. [Decodificação do Game Genie](https://tuxnes.sourceforge.net/gamegenie.html) · [mGBA 0.10.5](https://github.com/mgba-emu/mgba/tree/0.10.5/src) |
+| Captura PNG e gravação AVI ou WAV | Parcial | Parcial | Funcionando | PNG verificado na etapa 3. Na etapa 6, os testes de NES geraram WAV PCM e AVI com quadros MJPEG. Os arquivos gravados pela janela foram decodificados no Linux. A gravação com GBA e GB/GBC está **não verificada** |
+| Escala inteira, proporção, filtros e paleta GB/GBC | Parcial | Parcial | Parcial | A janela do NES executou as opções CRT e 4:3 e persistiu a seleção. Comparação visual dos filtros e das paletas em hardware e Windows **não verificada** |
+| Preferências, idioma e pausa por foco | Parcial | Parcial | Parcial | Configurações desktop persistem em `desktop.properties`. A janela do NES foi exercitada em inglês e pausou ao perder o foco. Alguns diagnósticos de falha continuam em português |
+| Temas JSON e contraste dos menus | Funcionando | Funcionando | Funcionando | A janela no Linux trocou as cores e o ícone a cada ROM e manteve a escolha ao reabrir. A importação, edição de cores e exportação foram exercitadas em Xvfb. Os testes renderizaram submenus e opções selecionadas com Metal e Nimbus. A aparência no Windows está **não verificada** |
 
 ## Build executado
 
-**`clean verify` passou nos cinco módulos, com sete testes e zero falhas**. A verificação rodou em cópia temporária, no Linux x86-64, com Maven 3.8.7, CMake 3.28.3 e JDK 27.0.1.0.3 compilando para Java 17. O teste da janela usou Xvfb e ALSA virtual. O JAR montado contém as bibliotecas nativas e as licenças dos dois núcleos. Os cartuchos sintéticos são gerados em diretórios temporários durante os testes.
+**`clean verify` passou nos cinco módulos, com 37 testes e zero falhas.** A verificação da etapa 7 rodou em cópia temporária, no Linux x86-64, com Maven 3.8.7, CMake 3.28.3 e JDK 27.0.1.0.3 compilando para Java 17. O build usou os fontes nativos locais com verificação de SHA-256 e as dependências do Maven Central. A janela foi exercitada no Java 21 do sistema, em Xvfb e com ALSA virtual. Os cartuchos sintéticos foram gerados em diretórios temporários. O build no Windows está **não verificado**.
+
+O erro original de JNI foi reproduzido com o Java 21 de `/usr/lib/jvm/java-21-openjdk-amd64`, usado pelo Maven quando `JAVA_HOME` está vazio nesta máquina. Esse caminho carece de `include/jni.h`. O CMake passou a informar o caminho selecionado e pedir um JDK completo. A versão de Java usada pelo Maven aparece em `mvn -v`.
 
 ```bash
 mvn -B -ntp clean verify
@@ -33,14 +50,67 @@ java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar
 | Recurso compartilhado | Estado | Evidência |
 | --- | --- | --- |
 | Build Maven e bibliotecas nativas no Linux x86-64 | Funcionando | `clean verify` gerou as classes, `libtouemu_mgba.so`, `libtouemu_nes.so` e o JAR com dependências |
-| Pacote `.deb` | Funcionando na validação anterior | `dpkg-deb` confirmou pacote `touemu`, versão `0.1.0-1` e arquitetura `amd64`. O lançador do pacote extraído respondeu a `--help`. O pacote com áudio está **não verificado** |
+| Pacote `.deb` | Funcionando na validação anterior | `dpkg-deb` confirmou pacote `touemu`, versão `0.1.0-1` e arquitetura `amd64`. O lançador do pacote extraído respondeu a `--help`. O instalador com o SDL3 está **não verificado** |
 | Pacote `.exe`, assistente e atalhos | Não verificado | Perfil Maven e argumentos do `jpackage` presentes. Resta compilar e instalar no Windows |
 | Publicação automática pelo GitHub | Não implementado na raiz Git consultada | O workflow de referência está na pasta pai. Disponibilidade de Releases e políticas do remoto não verificadas |
-| Exclusão de arquivos locais e de build no Git | Parcial | O `.gitignore` está na pasta pai. O levantamento da etapa 0 contou quatro arquivos de BIOS e 3.016 entradas em `target/` no índice da raiz Maven |
+| Exclusão de arquivos locais e de build no Git | Parcial | O `.gitignore` está na pasta pai. O índice da raiz Maven tem quatro arquivos de BIOS e 3.065 entradas em `target/`, incluindo 157 ROMs de teste dos fontes extraídos do mGBA |
 
 Para validar o áudio em hardware, abra um jogo próprio de cada console com música e efeitos. Alterne volume, mudo, canais e taxa em **Áudio**. Pause, retome e resete durante a reprodução. Observe se o som acompanha as ações e se surgem estalos ou interrupções durante alguns minutos de jogo. Para compilar com os fontes já baixados, use as opções locais descritas em [Instaladores](INSTALADORES.md#build-com-código-fonte-local).
 
 O suporte de NES permanece **parcial**. O binjnes rejeita mapeadores fora da sua cobertura e a ponte rejeita tamanhos NES 2.0 codificados por expoente. Os interruptores de canal do NES cobrem os cinco geradores da APU. **Mudo** também silencia áudio de expansão de cartucho. A compatibilidade de jogos comerciais de NES, a compilação no Windows e o áudio em hardware real permanecem **não verificados** nesta etapa.
+
+## Como validar a etapa 2
+
+1. Compile com `mvn -B -ntp clean verify` e abra o JAR com dependências. Use um jogo próprio de cada console em um trecho com movimento e som.
+2. Em **Emulação → Velocidade → Taxa de avanço rápido**, compare **2×**, **4×**, **8×** e **Sem limite**. Segure **F6** ou **R3** para acelerar e solte para voltar. Em **Atalho de avanço rápido → Alternar**, confirme que cada novo toque liga ou desliga o avanço. O item **Avanço rápido (liga/desliga)** também alterna pelo menu.
+3. Use **F8** ou **Câmera lenta (0,5×)**. Compare os FPS do rodapé com os de 1×. As taxas são alvos e dependem do custo de emular cada jogo. Em **Áudio no avanço rápido**, compare **Mudo** e **Acelerado**. No modo sem limite, o áudio acompanha a velocidade medida.
+4. Jogue por alguns segundos e segure **F9** ou **L3**. Observe o jogo voltar em passos de até quatro quadros e parar ao atingir o estado mais antigo. Solte o atalho e confirme que é possível seguir daquele ponto. Repita após pausar e retomar, após resetar e após trocar de cartucho.
+5. Compare **16 MiB** com **64 MiB** em **Memória da rebobinagem**. Selecione **Desligada** e confirme que o atalho fica inativo. O padrão é **64 MiB** e a escolha é persistente. O limite conta os dados dos estados mantidos em RAM.
+
+Os atalhos do gamepad usam os cliques dos analógicos direito e esquerdo. Controles genéricos usam os índices 10 e 9. Se uma tecla ou um botão já estiver mapeado para uma ação do jogo, ela tem prioridade. A rebobinagem suspende o áudio e retoma do ponto escolhido. Resetar ou carregar outro cartucho limpa o histórico.
+
+## Como validar a etapa 3
+
+1. Abra **Controles → Configurar e testar…**, conecte e desconecte um controle. Confira os dispositivos detectados e as entradas na tela. Teste um direcional, um gatilho e a vibração em um controle compatível.
+2. Escolha um console, jogador e perfil. Remapeie uma ação e um atalho. Ajuste os limiares, salve e reabra o diálogo. Confira se o perfil reaparece após desconectar e se outro console ou jogador mantém a própria configuração.
+3. Abra um jogo e use o perfil do jogador 1. Confira o turbo e teste **F5/F7** para salvar e carregar o estado rápido, **F6/F9** para velocidade e rebobinagem, **P** para pausa, **F10** para o menu, **F11** para tela cheia e **F12** para a captura. Se remapeou algum atalho, use a nova entrada. [Mapeamentos e testes](ENTRADA.md)
+
+## Como validar a etapa 4
+
+1. Abra um jogo com som e segure **F6**. Alterne entre **2×**, **4×**, **8×** e **Sem limite** em **Emulação → Velocidade**. O som deve continuar com **Áudio no avanço rápido → Acelerado**. Alterne para **Mudo**, volte a **Acelerado** e confirme que o áudio também volta ao soltar F6.
+2. Abra um cartucho de NES com multiplayer local. Em **Emulação → Multiplayer local → Atribuir controles…**, selecione um controle para cada jogador ou use as duas configurações de teclado. Confira que cada jogador movimenta somente seu personagem. [Teclas do jogador 2](ENTRADA.md)
+3. No GBA ou GB/GBC, abra o primeiro cartucho e use **Emulação → Multiplayer local → Abrir segundo cartucho…**. Escolha um cartucho compatível do mesmo console. Os dois jogos começam juntos, em tela dividida. Em cada jogo, entre no modo que usa o cabo. **Resetar** reinicia os dois e **Encerrar cabo link** reabre o primeiro sozinho.
+
+Durante o cabo link, a saída de som e o indicador de BIOS correspondem ao lado esquerdo. A rebobinagem e o estado rápido ficam indisponíveis porque os estados individuais dos núcleos carecem do estado do cabo. A compatibilidade com jogos comerciais, o cabo em Windows e a audição em hardware estão **não verificados**.
+
+## Como validar a etapa 5
+
+1. Abra duas instâncias do TouEmu e carregue a mesma ROM em ambas. No GBA ou GB/GBC, prepare os dois cartuchos pela opção de cabo link local, na mesma ordem.
+2. Em uma janela, use **Emulação → Netplay experimental → Criar sala…**. Na outra, use **Entrar por IP…** com `127.0.0.1` e a porta escolhida. Confira o papel de cada jogador e o atraso no rodapé.
+3. Teste entradas simultâneas. Para conferir a validação da sala, tente entrar com outra ROM. Use **Sair da sala** para retornar à sessão local. [Guia do multiplayer online](MULTIPLAYER.md)
+
+Rollback fica pendente. Os testes verificaram cartuchos sintéticos em TCP local e interromperam a sessão quando o estado de um lado foi alterado de propósito. Determinismo com outros mapeadores, jogos comerciais, Internet pública e Windows continua **não verificado**.
+
+## Como validar a etapa 6
+
+1. Abra um jogo e use **Emulação → Estados salvos…** para gravar os slots 1 e 2 em momentos distintos. Feche o TouEmu, abra o mesmo jogo e confira as duas miniaturas. Carregue cada slot e compare a posição do jogo. Em **Preferências**, habilite **Estado automático**, jogue, feche a janela e reabra o jogo para conferir a retomada.
+2. Em **Emulação → Códigos de trapaça…**, insira um código correspondente à revisão da sua ROM. Use um código por linha. Reabra o jogo e confira que o código permanece salvo. Coloque `#` no início da linha para desativá-lo. [Formatos aceitos](FORMATOS.md#códigos-de-trapaça)
+3. Abra **Arquivo → Biblioteca…**, busque pelo nome ou console, marque um favorito e filtre por **Só favoritos**. Reabra o jogo pela biblioteca. Pause e feche a janela, depois confira o tempo registrado e o item em **Arquivo → Recentes**.
+4. Em **Tela**, compare **Escala inteira**, **Proporção**, os cinco filtros e a **Paleta GB/GBC** em um jogo compatível. Para experimentar **Esticar**, desmarque **Escala inteira** e redimensione a janela. Entre e saia da tela cheia com **F11** ou seu atalho configurado.
+5. Use **Tela → Capturar imagem…**, **Gravar vídeo…** e **Gravar áudio…**. Encerre cada gravação para abrir o arquivo resultante. O vídeo é AVI com quadros MJPEG, e a faixa de áudio fica em uma gravação WAV separada. [Captura e gravação](FORMATOS.md#captura-e-gravação)
+6. Em **Preferências**, habilite **Pausar ao perder o foco** e mude para outra janela. Confira a pausa no rodapé ao voltar. Selecione **Idioma → English**, reabra o TouEmu e confira os menus e as opções persistidas.
+
+## Como validar a etapa 7
+
+1. Com a tela inicial aberta, passe o mouse por **Arquivo → BIOS** e **Tela → Filtro**. Confira se os nomes dos submenus, as opções selecionadas e as desativadas são legíveis. Em **Áudio → Volume**, confira também os números do controle.
+2. Abra **Preferências → Temas por console…**. Escolha GBA, use **Editar cores…** para criar uma cópia e clique em **Aplicar**. Escolha um tema diferente para GB/GBC ou NES. Abra uma ROM de cada console e confira a troca de moldura e de cores.
+3. Use **Exportar JSON…** e depois **Importar JSON…** com o arquivo salvo. Reabra o TouEmu para confirmar as escolhas e selecione **Retrô (padrão)** para voltar à aparência original. [Exemplo de JSON e campos aceitos](TEMAS.md)
+
+## Etapas seguintes
+
+| Etapa | Base disponível | Pendente |
+| --- | --- | --- |
+| 8 · Instaladores | Perfil Maven para `.deb` e `.exe`, workflow de referência na pasta pai e módulos Java dos núcleos sem imports de Swing, AWT ou LWJGL | Aplicativo Android, empacotamento e assinatura do APK, workflow na raiz, artefatos por push e PR, publicação por tag e verificação no Windows |
 
 ## Inconsistências e pontos a confirmar
 

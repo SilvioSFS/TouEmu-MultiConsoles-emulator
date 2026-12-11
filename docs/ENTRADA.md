@@ -1,38 +1,37 @@
 # Teclado e gamepad
 
-| Ação | Teclado padrão | Gamepad padrão (GLFW) | Controle genérico |
+| Ação | Teclado padrão | Gamepad padrão | Controle genérico |
 | --- | --- | --- | --- |
-| Cima | Seta para cima | Direcional para cima (11) | Direcional `hat 0` para cima |
-| Baixo | Seta para baixo | Direcional para baixo (13) | Direcional `hat 0` para baixo |
-| Esquerda | Seta para a esquerda | Direcional para a esquerda (14) | Direcional `hat 0` para a esquerda |
-| Direita | Seta para a direita | Direcional para a direita (12) | Direcional `hat 0` para a direita |
-| A | Z | A (0) | Botão 0 |
-| B | X | B (1) | Botão 1 |
-| L | A | Ombro esquerdo (4) | Botão 4 |
-| R | S | Ombro direito (5) | Botão 5 |
-| Start | Enter | Start (7) | Botão 7 |
-| Select | Backspace | Back (6) | Botão 6 |
+| Direções | Setas | Direcional | Direcional `hat 0` |
+| A / B | Z / X | Botões sul / leste | Botões 0 / 1 |
+| L / R | A / S | Ombros esquerdo / direito | Botões 4 / 5 |
+| Start / Select | Enter / Backspace | Start / Back | Botões 7 / 6 |
+| Turbo A / Turbo B | C / V | Botões oeste / norte | Configurável |
+| Salvar / carregar estado rápido | F5 / F7 | Configurável | Configurável |
+| Avanço rápido / rebobinar | F6 / F9 | R3 / L3 | Botões 10 / 9 |
+| Capturar imagem | F12 | Configurável | Configurável |
+| Pausar / retomar | P | Configurável | Configurável |
+| Abrir / fechar menu | F10 | Configurável | Configurável |
+| Tela cheia | F11 | Configurável | Configurável |
 
-Os números são índices a partir de zero em `InputBindings`. Em um controle genérico, a disposição física depende do dispositivo. Os botões L/R são ações de GBA. O NES usa o mapeamento das demais ações no primeiro controle emulado.
+O SDL3 inclui um banco de mapeamentos para controles Xbox, PlayStation, Nintendo Switch Pro e outros modelos. Ele fornece uma interface comum de gamepad, leitura genérica quando o modelo não tem mapeamento e vibração em dispositivos compatíveis. A camada SDL do LWJGL inclui bibliotecas nativas para as plataformas desktop já listadas no POM. Os índices dos 15 botões padronizados do arquivo antigo foram preservados. [API de gamepad do SDL3](https://github.com/libsdl-org/SDL/blob/main/include/SDL3/SDL_gamepad.h) · [LWJGL 3.4.3](https://github.com/LWJGL/lwjgl3/releases/tag/3.4.3)
 
-## Reconfigurar e testar
+## Configurar e testar
 
-1. Abra **Controles → Configurar e testar…**. A janela lista os controles detectados e mostra as ações no campo **Pressionados**. O teste também funciona a partir da tela inicial.
-2. Escolha uma ação e a coluna **Teclado**, **Gamepad padrão** ou **Controle genérico**. Use **Remapear…** e pressione uma tecla, mova um eixo ou acione um botão. O direcional do tipo `hat` está disponível na coluna de controle genérico. `Esc` cancela a captura.
-3. Use **Desvincular** para limpar uma célula, **Restaurar padrões** para preencher o rascunho com o mapeamento inicial, **Salvar** para aplicar e gravar, ou **Cancelar** para descartar o rascunho.
-4. Teste com a janela principal em foco, com o cartucho aberto e a emulação ativa. A pausa, um menu aberto ou a perda de foco suspendem a entrega de ações ao console.
+1. Abra **Controles → Configurar e testar…** e selecione **Console**, **Jogador** e **Perfil**. **Todos** define o mapeamento comum aos consoles. **Mapeamento geral** inclui o teclado e define o padrão dos gamepads daquele escopo. Para personalizar um controle, selecione o nome detectado. Perfis gravados ficam disponíveis mesmo após desconectar o dispositivo.
+2. Escolha uma célula de teclado, gamepad padrão ou controle genérico. Use **Remapear…** e pressione uma tecla, botão ou direcional. Para remapear um gatilho ou analógico, mova-o até ultrapassar o limiar exibido. **Esc** cancela a captura. **Desvincular** limpa a célula e **Restaurar padrões** reaplica os valores de fábrica ao escopo selecionado.
+3. Ajuste **Zona morta** para os analógicos e **Limiar dos gatilhos** para os gatilhos padronizados. Nos dispositivos genéricos, um eixo que repousa perto de um extremo pode ser reconhecido como gatilho. Os limiares variam de 5% a 95%. Use **Entradas do controle** e as linhas destacadas para testar o sinal físico e seu mapeamento, inclusive com dispositivos conectados durante o diálogo.
+4. Use **Testar vibração** para enviar um pulso curto aos controles compatíveis. Durante o jogo, o mGBA também encaminha a vibração de cartuchos compatíveis. O binjnes não fornece esse sinal.
+5. Clique em **Salvar**, reabra o diálogo e confira o perfil. No NES e no cabo link de GBA ou GB/GBC, escolha os dispositivos em **Emulação → Multiplayer local → Atribuir controles…**. Cada jogador conserva seu teclado. Os dispositivos sem atribuição podem controlar o jogador 1 pela opção automática. A atribuição vale durante a sessão do aplicativo. Ao reconectar um gamepad, escolha-o novamente se tiver sido reconhecido como outro dispositivo.
 
-O `GamepadBackend` consulta o GLFW durante a sessão, distingue gamepads com mapeamento padrão de joysticks genéricos e repassa falhas de inicialização ao diálogo. O mesmo mapeamento da categoria vale para os dispositivos daquela categoria. A compatibilidade com dispositivos físicos específicos está a confirmar.
+Por padrão, o jogador 2 usa **I/J/K/L** para cima, esquerda, baixo e direita, **N/M** para A/B, **U/O** para L/R e **vírgula/ponto** para Start/Select. Os perfis 3 e 4 ficam disponíveis para edição e teste no diálogo.
 
-## Arquivo de configuração
+Segure **Turbo A** ou **Turbo B** para repetir o botão aproximadamente 12 vezes por segundo. O botão normal continua disponível para manter a ação pressionada. Quando uma entrada tem uma ação comum do jogo e um atalho associados, a ação do jogo tem prioridade.
 
-O caminho é `~/.emulador/controles.properties`, a partir da propriedade Java `user.home`. O teclado usa códigos de tecla do AWT. Os controles recebem um tipo e um índice. `none` representa uma ação desvinculada. Se o arquivo estiver ausente, a interface usa os padrões.
+O estado rápido guarda um ponto em RAM para o cartucho atual. **Capturar imagem** grava um PNG do quadro em resolução nativa no caminho selecionado. Os menus **Emulação** e **Tela** também oferecem essas ações. O avanço e a rebobinagem continuam sujeitos às opções do [menu de velocidade](ESTADO-DO-PROJETO.md#como-validar-a-etapa-2).
 
-```properties
-keyboard.A=90
-gamepad.standard.A=button:0
-gamepad.raw.UP=hat_up:0
-gamepad.raw.SELECT=none
-```
+## Perfis e persistência
 
-[Mapeamento e persistência](../ui/src/main/java/org/example/touemu/ui/InputBindings.java) · [Captura e teste](../ui/src/main/java/org/example/touemu/ui/InputDialog.java) · [Leitura de dispositivos](../ui/src/main/java/org/example/touemu/ui/GamepadBackend.java).
+Os perfis são gravados em `~/.emulador/controles.properties`. O TouEmu usa o identificador do modelo do SDL e inclui o número de série quando disponível. Controles iguais sem número de série compartilham o perfil. A configuração geral anterior continua sendo a base do jogador 1. O perfil de um controle tem precedência sobre o padrão daquela plataforma, e o perfil específico de console e controle tem precedência sobre o perfil do mesmo controle em **Todos**.
+
+[Persistência](../ui/src/main/java/org/example/touemu/ui/ControlSettings.java) · [Captura e teste](../ui/src/main/java/org/example/touemu/ui/InputDialog.java) · [Detecção SDL3](../ui/src/main/java/org/example/touemu/ui/GamepadBackend.java).
