@@ -1,0 +1,211 @@
+name: Instaladores do TouEmu
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  desktop:
+    name: Gerar instalador ${{ matrix.platform }}
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: Linux
+            extension: deb
+          - runner: windows-latest
+            platform: Windows
+            extension: exe
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configurar o JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Configurar ferramentas Debian
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot dpkg-dev
+
+      - name: Configurar WiX Toolset 3
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ((Get-Command candle.exe -ErrorAction SilentlyContinue) -and
+              (Get-Command light.exe -ErrorAction SilentlyContinue)) {
+            exit 0
+          }
+
+          $wixBin = Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14\bin'
+          if (-not (Test-Path (Join-Path $wixBin 'candle.exe') -PathType Leaf) -or
+              -not (Test-Path (Join-Path $wixBin 'light.exe') -PathType Leaf)) {
+            $wixZip = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+            $wixBin = Join-Path $env:RUNNER_TEMP 'wix314'
+            Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip
+            $expectedHash = '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31'
+            if ((Get-FileHash -Path $wixZip -Algorithm SHA256).Hash -ne $expectedHash) {
+              throw 'SHA-256 inesperado para o pacote do WiX Toolset 3.'
+            }
+            Expand-Archive -LiteralPath $wixZip -DestinationPath $wixBin
+          }
+
+          if (-not (Test-Path (Join-Path $wixBin 'candle.exe') -PathType Leaf) -or
+              -not (Test-Path (Join-Path $wixBin 'light.exe') -PathType Leaf)) {
+            throw 'Executáveis do WiX Toolset 3 ausentes.'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $wixBin -Encoding utf8
+
+      - name: Compilar e empacotar
+        run: mvn -B -ntp -Pinstaller clean verify
+
+      - name: Conferir o instalador
+        shell: bash
+        env:
+          EXTENSION: ${{ matrix.extension }}
+        run: |
+          shopt -s nullglob
+          packages=(ui/target/installers/*."$EXTENSION")
+          if (( ${#packages[@]} != 1 )) || [[ ! -s "${packages[0]}" ]]; then
+            printf 'Era esperado exatamente um instalador .%s em ui/target/installers/.\n' "$EXTENSION" >&2
+            exit 1
+          fi
+
+      - name: Enviar artefato
+        uses: actions/upload-artifact@v7
+        with:
+          name: touemu-${{ matrix.extension }}
+          path: ui/target/installers/*.${{ matrix.extension }}
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    name: Gerar APK
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configurar JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Configurar Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.31.6'
+
+      - name: Compilar e conferir assinatura
+        working-directory: android
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ github.event_name == 'push' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.event_name == 'push' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            : "${ANDROID_KEYSTORE_PASSWORD:?Secret ausente}"
+            : "${ANDROID_KEY_ALIAS:?Secret ausente}"
+            : "${ANDROID_KEY_PASSWORD:?Secret ausente}"
+            umask 077
+            ANDROID_KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/touemu.XXXXXX.jks")
+            export ANDROID_KEYSTORE_PATH
+            trap 'rm -f -- "$ANDROID_KEYSTORE_PATH"' EXIT
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+            unset KEYSTORE_BASE64
+            variant=release
+            ./gradlew --no-daemon :app:assembleRelease
+          else
+            echo '::warning::Keystore indisponível para este evento. Gerando APK de debug com assinatura automática.'
+            unset KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+            variant=debug
+            ./gradlew --no-daemon :app:assembleDebug
+          fi
+
+          output="app/build/outputs/apk/$variant"
+          metadata="$output/output-metadata.json"
+          filename=$(jq -er '.elements | select(length == 1) | .[0].outputFile' "$metadata")
+          version=$(jq -er '.elements[0].versionName' "$metadata")
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify "$output/$filename"
+          mkdir -p dist
+          cp -- "$output/$filename" "dist/touemu-$version-$variant.apk"
+
+      - name: Enviar artefato
+        uses: actions/upload-artifact@v7
+        with:
+          name: touemu-apk
+          path: android/dist/*.apk
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publicar os instaladores no GitHub
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Reunir os três instaladores
+        uses: actions/download-artifact@v8
+        with:
+          pattern: touemu-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publicar instaladores
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          deb=(dist/*.deb)
+          exe=(dist/*.exe)
+          apk=(dist/*.apk)
+          if (( ${#deb[@]} != 1 || ${#exe[@]} != 1 || ${#apk[@]} != 1 )); then
+            echo 'É esperado um instalador de cada tipo (.deb, .exe e .apk).' >&2
+            exit 1
+          fi
+          packages=("${deb[0]}" "${exe[0]}" "${apk[0]}")
+          for package in "${packages[@]}"; do test -s "$package"; done
+
+          if release=$(gh release view "$RELEASE_TAG" --json isDraft,assets); then
+            if [[ $(jq -r '.isDraft' <<< "$release") == false ]]; then
+              for package in "${packages[@]}"; do
+                jq -e --arg name "${package##*/}" 'any(.assets[]; .name == $name)' <<< "$release" > /dev/null
+              done
+              exit 0
+            fi
+          else
+            gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes
+          fi
+
+          gh release upload "$RELEASE_TAG" "${packages[@]}" --clobber
+          gh release edit "$RELEASE_TAG" --draft=false

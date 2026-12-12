@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-if(JAVA_HOME AND NOT EXISTS "${JAVA_HOME}/include/jni.h")
+if(NOT ANDROID AND JAVA_HOME AND NOT EXISTS "${JAVA_HOME}/include/jni.h")
     message(FATAL_ERROR
         "O Java usado pelo Maven (${JAVA_HOME}) não tem include/jni.h. "
         "Defina JAVA_HOME para um JDK completo e confira com mvn -v antes de compilar.")
@@ -14,9 +14,18 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # mGBA 0.10.5 declares an older minimum than CMake 4 supports.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
-find_package(JNI REQUIRED COMPONENTS JVM)
+if(NOT ANDROID)
+    find_package(JNI REQUIRED COMPONENTS JVM)
+else()
+    # The NDK supplies jni.h. Cartridge archives are handled by the shared Java loader.
+    foreach(feature FFMPEG ZLIB MINIZIP PNG SQLITE3 ELF LZMA LIBZIP LUA)
+        set(USE_${feature} OFF CACHE BOOL "" FORCE)
+    endforeach()
+endif()
 include(FetchContent)
 set(LIBMGBA_ONLY ON)
+set(MGBA_ARCHIVE "https://codeload.github.com/mgba-emu/mgba/tar.gz/refs/tags/0.10.5"
+    CACHE STRING "Pinned mGBA source archive")
 FetchContent_Declare(
     mgba
     URL "${MGBA_ARCHIVE}"
@@ -30,11 +39,15 @@ target_include_directories(touemu_mgba PRIVATE ${JNI_INCLUDE_DIRS})
 target_compile_definitions(touemu_mgba PRIVATE "$<TARGET_PROPERTY:mgba,COMPILE_DEFINITIONS>")
 target_link_libraries(touemu_mgba PRIVATE mgba)
 
-set(native_resources "${JAVA_OUTPUT}/org/example/touemu/core/native")
-set_target_properties(touemu_mgba PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "$<1:${native_resources}>"
-    RUNTIME_OUTPUT_DIRECTORY "$<1:${native_resources}>"
-)
-configure_file("${mgba_SOURCE_DIR}/LICENSE" "${JAVA_OUTPUT}/META-INF/licenses/mGBA.txt" COPYONLY)
-
 include(binjnes.cmake)
+
+if(NOT ANDROID)
+    set(native_resources "${JAVA_OUTPUT}/org/example/touemu/core/native")
+    set_target_properties(touemu_mgba touemu_nes PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "$<1:${native_resources}>"
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${native_resources}>")
+    configure_file("${mgba_SOURCE_DIR}/LICENSE" "${JAVA_OUTPUT}/META-INF/licenses/mGBA.txt" COPYONLY)
+    configure_file("${binjnes_directory}/LICENSE" "${JAVA_OUTPUT}/META-INF/licenses/binjnes.txt" COPYONLY)
+else()
+    target_link_libraries(touemu_nes PRIVATE m)
+endif()

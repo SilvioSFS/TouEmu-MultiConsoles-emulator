@@ -1,5 +1,13 @@
 # Histórico do projeto
 
+## Etapa 8 · Instaladores e Android
+
+- Aplicativo Android com `SurfaceView`, `AudioTrack`, seletor de ROMs e ZIPs, controles na tela e entrada do gamepad pelo sistema.
+- Gradle, Maven e CMake compartilham os fontes dos três consoles e as pontes nativas. A versão dos três instaladores vem do POM raiz.
+- Workflow na raiz gera `.deb`, `.exe` e `.apk` em pushes de `main` e em pull requests. Tags `v*` publicam uma Release com os três arquivos.
+- APK com assinatura de distribuição quando os Secrets estão disponíveis e assinatura de debug no fluxo de teste. [Assinatura e publicação](GITHUB-ACTIONS.md)
+- Build Linux com 37 testes aprovados e geração do `.deb`. Build Android gerou APKs de debug e release. [Validação e pendências](ESTADO-DO-PROJETO.md#como-validar-a-etapa-8)
+
 ## Etapa 7 · Temas por console e contraste dos menus
 
 - Corrige o fundo claro dos submenus que dificultava ler os rótulos. Os menus usam as cores do tema ativo, com contraste nos estados normal, selecionado e desativado.
@@ -87,4 +95,4 @@ O levantamento original comparou `737ceb9` com a árvore de trabalho disponível
 ## Preparação para o GitHub
 
 - **Em `737ceb9`.** A revisão inclui README, licença MIT e imagens em `docs/`. Inclui também quatro arquivos em `BIOS/` e 57 entradas em diretórios `target/`. A mensagem menciona `.gitignore` e workflow, mas a árvore Git do commit não contém esses arquivos.
-- **No ambiente atual.** O `.gitignore` e o `release.yml` existem na pasta pai do repositório Maven. Um repositório separado na subpasta `TouEmu/` contém um commit inicial próprio (`8d8a5ca`) com `.gitattributes`, sem os módulos. As referências locais observadas na raiz Maven apontavam para `737ceb9` e não havia tags locais. A organização pretendida e a situação do GitHub remoto estão a confirmar. Consulte [GitHub Actions](GITHUB-ACTIONS.md).
+- **No levantamento inicial.** O `.gitignore` e o `release.yml` de referência ficavam na pasta pai da raiz Maven. Um repositório separado em `TouEmu/` continha um commit inicial próprio (`8d8a5ca`) com `.gitattributes`. A etapa 8 adicionou o arquivo de exclusões e o workflow na própria raiz Maven. [GitHub Actions](GITHUB-ACTIONS.md)

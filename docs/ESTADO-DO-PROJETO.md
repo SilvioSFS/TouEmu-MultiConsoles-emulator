@@ -1,6 +1,6 @@
 # Estado do projeto
 
-Atualizado em 10 de dezembro de 2026, ao fim da etapa 7. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
+Atualizado em 12 de dezembro de 2026, na etapa 8. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
 
 | Recurso | GBA | GB/GBC | NES | Evidência |
 | --- | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ Atualizado em 10 de dezembro de 2026, ao fim da etapa 7. A coluna de evidência 
 
 ## Build executado
 
-**`clean verify` passou nos cinco módulos, com 37 testes e zero falhas.** A verificação da etapa 7 rodou em cópia temporária, no Linux x86-64, com Maven 3.8.7, CMake 3.28.3 e JDK 27.0.1.0.3 compilando para Java 17. O build usou os fontes nativos locais com verificação de SHA-256 e as dependências do Maven Central. A janela foi exercitada no Java 21 do sistema, em Xvfb e com ALSA virtual. Os cartuchos sintéticos foram gerados em diretórios temporários. O build no Windows está **não verificado**.
+**`mvn -Pinstaller clean verify` passou nos cinco módulos no Linux x86-64, com 37 testes e zero falhas.** O build da etapa 8 usou JDK 21 completo em cópia temporária, com verificação de SHA-256 dos fontes nativos. O `jdeps` encontrou apenas `java.base` e o próprio `core` como dependências dos módulos compartilhados. A janela desktop já havia sido exercitada na etapa 7 em Xvfb. O build no Windows está **não verificado**.
 
 O erro original de JNI foi reproduzido com o Java 21 de `/usr/lib/jvm/java-21-openjdk-amd64`, usado pelo Maven quando `JAVA_HOME` está vazio nesta máquina. Esse caminho carece de `include/jni.h`. O CMake passou a informar o caminho selecionado e pedir um JDK completo. A versão de Java usada pelo Maven aparece em `mvn -v`.
 
@@ -50,10 +50,11 @@ java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar
 | Recurso compartilhado | Estado | Evidência |
 | --- | --- | --- |
 | Build Maven e bibliotecas nativas no Linux x86-64 | Funcionando | `clean verify` gerou as classes, `libtouemu_mgba.so`, `libtouemu_nes.so` e o JAR com dependências |
-| Pacote `.deb` | Funcionando na validação anterior | `dpkg-deb` confirmou pacote `touemu`, versão `0.1.0-1` e arquitetura `amd64`. O lançador do pacote extraído respondeu a `--help`. O instalador com o SDL3 está **não verificado** |
+| Pacote `.deb` | Funcionando | `dpkg-deb` confirmou pacote `touemu`, versão `0.1.0-1` e arquitetura `amd64`. O lançador do pacote extraído respondeu a `--help` |
 | Pacote `.exe`, assistente e atalhos | Não verificado | Perfil Maven e argumentos do `jpackage` presentes. Resta compilar e instalar no Windows |
-| Publicação automática pelo GitHub | Não implementado na raiz Git consultada | O workflow de referência está na pasta pai. Disponibilidade de Releases e políticas do remoto não verificadas |
-| Exclusão de arquivos locais e de build no Git | Parcial | O `.gitignore` está na pasta pai. O índice da raiz Maven tem quatro arquivos de BIOS e 3.065 entradas em `target/`, incluindo 157 ROMs de teste dos fontes extraídos do mGBA |
+| APK Android e assinatura | Parcial | Gradle gerou APKs de debug e release com versão `0.1.0`. `apksigner` verificou ambos, com chave temporária no fluxo de distribuição. O alinhamento de 16 KiB foi conferido para ARM64 e x86-64. O lint teve zero erros e um aviso sobre a extração JNI do desktop. O emulador local, sem KVM, não concluiu o boot em modo software. A execução Android e os controles físicos estão **não verificados** |
+| Publicação automática pelo GitHub | Parcial | Workflow na raiz para push em `main`, pull requests e tags `v*`. O `actionlint` validou a configuração. Execução no GitHub, permissões e Secrets do remoto permanecem **não verificados** |
+| Exclusão de arquivos locais e de build no Git | Parcial | O `.gitignore` agora fica na raiz. O levantamento inicial encontrou quatro arquivos de BIOS e 3.065 entradas rastreadas em `target/`, incluindo 157 ROMs de teste dos fontes extraídos do mGBA |
 
 Para validar o áudio em hardware, abra um jogo próprio de cada console com música e efeitos. Alterne volume, mudo, canais e taxa em **Áudio**. Pause, retome e resete durante a reprodução. Observe se o som acompanha as ações e se surgem estalos ou interrupções durante alguns minutos de jogo. Para compilar com os fontes já baixados, use as opções locais descritas em [Instaladores](INSTALADORES.md#build-com-código-fonte-local).
 
@@ -106,20 +107,19 @@ Rollback fica pendente. Os testes verificaram cartuchos sintéticos em TCP local
 2. Abra **Preferências → Temas por console…**. Escolha GBA, use **Editar cores…** para criar uma cópia e clique em **Aplicar**. Escolha um tema diferente para GB/GBC ou NES. Abra uma ROM de cada console e confira a troca de moldura e de cores.
 3. Use **Exportar JSON…** e depois **Importar JSON…** com o arquivo salvo. Reabra o TouEmu para confirmar as escolhas e selecione **Retrô (padrão)** para voltar à aparência original. [Exemplo de JSON e campos aceitos](TEMAS.md)
 
-## Etapas seguintes
+## Como validar a etapa 8
 
-| Etapa | Base disponível | Pendente |
-| --- | --- | --- |
-| 8 · Instaladores | Perfil Maven para `.deb` e `.exe`, workflow de referência na pasta pai e módulos Java dos núcleos sem imports de Swing, AWT ou LWJGL | Aplicativo Android, empacotamento e assinatura do APK, workflow na raiz, artefatos por push e PR, publicação por tag e verificação no Windows |
+1. Gere os instaladores desktop com `mvn -Pinstaller clean verify` em cada sistema e confira a versão exibida nas propriedades do pacote. [Instaladores](INSTALADORES.md)
+2. Gere o APK com `./gradlew :app:assembleDebug` em `android/`, instale-o e abra cartuchos próprios dos três consoles. Exercite o seletor de ZIP, o áudio, os controles na tela e o controle físico. [Android](ANDROID.md)
+3. Confira os três artefatos na execução de um push ou pull request. Depois, configure os Secrets e use uma tag `v*` para conferir a assinatura do APK e os três assets da Release. [GitHub Actions](GITHUB-ACTIONS.md)
 
 ## Inconsistências e pontos a confirmar
 
-- **Histórico e layout Git.** A mensagem de `737ceb9` menciona correção da tela preta, `.gitignore` e workflow. Na revisão há `BlankVideo` nos três consoles e os dois arquivos de configuração estão fora da árvore Git do projeto.
+- **Histórico e layout Git.** A mensagem de `737ceb9` menciona correção da tela preta, `.gitignore` e workflow. Naquela revisão há `BlankVideo` nos três consoles, e os arquivos de configuração chegaram à raiz do projeto na etapa 8.
 - **Arquivos rastreados.** O índice contém `BIOS/gba_bios.bin`, `BIOS/gba_bios.zip`, `BIOS/GBC Bios (gbc_bios.bin).zip` e `BIOS/SNES Bios.zip`. O Maven prepara os pacotes com o JAR da aplicação. A ausência desses arquivos no instalador é independente da presença deles no Git.
 
 ### Perguntas a confirmar
 
-- **Qual raiz deve ser usada para publicar o projeto?** A raiz do Maven e a pasta pai com o workflow estão separadas e há um repositório extra em `TouEmu/`.
 - **O GitHub remoto tem Actions habilitado, permissões de release e tags publicadas?** A validação local não consultou as configurações da conta ou do repositório remoto.
 - **O build com Temurin 21 e a instalação do `.exe` passam em Windows?** Falta executar o fluxo do WiX e verificar os atalhos e o núcleo nativo no sistema de destino.
 - **Quais dispositivos e títulos são compatíveis?** Falta testar gamepads físicos, áudio com dispositivos reais, outros títulos dos três consoles e as arquiteturas além do Linux x86-64.

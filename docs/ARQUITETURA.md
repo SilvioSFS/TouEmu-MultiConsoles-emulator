@@ -47,6 +47,7 @@ flowchart LR
 - O POM raiz fixa `maven.compiler.release=17` e UTF-8. Gerencia Clean 3.2.0, Resources 3.4.0, Compiler 3.14.1, Surefire 3.5.4 e JAR 3.5.0.
 - O POM de `core` usa Exec Maven Plugin 3.5.0 em `generate-resources`. O CMake verifica o SHA-256 dos fontes e compila `touemu_mgba` com mGBA 0.10.5 e `touemu_nes` com os fontes de emulação do binjnes. [POM](../core/pom.xml) · [CMake](../core/src/main/native/CMakeLists.txt) · [Integração binjnes](../core/src/main/native/binjnes.cmake)
 - O POM de `ui` usa a integração SDL3 do LWJGL 3.4.3, com dependências nativas para Linux e Windows x64 e ARM64. Assembly Plugin 3.7.1 gera o JAR com dependências e define `org.example.touemu.ui.Main` como entrada. [POM](../ui/pom.xml) · [Instaladores](INSTALADORES.md)
+- O aplicativo Android compila os mesmos fontes Java de `core`, `gba`, `gbc` e `nes` com Gradle. O CMake usa o NDK para as mesmas pontes nativas. O Android fornece desenho, som, entrada e seleção de arquivos por APIs do sistema. [Módulo Android](ANDROID.md)
 
 ## Como adicionar um console
 

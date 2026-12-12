@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">TouEmu</string>
+    <string name="open_rom">Abrir ROM</string>
+    <string name="consoles">GBA · GB/GBC · NES</string>
+    <string name="about">Sobre</string>
+    <string name="audio_unavailable">%1$s · Áudio indisponível</string>
+</resources>

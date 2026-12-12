@@ -85,7 +85,7 @@ public final class BootRom {
             var matches = zip.stream()
                     .filter(entry -> !entry.isDirectory() && hasFilename(entry, entryName))
                     .limit(2)
-                    .toList();
+                    .collect(java.util.stream.Collectors.toList());
             if (matches.size() != 1) {
                 return new BootRom(Status.INVALID_ARCHIVE, path, null, -1, expectedBytes);
             }

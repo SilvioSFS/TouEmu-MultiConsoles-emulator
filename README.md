@@ -1,6 +1,6 @@
 # TouEmu
 
-TouEmu é um emulador de desktop em Java para Linux e Windows. A interface Swing usa um tema retrô, aceita cartuchos soltos ou em ZIP e oferece uma moldura para cada console. GBA e GB/GBC usam o núcleo nativo mGBA, e NES usa o binjnes.
+TouEmu é um emulador em Java para Linux, Windows e Android. A interface desktop em Swing usa um tema retrô e oferece uma moldura para cada console. As duas interfaces aceitam cartuchos soltos ou em ZIP. GBA e GB/GBC usam o núcleo nativo mGBA, e NES usa o binjnes.
 
 | Console | Cartuchos aceitos, inclusive dentro de ZIP | Estado atual |
 | --- | --- | --- |
@@ -24,9 +24,11 @@ sudo apt install ./touemu_0.1.0-1_amd64.deb
 
 **Windows.** Execute o `.exe` baixado. O assistente está configurado para oferecer a escolha da pasta de instalação e dos atalhos. Abra **TouEmu** pelo menu Iniciar ou pelo atalho na área de trabalho, se criado.
 
+**Android.** Instale o `.apk` em Android 13 ou mais recente, abra o TouEmu e use **Abrir ROM**. O aplicativo oferece controles na tela e aceita gamepads mapeados pelo Android. [Instalação e build Android](docs/ANDROID.md)
+
 ## Compilar e executar
 
-Na pasta que contém o [POM principal](pom.xml), use um JDK completo, Maven, CMake 3.24 ou superior e um compilador C/C++. O projeto compila para Java 17 e o workflow de referência usa o JDK 21. No Linux, `build-essential` fornece o compilador e as ferramentas de build. No Windows, use o Visual Studio Build Tools com a carga de trabalho de desenvolvimento para desktop em C++.
+Na pasta que contém o POM principal, use um JDK completo, Maven, CMake 3.24 ou superior e um compilador C/C++. O projeto compila para Java 17 e o workflow usa o JDK 21. No Linux, `build-essential` fornece o compilador e as ferramentas de build. No Windows, use o Visual Studio Build Tools com a carga de trabalho de desenvolvimento para desktop em C++. [POM principal](pom.xml)
 
 ```bash
 mvn clean verify

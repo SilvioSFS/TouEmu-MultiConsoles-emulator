@@ -1,4 +1,4 @@
-# Instaladores Linux e Windows
+# Instaladores Linux, Windows e Android
 
 Gere cada pacote no sistema de destino, na pasta que contém o [POM principal](../pom.xml). A versão atual do POM é `0.1.0`. O Maven precisa rodar com um JDK completo que inclua `jpackage` e `jlink`. O JDK 21 é a referência do workflow. Use também Maven, CMake 3.24 ou superior e um compilador C/C++ para as bibliotecas nativas do mGBA e binjnes.
 
@@ -48,8 +48,14 @@ Get-ChildItem ui/target/installers/*.exe
 
 Abra o executável produzido. O assistente está configurado para oferecer as opções de pasta, menu Iniciar e atalho na área de trabalho. A geração e a instalação do `.exe` ainda precisam de verificação em Windows.
 
+## Android
+
+A partir de `android/`, execute `./gradlew :app:assembleDebug` para gerar `app/build/outputs/apk/debug/app-debug.apk` com assinatura de desenvolvimento. Para distribuir, use `./gradlew :app:assembleRelease` com as quatro variáveis de assinatura configuradas. O APK usa a versão do POM, exige Android 13 ou mais recente e inclui ARM64 e x86-64. [SDK, NDK e assinatura local](ANDROID.md) · [Secrets e permissões do GitHub Actions](GITHUB-ACTIONS.md)
+
+Para testar em um aparelho ou emulador conectado, execute `adb install app/build/outputs/apk/debug/app-debug.apk` e abra **TouEmu**. Pelo próprio Android, também é possível abrir o arquivo APK e autorizar a instalação para o aplicativo que o abriu. [Executar em um dispositivo](https://developer.android.com/studio/run/device)
+
 ## Build com código-fonte local
 
 Use `-Dmgba.archive=/caminho/mgba-0.10.5.tar.gz` para o mGBA e `-Dbinjnes.source=/caminho/binjnes` para o diretório extraído da revisão fixada do binjnes. O CMake verifica o SHA-256 também com fontes locais. `mvn -o` usa o cache de plugins e dependências Java. Para compilar sem rede, indique os dois caminhos e tenha os plugins e dependências Java no cache. [Revisão fixada do binjnes](https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd)
 
-A confirmação do pacote Linux e o que falta testar estão em [Estado do projeto](ESTADO-DO-PROJETO.md). O fluxo de referência para publicar os instaladores está em [GitHub Actions](GITHUB-ACTIONS.md).
+A confirmação dos pacotes e os testes pendentes estão no estado do projeto. O GitHub Actions gera os três artefatos e os publica como assets ao receber uma tag `v*`. [Estado do projeto](ESTADO-DO-PROJETO.md) · [GitHub Actions](GITHUB-ACTIONS.md)

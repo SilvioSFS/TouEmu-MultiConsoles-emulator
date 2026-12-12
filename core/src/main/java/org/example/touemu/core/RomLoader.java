@@ -91,7 +91,8 @@ public final class RomLoader {
         ConsoleType type = requireRomType(RomImage.baseName(entryName));
         byte[] rom;
         try (var zip = new ZipFile(source.toFile())) {
-            var entries = zip.stream().filter(entry -> entry.getName().equals(entryName)).limit(2).toList();
+            var entries = zip.stream().filter(entry -> entry.getName().equals(entryName)).limit(2)
+                    .collect(java.util.stream.Collectors.toList());
             if (entries.isEmpty() || entries.get(0).isDirectory()) {
                 throw new IOException("A ROM selecionada não está mais no arquivo .zip.");
             }

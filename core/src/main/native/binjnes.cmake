@@ -119,8 +119,3 @@ target_compile_definitions(touemu_nes PRIVATE
     "$<$<C_COMPILER_ID:GNU>:BINJNES_GCC>"
     "$<$<C_COMPILER_ID:Clang,AppleClang>:BINJNES_CLANG>"
     "$<$<C_COMPILER_ID:MSVC>:BINJNES_MSVC;_CRT_SECURE_NO_WARNINGS>")
-set_target_properties(touemu_nes PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "$<1:${native_resources}>"
-    RUNTIME_OUTPUT_DIRECTORY "$<1:${native_resources}>"
-)
-configure_file("${binjnes_directory}/LICENSE" "${JAVA_OUTPUT}/META-INF/licenses/binjnes.txt" COPYONLY)

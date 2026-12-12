@@ -1,28 +1,40 @@
 # GitHub Actions e Releases
 
-O workflow `.github/workflows/release.yml` está **ausente da raiz Git que contém o POM e os módulos**. Há um arquivo de referência na pasta pai, em `../.github/workflows/release.yml`. O histórico até `737ceb9` e o índice local da raiz Maven não contêm o workflow. Uma tag desse repositório não dispara aquele arquivo da pasta pai. A configuração efetiva do GitHub remoto e a existência de Releases publicadas estão a confirmar.
+O workflow da raiz gera os três instaladores a cada push em `main` e em pull requests. Um push de tag `v*` também publica os três arquivos em **Releases → Assets**, após o sucesso de todos os builds. [Workflow](../.github/workflows/release.yml)
 
-## O que o arquivo da pasta pai faz
+| Artefato | Runner | Build |
+| --- | --- | --- |
+| `touemu-deb` | Ubuntu | Maven, jpackage e ferramentas Debian |
+| `touemu-exe` | Windows | Maven, jpackage e WiX Toolset 3 |
+| `touemu-apk` | Ubuntu | SDK e NDK Android, Gradle e apksigner |
 
-- Escuta `push` de tags que casem com `v*`. A tarefa `build` ainda exige `github.event.created`, ou seja, criação da referência. Um push comum para a branch ou a atualização de uma tag existente não equivale a criar uma tag.
-- Faz checkout do conteúdo apontado pela tag. A matriz roda em `ubuntu-latest` para o `.deb` e em `windows-latest` para o `.exe`. Usa Temurin 21 com cache Maven. No Linux instala `fakeroot` e `dpkg-dev`. No Windows procura WiX 3 e, se necessário, baixa o pacote fixado com verificação SHA-256. O script exige `candle.exe` e `light.exe`.
-- Executa `mvn -B -ntp -Pinstaller clean verify`. Cada runner exige exatamente um instalador não vazio em `ui/target/installers/` e envia seu artefato.
-- O job `release` depende dos dois builds e recebe `contents: write`. Reúne os instaladores e usa `gh` com o token do workflow. Cria uma Release em rascunho se preciso, envia o `.deb` e o `.exe` e publica a Release. Se já estiver publicada, verifica se ela tem os dois arquivos esperados. Uma Release publicada incompleta gera falha.
+Todos os arquivos usam a versão do `pom.xml` raiz. Use uma tag correspondente, como `v0.1.0`, para identificar a publicação. Os builds pedem `contents: read`. O job de Release pede `contents: write` no YAML e usa o token do workflow. [Permissões do GITHUB_TOKEN](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)
 
-O workflow presume que o `pom.xml` está na raiz do checkout. Ele também presume a disponibilidade de CMake e de compiladores C/C++ nos runners. O build atual usa essas ferramentas na etapa nativa e o arquivo de referência não as instala nem verifica explicitamente.
+## Configurar o repositório
 
-## Lista de verificação
+1. Em **Settings → Actions → General**, habilite o GitHub Actions e permita as ações usadas no workflow. Em **Workflow permissions**, selecione **Read and write permissions** se a política da organização permitir. Confirme também que o job de Release pode solicitar `contents: write`. [Configurações de Actions](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)
+2. Em **Settings → Secrets and variables → Actions → New repository secret**, configure os quatro Secrets para a assinatura do APK. Use uma keystore de distribuição e preserve uma cópia segura para futuras atualizações. [Secrets em Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions) · [Assinatura Android](https://developer.android.com/studio/publish/app-signing)
 
-- [ ] Rode `git rev-parse --show-toplevel`. Confirme que a raiz contém o `pom.xml` e o workflow em `.github/workflows/release.yml`. Confira o **commit apontado pela tag**, não só o arquivo existente no disco.
-- [ ] Confira a regra `push.tags: ['v*']` e o requisito de criação da tag no job. Para uma primeira publicação, confira o nome `v0.1.0`, o commit apontado e o destino `origin`. O comando de envio de uma tag local já criada é `git push origin v0.1.0`.
-- [ ] Em **Settings → Actions → General**, confirme que Actions está habilitado e que a política permite as ações usadas pelo workflow. Verifique também as restrições definidas pela organização. [Configurações do GitHub Actions](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository).
-- [ ] Em **Settings → Actions → General → Workflow permissions**, confira as permissões do `GITHUB_TOKEN`. **Read and write permissions** é a opção padrão mais ampla. Para este workflow, o job de release pede apenas a escrita necessária em `contents` no YAML. Se a publicação falhar por autorização, confirme que as políticas do repositório e da organização permitem a escrita pedida pelo job. [Permissões do token no YAML](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions).
-- [ ] Na aba **Actions**, confirme que os runners `ubuntu-latest` e `windows-latest` iniciaram. Se o build falhar antes do empacotamento, verifique JDK, Maven, CMake, compilador C/C++ e acesso às dependências.
-- [ ] Confira as ferramentas do pacote. No Linux, verifique `fakeroot` e `dpkg-dev`. No Windows, verifique se o WiX Toolset 3 e seus dois executáveis ficaram no `PATH`. Veja também [Instaladores](INSTALADORES.md).
-- [ ] Se os builds passarem e a publicação falhar, confirme que cada build enviou seu instalador, que o job `release` recebeu os dois artefatos e que a Release existe com ambos os arquivos em **Assets**.
+| Secret | Valor |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Arquivo da keystore codificado em Base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | Senha da keystore |
+| `ANDROID_KEY_ALIAS` | Alias da chave |
+| `ANDROID_KEY_PASSWORD` | Senha da chave |
+
+Para codificar a keystore em Linux, use `base64 -w0 caminho/da/chave.jks` em um terminal privado e copie o resultado diretamente para **New repository secret**. No PowerShell, use `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'caminho/da/chave.jks').Path))`. Mantenha o binário da keystore e o Base64 fora do Git.
+
+Em pushes com a keystore disponível, o workflow gera `touemu-<versão>-release.apk` com a chave configurada. Se a keystore estiver ausente ou o evento for um pull request, gera `touemu-<versão>-debug.apk`, assinado automaticamente, com um aviso no log. Um APK de debug serve para teste. Trocas de certificado entre builds podem exigir desinstalar o APK anterior. Se uma keystore estiver configurada e faltar algum dos outros Secrets, o job falha para indicar a configuração incompleta.
+
+## Verificar a execução
+
+- Em **Actions**, abra a execução de um push ou pull request e verifique os três arquivos em **Artifacts**.
+- Para a primeira publicação, confira se a tag aponta para um commit que contém o POM e o workflow. Envie a tag e acompanhe o job de Release. Ao final, confirme o `.deb`, o `.exe` e o `.apk` em **Assets**.
+- A publicação cria um rascunho antes do upload. Uma nova execução pode concluir um rascunho. Se a Release já estiver publicada, o job confere se os três arquivos esperados estão presentes.
 
 ```bash
-git rev-parse --show-toplevel
 git ls-tree v0.1.0 -- pom.xml .github/workflows/release.yml
-git ls-remote --tags origin refs/tags/v0.1.0
+git push origin v0.1.0
 ```
+
+[Instaladores locais](INSTALADORES.md) · [Android](ANDROID.md)

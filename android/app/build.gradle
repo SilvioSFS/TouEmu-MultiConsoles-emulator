@@ -1,0 +1,87 @@
+import groovy.xml.XmlSlurper
+
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+def pom = new XmlSlurper(false, false).parse(rootProject.file('../pom.xml'))
+def touemuVersion = pom.version.text()
+def parts = touemuVersion =~ /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:[-+][\w.+-]+)?$/
+if (!parts.matches()) {
+    throw new GradleException("Versão do POM incompatível com o Android: ${touemuVersion}")
+}
+def major = parts.group(1).toInteger()
+def minor = parts.group(2).toInteger()
+def patch = parts.group(3).toInteger()
+def signing = ['ANDROID_KEYSTORE_PATH', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']
+        .collectEntries { [(it): providers.environmentVariable(it).orNull] }
+def signedRelease = signing.values().every { it }
+if (!signedRelease && signing.values().any { it }) {
+    throw new GradleException('Defina as quatro variáveis de assinatura Android.')
+}
+
+android {
+    namespace 'org.example.touemu.android'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'org.example.touemu'
+        minSdk 33
+        targetSdk 35
+        versionName touemuVersion
+        versionCode major * 1_000_000 + minor * 1_000 + patch + 1
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+        externalNativeBuild {
+            cmake {
+                targets 'touemu_mgba', 'touemu_nes'
+                if (providers.gradleProperty('mgbaArchive').isPresent()) {
+                    arguments "-DMGBA_ARCHIVE=${providers.gradleProperty('mgbaArchive').get()}"
+                }
+                if (providers.gradleProperty('binjnesSource').isPresent()) {
+                    arguments "-DBINJNES_SOURCE=${providers.gradleProperty('binjnesSource').get()}"
+                }
+            }
+        }
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs += ['core', 'gba', 'gbc', 'nes']
+                    .collect { rootProject.file("../${it}/src/main/java") }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path rootProject.file('../core/src/main/native/CMakeLists.txt')
+            version '3.31.6'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        if (signedRelease) {
+            release {
+                storeFile file(signing.ANDROID_KEYSTORE_PATH)
+                storePassword signing.ANDROID_KEYSTORE_PASSWORD
+                keyAlias signing.ANDROID_KEY_ALIAS
+                keyPassword signing.ANDROID_KEY_PASSWORD
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (signedRelease) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}

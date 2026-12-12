@@ -86,7 +86,7 @@ static void logMessage(struct mLogger* logger, int category, enum mLogLevel leve
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     static struct mLogger logger = { .log = logMessage };
     mLogSetDefaultLogger(&logger);
-    return JNI_VERSION_1_8;
+    return JNI_VERSION_1_6;
 }
 
 JNIEXPORT jint JNICALL Java_org_example_touemu_core_MgbaConsole_configureCheats(

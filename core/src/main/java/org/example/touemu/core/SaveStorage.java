@@ -2,6 +2,7 @@ package org.example.touemu.core;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Optional;
 
 public interface SaveStorage {
@@ -31,6 +32,6 @@ public interface SaveStorage {
         if (name.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?")) {
             name = "_" + name;
         }
-        return Path.of(System.getProperty("user.home"), ".emulador", "saves", name + suffix);
+        return Paths.get(System.getProperty("user.home"), ".emulador", "saves", name + suffix);
     }
 }
