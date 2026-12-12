@@ -10,10 +10,12 @@
         <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
         <outputRelativeToContentRoot value="true" />
         <module name="core" />
-        <module name="gbc" />
         <module name="ui" />
-        <module name="nes" />
         <module name="gba" />
+        <module name="gbc" />
+        <module name="nds" />
+        <module name="nes" />
+        <module name="n64" />
       </profile>
     </annotationProcessing>
   </component>

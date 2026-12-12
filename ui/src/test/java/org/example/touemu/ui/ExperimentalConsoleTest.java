@@ -78,7 +78,7 @@ class ExperimentalConsoleTest {
         try (var console = new NdsConsole(rom, directory)) {
             assertEquals(BootRom.Status.INVALID_SIZE, console.bios7().status());
             assertEquals(BootRom.Status.MISSING, console.firmware().status());
-            assertTrue(console.firmwareSummary().contains("Inicialização direta prevista"));
+            assertTrue(console.firmwareSummary().contains("Inicialização direta experimental"));
         }
     }
 

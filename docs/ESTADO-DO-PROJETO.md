@@ -1,6 +1,39 @@
 # Estado do projeto
 
-Atualizado em 12 de dezembro de 2026, na Parte 3, fase 1. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
+## Release automática a partir de main
+
+- **Verificado localmente.** O script calculou `v0.1.0` para a primeira publicação elegível. A partir de `v0.1.0`, `fix:` calculou `v0.1.1`, `feat:` calculou `v0.2.0`, e um commit com `!` calculou `v1.0.0`. Também foram exercitados `BREAKING CHANGE:`, a combinação de commits, `[skip release]`, commits sem incremento e versões fora do histórico do commit em execução.
+- **Verificado localmente.** O Maven com JDK 21 passou em 51 testes e produziu um `.deb` amd64 com versão `2.3.4-1` e metadados da aplicação `2.3.4`. O Gradle compilou o APK universal e os três APKs por ABI com `versionName=2.3.4` e `versionCode=2003005`. O `apksigner` verificou os quatro com chave descartável, e o conteúdo nativo correspondeu a cada ABI.
+- **Verificado localmente.** A simulação do job de Release conferiu os seis instaladores e o manifesto, rejeitou checksums divergentes e exercitou a criação, retomada e proteção de Releases já publicadas. O passo Android falhou com os nomes dos Secrets ausentes. O `actionlint` 1.7.12 aprovou o restante do YAML ao ignorar apenas o diagnóstico de `queue: max`, chave presente na documentação oficial do GitHub e ainda ausente do schema dessa versão do linter. [Fila de concorrência do Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-queueing-multiple-pending-runs)
+- **Não verificado.** A primeira execução remota do novo workflow ainda precisa confirmar a fila, o build Windows, o acesso aos Secrets de repositório, a criação da tag, a publicação dos arquivos e a marcação **Latest**. [Checklist do primeiro push](GITHUB-ACTIONS.md#conferir-o-primeiro-push)
+
+Atualizado em 12 de dezembro de 2026, na Parte 3, fase 3. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
+
+## Como validar a Parte 3, fase 3
+
+| Console | Vídeo experimental verificado | Limitações |
+| --- | --- | --- |
+| DS | Duas telas físicas de 256 × 192, VRAM direto no motor A, camadas de tiles 4/8 bpp no modo 0 dos motores A e B, triângulos sem textura e ADC de toque pelo SPI do ARM7 | **Parcial.** Faltam sprites, modos afins, efeitos de composição, parte dos bancos VRAM, comandos 3D por FIFO, transformações, texturas e sincronismo com o vídeo do console |
+| N64 | VI com leitura de RDRAM em RGBA5551 ou RGBA8888, saída de 320 × 240 e preenchimento por retângulos via RDP por software | **Parcial.** Faltam triângulos, texturas, combinador do RDP, entrelaçamento e temporização do VI |
+
+1. Rode `mvn clean verify` e abra o JAR de `ui/target`.
+2. Abra uma ROM de teste que configure o vídeo do DS ou do N64. Na janela **Console experimental**, use **Avançar 256 instruções** ou **Executar**. A janela reaproveita o filtro, a proporção e as opções de escala do menu **Tela**. **Executar** avança lotes de instruções, com cadência própria da prévia.
+3. No DS, alterne **Vertical**, **Horizontal**, **Uma tela** e **Inverter telas**. Clique ou arraste sobre a tela inferior física. Em uma tela, use **Inverter telas** para exibir a tela sensível ao toque.
+
+O build Linux passou com **51 testes**. Em Xvfb, a janela abriu ROMs sintéticas, exibiu as cores esperadas e alternou o layout e a inversão do DS. Os testes Maven também cobriram triângulo do DS, leitura das coordenadas de toque pelo ARM7 e retângulos do N64 nos dois formatos de cor. Jogos comerciais, ROMs externas, Android, Windows e OpenGL estão **não verificados** nesta fase. [Referência de vídeo do DS](https://mgba-emu.github.io/gbatek/) · [Manual de programação do RDP](https://ultra64.ca/files/documentation/nintendo/Nintendo_64_Programming_Manual_NU6-06-0030-001G_HQ.pdf)
+
+O workflow de Releases passou no `actionlint`. Uma simulação local verificou a prévia de `main`, a publicação de uma tag `v*` e a reexecução com os três instaladores já publicados. A execução remota do workflow atualizado está **não verificada**. [Publicação pelo GitHub Desktop](GITHUB-ACTIONS.md#verificar-a-execução)
+
+## Como validar a Parte 3, fase 2
+
+| Console | Implementado e exercitado com cartuchos sintéticos | Limitações |
+| --- | --- | --- |
+| DS | Boot direto das seções ARM9 e ARM7, subconjunto ARM/Thumb, alternância 2:1, RAM principal espelhada, FIFO, DMA imediato, timers e sinalização de interrupções em IF, leitura do cabeçalho do cartão e EEPROM de 512 bytes em memória | **Parcial.** Faltam instruções, modos privilegiados, entrega de IRQ ao processador, temporização precisa e DMA por evento, boot por BIOS, criptografia do cartão, outros tipos de EEPROM e Flash |
+| N64 | Boot HLE mínimo, subconjunto inteiro do VR4300 com delay slot, RDRAM, segmentos diretos, TLB com escrita indexada, DMA em PI, SI e SP, RSP escalar com BREAK, registrador de interrupções MI e SRAM de 32 KiB em memória | **Parcial.** Faltam instruções e exceções completas, FPU, temporização e cache, vetores do RSP, protocolo PIF, EEPROM de 4/16 Kbit, FlashRAM e Controller Pak. VI e AI expõem registradores, com vídeo e áudio pendentes |
+
+Os saves desses dispositivos sobrevivem ao reset da mesma instância. A persistência em disco e a identificação automática do tipo de save estão pendentes. Na interface, DS e N64 ainda abrem no diálogo de inspeção. BIOS reais em execução, ROMs externas de domínio público, jogos comerciais, Windows e Android estão **não verificados** nesta fase.
+
+No Linux, `mvn clean verify` passou com **47 testes**, incluindo seis cartuchos sintéticos gerados em diretório temporário. Para rodar apenas esses seis, use `mvn -pl ui -am -Dtest=ExperimentalCpuTest -Dsurefire.failIfNoSpecifiedTests=false test`. [Arquitetura ARM](https://documentation-service.arm.com/static/5f8dacc8f86e16515cdb865a) · [Manual NEC VR4300](https://n64dev.org/p/U10504EJ7V0UMJ1.pdf)
 
 ## Downloads e APK universal
 
@@ -8,7 +41,7 @@ O README aponta para os instaladores da última Release. Localmente, `assembleRe
 
 ## Como validar a Parte 3, fase 1
 
-DS e N64 estão **experimentais**. Os módulos implementam os contratos do core para inspeção. Execução de instruções, memória dos consoles, boot direto do DS, HLE do N64, vídeo, áudio e saves estão pendentes.
+Na fase 1, os módulos passaram a implementar os contratos do core para inspeção. Para o estado atual da execução de instruções e memória, veja a fase 2 acima.
 
 1. Com um JDK completo, rode `mvn clean verify` e abra a interface pelo JAR em `ui/target`.
 2. Em **Arquivo → BIOS**, escolha a pasta de firmware de cada console. Para o DS, extraia os três arquivos do RAR em uma pasta externa ao projeto. Para o N64, use uma pasta vazia para conferir o aviso de PIF ausente, ou uma pasta com `pif.rom` de 1.984 bytes. O arquivo `Z64 BIOS.7z` contém firmware do acessório Mr. Backup Z64. [Nomes e tamanhos](BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64)

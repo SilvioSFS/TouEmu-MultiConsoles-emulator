@@ -1,5 +1,19 @@
 # Histórico do projeto
 
+## Parte 3 · Fase 3 · Vídeo de DS e N64
+
+- Adiciona prévia de vídeo do Nintendo DS com duas telas, layouts persistentes, toque por mouse, tilemaps e triângulos simples por software.
+- Adiciona prévia de vídeo do Nintendo 64 com VI em dois formatos RGBA e retângulos preenchidos pelo RDP por software.
+- Reaproveita a apresentação e os filtros do desktop. O build Linux passou com 51 testes e a janela foi exercitada com ROMs sintéticas em Xvfb. [Validação e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-3)
+- Publica uma prévia em Releases após cada build bem-sucedido de `main` com APK assinado. Tags `v*` geram versões estáveis. [Publicação pelo GitHub Desktop](GITHUB-ACTIONS.md#verificar-a-execução)
+
+## Parte 3 · Fase 2 · CPU e memória de DS e N64
+
+- Adiciona interpretadores experimentais para ARM9 e ARM7, com boot direto, memória compartilhada, FIFO, DMA imediato, timers, leitura básica de cartão e EEPROM em memória.
+- Adiciona interpretador experimental para VR4300, com boot HLE mínimo, delay slots, TLB, DMA de PI, SI e SP, RSP escalar e SRAM em memória.
+- Verifica seis cartuchos sintéticos nos 47 testes do build Linux e documenta as limitações dos dois núcleos. [Validação e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-2)
+- Vincula o README aos artefatos do Actions e documenta a criação da primeira tag de distribuição. [Publicação](GITHUB-ACTIONS.md#verificar-a-execução)
+
 ## Downloads e APK universal
 
 - Destaca os instaladores da última versão no início do README. O Gradle e o GitHub Actions geram um APK universal por build, com ARM64, ARMv7 e x86-64. [Instaladores](INSTALADORES.md)

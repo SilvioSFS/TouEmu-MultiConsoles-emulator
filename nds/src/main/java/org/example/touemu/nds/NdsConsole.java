@@ -10,6 +10,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 public final class NdsConsole extends ExperimentalConsole {
+    private DsMemory memory;
+    private ArmCpu arm9;
+    private ArmCpu arm7;
+    private boolean initialized;
+    private int steps;
+
+    public enum Layout { VERTICAL, HORIZONTAL, SINGLE }
     private final BootRom bios7;
     private final BootRom bios9;
     private final BootRom firmware;
@@ -31,13 +38,70 @@ public final class NdsConsole extends ExperimentalConsole {
     public BootRom bios7() { return bios7; }
     public BootRom firmware() { return firmware; }
 
+    /** Loads the two unencrypted cartridge sections into supported memory regions. */
+    @Override
+    public void reset() {
+        initialized = false;
+        DsMemory bus = memory();
+        if (arm9 == null) {
+            arm9 = new ArmCpu(bus, 0);
+            arm7 = new ArmCpu(bus, 1);
+        }
+        int[] entries = bus.reset();
+        arm9.reset(entries[0]);
+        arm7.reset(entries[1]);
+        steps = 0;
+        initialized = true;
+    }
+
+    @Override
+    public int step() {
+        if (!initialized) reset();
+        int cycles = arm9.step();
+        if (++steps % 2 == 0) {
+            arm7.step();
+            memory.tick(0);
+            memory.tick(1);
+        }
+        return cycles;
+    }
+
+    @Override
+    public int read8(int address) {
+        if (!initialized) reset();
+        return memory.read(0, address, 1);
+    }
+
+    @Override
+    public void write8(int address, int value) {
+        if (!initialized) reset();
+        memory.write(0, address, 1, value);
+    }
+
+    private DsMemory memory() {
+        if (memory == null) memory = new DsMemory(rom().bytes());
+        return memory;
+    }
+
+    @Override public int width() { return memory().video.width(); }
+    @Override public int height() { return memory().video.height(); }
+    @Override public void copyArgbTo(int[] destination) { memory().video.copyArgbTo(destination); }
+
+    public void setLayout(Layout layout, boolean inverted) {
+        memory().video.layout(layout, inverted);
+    }
+
+    public void setTouch(int x, int y, boolean pressed) {
+        memory().touch(x, y, pressed);
+    }
+
     @Override
     public String firmwareSummary() {
         boolean complete = bios7.status() == BootRom.Status.LOADED && bios9.status() == BootRom.Status.LOADED
                 && firmware.status() == BootRom.Status.LOADED;
         return "BIOS ARM7: " + firmwareStatus(bios7) + "\nBIOS ARM9: " + firmwareStatus(bios9)
                 + "\nFirmware: " + firmwareStatus(firmware)
-                + (complete ? "" : "\nInicialização direta prevista para firmware indisponível.")
-                + "\nA execução de cartuchos será implementada nas próximas fases.";
+                + (complete ? "" : "\nInicialização direta experimental disponível para seções sem criptografia.")
+                + "\nA prévia de vídeo permite avançar instruções manualmente.";
     }
 }

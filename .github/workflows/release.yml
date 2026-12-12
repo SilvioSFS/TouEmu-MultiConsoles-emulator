@@ -3,20 +3,68 @@ name: Instaladores do TouEmu
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - LICENSE
+      - .gitignore
   pull_request:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Gerar instaladores sem publicar uma Release
+        type: boolean
+        default: true
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: installers-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: false
+  queue: max
 
 jobs:
+  prepare:
+    name: Calcular versão
+    if: github.event_name != 'push' || (!github.event.deleted && !contains(github.event.head_commit.message, '[skip release]'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classificar commits
+        id: version
+        shell: bash
+        env:
+          CAN_PUBLISH: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$CAN_PUBLISH" == true ]]; then args+=(--can-publish); fi
+          python3 .github/scripts/prepare-release.py --output "$GITHUB_OUTPUT" --notes release-notes.md "${args[@]}"
+
+      - name: Guardar notas da Release
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          overwrite: true
+          if-no-files-found: error
+
   desktop:
     name: Gerar instalador ${{ matrix.platform }}
-    if: github.event_name != 'push' || !github.event.deleted
+    needs: prepare
+    permissions:
+      contents: read
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -25,17 +73,19 @@ jobs:
           - runner: ubuntu-latest
             platform: Linux
             extension: deb
+            package: linux-amd64.deb
           - runner: windows-latest
             platform: Windows
             extension: exe
+            package: windows-x64.exe
     steps:
       - name: Baixar código
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
         with:
           persist-credentials: false
 
       - name: Configurar o JDK
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -76,44 +126,57 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $wixBin -Encoding utf8
 
       - name: Compilar e empacotar
-        run: mvn -B -ntp -Pinstaller clean verify
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: mvn -B -ntp -Pinstaller "-Dtouemu.appVersion=$env:VERSION" clean verify
 
-      - name: Conferir o instalador
+      - name: Conferir e nomear o instalador
         shell: bash
         env:
           EXTENSION: ${{ matrix.extension }}
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
+          set -euo pipefail
           shopt -s nullglob
           packages=(ui/target/installers/*."$EXTENSION")
           if (( ${#packages[@]} != 1 )) || [[ ! -s "${packages[0]}" ]]; then
             printf 'Era esperado exatamente um instalador .%s em ui/target/installers/.\n' "$EXTENSION" >&2
             exit 1
           fi
+          mkdir -p dist
+          cp -- "${packages[0]}" "dist/TouEmu-$VERSION-$PACKAGE"
 
       - name: Enviar artefato
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: touemu-${{ matrix.extension }}
-          path: ui/target/installers/*.${{ matrix.extension }}
+          path: dist/TouEmu-*.${{ matrix.extension }}
+          overwrite: true
           if-no-files-found: error
           compression-level: 0
 
   android:
     name: Gerar APK
-    if: github.event_name != 'push' || !github.event.deleted
+    needs: prepare
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
-    environment: TouEmu
     steps:
       - name: Baixar código
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
         with:
           persist-credentials: false
 
       - name: Configurar JDK
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Configurar cache do Gradle
+        uses: gradle/actions/setup-gradle@v6.5.0
 
       - name: Configurar Android SDK
         shell: bash
@@ -128,100 +191,164 @@ jobs:
           "$sdk_manager" --sdk_root="$sdk_root" 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;28.2.13676358' 'cmake;3.31.6'
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
 
-      - name: Compilar e conferir assinatura
+      - name: Gerar e conferir APKs assinados
         working-directory: android
         shell: bash
         env:
-          KEYSTORE_BASE64: ${{ github.event_name == 'push' && secrets.KEYSTORE_BASE64 || '' }}
-          KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && secrets.KEYSTORE_PASSWORD || '' }}
-          KEY_ALIAS: ${{ github.event_name == 'push' && secrets.KEY_ALIAS || '' }}
-          KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.KEY_PASSWORD || '' }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/tags/v* || -n "${KEYSTORE_BASE64}${KEYSTORE_PASSWORD}${KEY_ALIAS}${KEY_PASSWORD}" ]]; then
-            : "${KEYSTORE_BASE64:?Secret KEYSTORE_BASE64 ausente}"
-            : "${KEYSTORE_PASSWORD:?Secret KEYSTORE_PASSWORD ausente}"
-            : "${KEY_ALIAS:?Secret KEY_ALIAS ausente}"
-            : "${KEY_PASSWORD:?Secret KEY_PASSWORD ausente}"
-            umask 077
-            KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/touemu.XXXXXX.jks")
-            export KEYSTORE_PATH
-            trap 'rm -f -- "$KEYSTORE_PATH"' EXIT
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-            unset KEYSTORE_BASE64
-            variant=release
-            bash ./gradlew --no-daemon :app:assembleRelease
-          else
-            echo '::warning::Keystore indisponível para este evento. Gerando APK de debug com assinatura automática.'
-            variant=debug
-            bash ./gradlew --no-daemon :app:assembleDebug
+          missing=()
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Secrets de repositório ausentes para assinar o APK: ${missing[*]}."
+            exit 1
           fi
 
-          output="app/build/outputs/apk/$variant"
-          metadata="$output/output-metadata.json"
-          apk=$(jq -ce '.elements | select(length == 1) | .[0] | select(.filters == [])' "$metadata")
-          version=$(jq -er '.versionName' <<< "$apk")
-          filename=$(jq -er '.outputFile' <<< "$apk")
-          "${ANDROID_HOME}/build-tools/37.0.0/apksigner" verify "$output/$filename"
-          mkdir -p dist
-          cp -- "$output/$filename" "dist/touemu-$version-universal-$variant.apk"
+          umask 077
+          KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/touemu.XXXXXX.jks")
+          export KEYSTORE_PATH
+          trap 'rm -f -- "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          bash ./gradlew --no-daemon :app:assembleRelease "-PtouemuVersion=$VERSION" -PtouemuAbiSplits=true
 
-      - name: Enviar artefato
-        uses: actions/upload-artifact@v7
+          output=app/build/outputs/apk/release
+          metadata="$output/output-metadata.json"
+          jq -e --arg version "$VERSION" '
+            (.elements | length == 4) and all(.elements[]; .versionName == $version)
+          ' "$metadata" > /dev/null
+          mkdir -p dist
+          for abi in universal arm64-v8a armeabi-v7a x86_64; do
+            filename=$(jq -er --arg abi "$abi" '
+              [.elements[] | select(
+                if $abi == "universal" then .filters == []
+                else (.filters | length == 1) and .filters[0].filterType == "ABI" and .filters[0].value == $abi
+                end
+              )] | select(length == 1) | .[0].outputFile
+            ' "$metadata")
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$output/$filename"
+            cp -- "$output/$filename" "dist/TouEmu-$VERSION-android-$abi.apk"
+          done
+
+      - name: Enviar artefatos Android
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: touemu-apk
           path: android/dist/*.apk
+          overwrite: true
           if-no-files-found: error
           compression-level: 0
 
-  release:
-    name: Publicar os instaladores no GitHub
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
-    needs: [desktop, android]
+  checksums:
+    name: Conferir instaladores e gerar SHA256SUMS
+    needs: [prepare, desktop, android]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
-      - name: Reunir os instaladores
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: touemu-*
           path: dist
           merge-multiple: true
 
-      - name: Publicar instaladores
+      - name: Gerar SHA256SUMS.txt
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=("TouEmu-$VERSION-linux-amd64.deb" "TouEmu-$VERSION-windows-x64.exe")
+          for abi in universal arm64-v8a armeabi-v7a x86_64; do
+            packages+=("TouEmu-$VERSION-android-$abi.apk")
+          done
+          for package in "${packages[@]}"; do
+            if [[ ! -s "$package" ]]; then
+              echo "::error::Instalador ausente ou vazio: $package."
+              exit 1
+            fi
+          done
+          sha256sum -- "${packages[@]}" > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sha256sums
+          path: dist/SHA256SUMS.txt
+          overwrite: true
+          if-no-files-found: error
+
+  release:
+    name: Publicar a Release do TouEmu
+    needs: [prepare, desktop, android, checksums]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: touemu-*
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sha256sums
+          path: dist
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-notes
+
+      - name: Publicar a versão e seus instaladores
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          deb=(dist/*.deb)
-          exe=(dist/*.exe)
-          apk=(dist/*.apk)
-          if (( ${#deb[@]} != 1 || ${#exe[@]} != 1 || ${#apk[@]} != 1 )); then
-            echo 'É esperado um .deb, um .exe e um APK de distribuição.' >&2
+          tag="v$VERSION"
+          (
+            cd dist
+            sha256sum --strict --check SHA256SUMS.txt
+          )
+          mapfile -t installers < <(awk '{ print "dist/" $2 }' dist/SHA256SUMS.txt)
+          if (( ${#installers[@]} != 6 )); then
+            echo '::error::São esperados seis instaladores no manifesto.'
             exit 1
           fi
-          if [[ "${apk[0]}" != dist/touemu-*-universal-release.apk ]]; then
-            echo 'É esperado um APK universal de release.' >&2
-            exit 1
-          fi
-          packages=("${deb[@]}" "${exe[@]}" "${apk[@]}")
-          for package in "${packages[@]}"; do test -s "$package"; done
+          assets=("${installers[@]}" dist/SHA256SUMS.txt)
 
-          if release=$(gh release view "$RELEASE_TAG" --json isDraft,assets); then
+          if release=$(gh release view "$tag" --json isDraft,targetCommitish,assets); then
+            target=$(jq -er '.targetCommitish' <<< "$release")
             if [[ $(jq -r '.isDraft' <<< "$release") == false ]]; then
-              for package in "${packages[@]}"; do
-                jq -e --arg name "${package##*/}" 'any(.assets[]; .name == $name)' <<< "$release" > /dev/null
+              if [[ "$target" != "$GITHUB_SHA" ]]; then
+                echo "::error::A Release $tag já foi publicada para outro destino."
+                exit 1
+              fi
+              for asset in "${assets[@]}"; do
+                jq -e --arg name "${asset##*/}" 'any(.assets[]; .name == $name)' <<< "$release" > /dev/null
               done
               exit 0
             fi
+            if [[ "$target" != "$GITHUB_SHA" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{40}$ ||
+                    $(gh api "repos/$GH_REPO/compare/$target...$GITHUB_SHA" --jq .status) != ahead ]]; then
+                echo "::error::O rascunho $tag pertence a outro histórico ou a um commit mais novo."
+                exit 1
+              fi
+              gh release edit "$tag" --target "$GITHUB_SHA" --notes-file release-notes.md
+            fi
           else
-            gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "TouEmu $tag" --notes-file release-notes.md
           fi
 
-          gh release upload "$RELEASE_TAG" "${packages[@]}" --clobber
-          gh release edit "$RELEASE_TAG" --draft=false
+          gh release upload "$tag" "${assets[@]}" --clobber
+          gh release edit "$tag" --draft=false --latest

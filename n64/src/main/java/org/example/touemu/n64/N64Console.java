@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 
 public final class N64Console extends ExperimentalConsole {
+    private N64Memory memory;
+    private MipsCpu cpu;
     private final BootRom pifRom;
 
     public N64Console(RomImage rom, Path directory) throws IOException {
@@ -18,10 +20,46 @@ public final class N64Console extends ExperimentalConsole {
 
     @Override public BootRom bootRom() { return pifRom; }
 
+    /** Copies the cartridge boot block to SP DMEM without executing the PIF ROM. */
+    @Override
+    public void reset() {
+        if (memory == null) {
+            memory = new N64Memory(rom().bytes());
+            cpu = new MipsCpu(memory);
+        }
+        memory.reset();
+        cpu.reset();
+    }
+
+    @Override
+    public int step() {
+        if (cpu == null) reset();
+        return cpu.step();
+    }
+
+    @Override
+    public int read8(int address) {
+        if (cpu == null) reset();
+        return (int) cpu.read(address, 1);
+    }
+
+    @Override
+    public void write8(int address, int value) {
+        if (cpu == null) reset();
+        cpu.write(address, 1, value);
+    }
+
+    @Override
+    public void copyArgbTo(int[] destination) {
+        if (memory == null) {
+            super.copyArgbTo(destination);
+        } else memory.video.copyArgbTo(destination);
+    }
+
     @Override
     public String firmwareSummary() {
         return "PIF ROM opcional: " + firmwareStatus(pifRom)
-                + "\nInicialização HLE prevista como modo padrão."
-                + "\nA execução de cartuchos será implementada nas próximas fases.";
+                + "\nBoot HLE experimental carrega o bloco inicial do cartucho."
+                + "\nA prévia de vídeo permite avançar instruções manualmente.";
     }
 }

@@ -10,6 +10,7 @@
   <artifactId>ui</artifactId>
 
   <properties>
+    <touemu.appVersion>${project.version}</touemu.appVersion>
     <touemu.mainClass>org.example.touemu.ui.Main</touemu.mainClass>
     <touemu.desktopJar>${project.build.finalName}-jar-with-dependencies.jar</touemu.desktopJar>
     <touemu.art>${project.basedir}/src/main/resources/org/example/touemu/ui/art</touemu.art>
@@ -228,7 +229,7 @@
                   <arguments>
                     <argument>@${project.basedir}/src/main/packaging/${jpackage.platform}.args</argument>
                     <argument>--name</argument><argument>TouEmu</argument>
-                    <argument>--app-version</argument><argument>${project.version}</argument>
+                    <argument>--app-version</argument><argument>${touemu.appVersion}</argument>
                     <argument>--vendor</argument><argument>TouEmu contributors</argument>
                     <argument>--description</argument><argument>TouEmu multiconsole emulator</argument>
                     <argument>--dest</argument><argument>${project.build.directory}/installers</argument>

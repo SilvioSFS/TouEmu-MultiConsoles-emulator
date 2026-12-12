@@ -4,22 +4,24 @@ TouEmu é um emulador em Java para Linux, Windows e Android. A interface desktop
 
 ## Baixar e instalar
 
-**[Baixar o TouEmu na última versão](https://github.com/SilvioSFS/TouEmu-MultiConsoles-emulator/releases/latest)** · [Todas as versões](https://github.com/SilvioSFS/TouEmu-MultiConsoles-emulator/releases)
+**[Baixar instaladores em Releases](https://github.com/SilvioSFS/TouEmu-MultiConsoles-emulator/releases)** · [Última versão estável](https://github.com/SilvioSFS/TouEmu-MultiConsoles-emulator/releases/latest)
 
 Em **Assets** da versão publicada, escolha o arquivo do seu sistema.
+
+Para lançar uma versão, faça **Commit to main** e **Push origin** pelo GitHub Desktop. O Actions usa os commits desde a última tag para calcular a versão, criar a próxima tag e publicar os instaladores. Use `feat:` para minor, `fix:`, `perf:` ou `refactor:` para patch e `!` ou `BREAKING CHANGE:` para major. Para pular a publicação do push, inclua `[skip release]` na mensagem do último commit. [Fluxo de publicação e solução de falhas](docs/GITHUB-ACTIONS.md) [Instaladores no GitHub Actions](https://github.com/SilvioSFS/TouEmu-MultiConsoles-emulator/actions/workflows/release.yml)
 
 | Sistema | Instalador |
 | --- | --- |
 | Linux Mint e Ubuntu | `.deb` |
 | Windows | `.exe` |
-| Android 13 ou mais recente | `.apk` universal, para ARM64, ARMv7 e x86-64 |
+| Android 13 ou mais recente | `.apk` universal ou da arquitetura do aparelho (ARM64, ARMv7 ou x86-64) |
 
 O runtime Java vem incluído nos instaladores desktop.
 
 **Linux Mint e Ubuntu.** Na pasta do download, instale o `.deb` com o nome do arquivo baixado. Abra **TouEmu** pelo menu de aplicativos.
 
 ```bash
-sudo apt install ./touemu_0.1.0-1_amd64.deb
+sudo apt install ./TouEmu-0.1.0-linux-amd64.deb
 ```
 
 **Windows.** Execute o `.exe` baixado. O assistente está configurado para oferecer a escolha da pasta de instalação e dos atalhos. Abra **TouEmu** pelo menu Iniciar ou pelo atalho na área de trabalho, se criado.

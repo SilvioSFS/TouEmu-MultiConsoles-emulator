@@ -704,11 +704,9 @@ final class EmulatorWindow extends JFrame {
                 }
                 Console loaded = linkFirst == null ? openConsole(rom) : openLink(linkFirst, rom);
                 if (loaded instanceof ExperimentalConsole experimental) {
-                    try (experimental) {
-                        String report = "Cartucho " + rom.type() + " validado: " + rom.fileName()
-                                + "\n" + experimental.firmwareSummary();
-                        return new RomLoad(null, List.of(), report);
-                    }
+                    String report = "Cartucho " + rom.type() + " validado: " + rom.fileName()
+                            + "\n" + experimental.firmwareSummary();
+                    return new RomLoad(experimental, List.of(), report);
                 }
                 return new RomLoad(loaded, List.of(), null);
             }
@@ -717,6 +715,7 @@ final class EmulatorWindow extends JFrame {
             protected void done() {
                 String error = null;
                 String inspection = null;
+                ExperimentalConsole preview = null;
                 try {
                     RomLoad result = get();
                     if (!isDisplayable()) {
@@ -736,6 +735,7 @@ final class EmulatorWindow extends JFrame {
                         }
                     } else if (result.inspection() != null) {
                         inspection = result.inspection();
+                        preview = (ExperimentalConsole) result.console();
                     } else {
                         emulation.clearHistory();
                         speedMenu.clearModes();
@@ -778,8 +778,9 @@ final class EmulatorWindow extends JFrame {
                 if (error == null) {
                     fitWindow();
                     if (inspection != null) {
-                        JOptionPane.showMessageDialog(EmulatorWindow.this, inspection,
-                                UiText.text("Console experimental"), JOptionPane.INFORMATION_MESSAGE);
+                        try (ExperimentalConsole experimental = preview) {
+                            new ExperimentalVideoDialog(EmulatorWindow.this, experimental, settings, theme, inspection).showPreview();
+                        }
                     }
                 } else {
                     if (currentRom == null && RomLoader.isZip(path)) {

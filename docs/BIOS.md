@@ -11,7 +11,7 @@ No desktop, use **Arquivo → BIOS → Selecionar pasta de firmware do DS…** o
 | DS | `firmware.bin` | 256 KiB |
 | N64 | `pif.rom`, opcional | 1.984 bytes |
 
-Nesta fase, a janela inspeciona os arquivos e informa a disponibilidade. O DS prevê inicialização direta quando faltar firmware. O N64 prevê HLE como modo padrão. Os firmwares do acessório Mr. Backup Z64 têm outro formato. [Referência do DS](https://mgba-emu.github.io/gbatek/) · [Mapa de memória do N64](https://n64.readthedocs.io/) · [Manual do Mr. Backup Z64](https://www.manualslib.com/manual/889946/Harrison-Electronics-Mr-Backup-Z64.html)
+O desktop inspeciona os arquivos e informa a disponibilidade. Pela API de CPU, o DS carrega diretamente as seções ARM9 e ARM7 sem criptografia. O N64 copia o bloco de boot do cartucho para a memória do RSP e inicia ali a CPU principal. A execução das BIOS do DS, do firmware do DS e da PIF do N64 está pendente. Os firmwares do acessório Mr. Backup Z64 têm outro formato. [Referência do DS](https://mgba-emu.github.io/gbatek/) · [Mapa de memória do N64](https://n64.readthedocs.io/) · [Manual do Mr. Backup Z64](https://www.manualslib.com/manual/889946/Harrison-Electronics-Mr-Backup-Z64.html)
 
 | Console | Nome padrão do binário e da entrada ZIP | Nome padrão do ZIP | Tamanho |
 | --- | --- | --- | ---: |

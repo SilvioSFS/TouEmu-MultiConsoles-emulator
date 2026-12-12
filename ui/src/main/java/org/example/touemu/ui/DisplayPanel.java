@@ -12,6 +12,7 @@ import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.Point;
 import java.awt.RadialGradientPaint;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -126,6 +127,17 @@ final class DisplayPanel extends JPanel {
         video.copyArgbTo(((DataBufferInt) image.getRaster().getDataBuffer()).getData());
         updatePalette();
         repaint();
+    }
+
+    Point videoPoint(Point point) {
+        if (image == null) return null;
+        Dimension frame = fittedFrame();
+        int width = frame.width - SIDE * 2;
+        int height = frame.height - TOP - BOTTOM;
+        int x = point.x - ((getWidth() - frame.width) / 2 + SIDE);
+        int y = point.y - ((getHeight() - frame.height) / 2 + TOP);
+        if (x < 0 || x >= width || y < 0 || y >= height) return null;
+        return new Point(x * image.getWidth() / width, y * image.getHeight() / height);
     }
 
     private void updatePalette() {

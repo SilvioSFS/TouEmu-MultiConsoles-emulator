@@ -3,7 +3,7 @@ package org.example.touemu.core;
 import java.util.List;
 import java.util.Optional;
 
-/** Cartridge and firmware session used while the console's hardware is being implemented. */
+/** Shared presentation and state contracts while the experimental hardware is being implemented. */
 public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video, Audio, Input, SaveStorage {
     private final RomImage rom;
     private final Video video;
@@ -20,9 +20,9 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
     @Override public final RomImage rom() { return rom; }
     @Override public final Video video() { return this; }
     @Override public final Input input() { return this; }
-    @Override public final int width() { return video.width(); }
-    @Override public final int height() { return video.height(); }
-    @Override public final void copyArgbTo(int[] destination) { video.copyArgbTo(destination); }
+    @Override public int width() { return video.width(); }
+    @Override public int height() { return video.height(); }
+    @Override public void copyArgbTo(int[] destination) { video.copyArgbTo(destination); }
     @Override public final boolean isPressed(Button button) { return input.isPressed(button); }
     @Override public final void setPressed(Button button, boolean isPressed) { input.setPressed(button, isPressed); }
     @Override public final Audio audio() { return this; }
@@ -36,10 +36,6 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
     @Override public final byte[] captureState() { throw unavailable(); }
     @Override public final void restoreState(byte[] snapshot) { throw unavailable(); }
     @Override public final void runFrame() { throw unavailable(); }
-    @Override public final void reset() { throw unavailable(); }
-    @Override public final int step() { throw unavailable(); }
-    @Override public final int read8(int address) { throw unavailable(); }
-    @Override public final void write8(int address, int value) { throw unavailable(); }
     @Override public final Optional<byte[]> load() { throw unavailable(); }
     @Override public final void store(byte[] data) { throw unavailable(); }
 
