@@ -4,12 +4,15 @@ import org.example.touemu.core.Audio;
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.LinkedConsole;
 import org.example.touemu.core.MgbaConsole;
 import org.example.touemu.core.RomImage;
 import org.example.touemu.core.RomLoader;
 import org.example.touemu.gba.GbaConsole;
 import org.example.touemu.gbc.GbcConsole;
+import org.example.touemu.n64.N64Console;
+import org.example.touemu.nds.NdsConsole;
 import org.example.touemu.nes.NesConsole;
 
 import javax.imageio.ImageIO;
@@ -173,8 +176,8 @@ final class EmulatorWindow extends JFrame {
         applyTheme();
 
         chooser.setDialogTitle(UiText.text("Abrir ROM"));
-        chooser.setFileFilter(new FileNameExtensionFilter("ROMs (.gba, .gb, .gbc, .nes, .zip)",
-                "gba", "gb", "gbc", "nes", "zip"));
+        chooser.setFileFilter(new FileNameExtensionFilter("ROMs (.gba, .gb, .gbc, .nes, .nds, .z64, .n64, .v64, .zip)",
+                "gba", "gb", "gbc", "nes", "nds", "z64", "n64", "v64", "zip"));
         pause.setEnabled(false);
         reset.setEnabled(false);
         setGameActionsEnabled(false);
@@ -307,6 +310,8 @@ final class EmulatorWindow extends JFrame {
         fileMenu.add(recent);
         biosMenu.add(biosMenuItem("Selecionar BIOS do GBA…", ConsoleType.GBA));
         biosMenu.add(biosMenuItem("Selecionar boot ROM do GBC…", ConsoleType.GBC));
+        biosMenu.add(biosMenuItem("Selecionar pasta de firmware do DS…", ConsoleType.NDS));
+        biosMenu.add(biosMenuItem("Selecionar pasta de firmware do N64…", ConsoleType.N64));
         fileMenu.add(biosMenu);
 
         JMenu emulationMenu = new JMenu("Emulação");
@@ -589,6 +594,9 @@ final class EmulatorWindow extends JFrame {
         item.addActionListener(event -> {
             JFileChooser biosChooser = new JFileChooser();
             biosChooser.setDialogTitle(UiText.text(title));
+            if (type.experimental()) {
+                biosChooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+            }
             if (biosChooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
                 return;
             }
@@ -624,6 +632,8 @@ final class EmulatorWindow extends JFrame {
             case GBA -> new GbaConsole(rom, biosSettings.pathFor(rom.type()));
             case GBC -> new GbcConsole(rom, biosSettings.pathFor(rom.type()));
             case NES -> new NesConsole(rom);
+            case NDS -> new NdsConsole(rom, biosSettings.firmwareDirectoryFor(rom.type()));
+            case N64 -> new N64Console(rom, biosSettings.firmwareDirectoryFor(rom.type()));
         };
     }
 
@@ -683,7 +693,7 @@ final class EmulatorWindow extends JFrame {
                         if (entry == null) {
                             List<String> entries = RomLoader.listZipEntries(path);
                             if (entries.size() > 1) {
-                                return new RomLoad(null, entries);
+                                return new RomLoad(null, entries, null);
                             }
                             entry = entries.get(0);
                         }
@@ -693,12 +703,20 @@ final class EmulatorWindow extends JFrame {
                     }
                 }
                 Console loaded = linkFirst == null ? openConsole(rom) : openLink(linkFirst, rom);
-                return new RomLoad(loaded, List.of());
+                if (loaded instanceof ExperimentalConsole experimental) {
+                    try (experimental) {
+                        String report = "Cartucho " + rom.type() + " validado: " + rom.fileName()
+                                + "\n" + experimental.firmwareSummary();
+                        return new RomLoad(null, List.of(), report);
+                    }
+                }
+                return new RomLoad(loaded, List.of(), null);
             }
 
             @Override
             protected void done() {
                 String error = null;
+                String inspection = null;
                 try {
                     RomLoad result = get();
                     if (!isDisplayable()) {
@@ -716,6 +734,8 @@ final class EmulatorWindow extends JFrame {
                             loadConsole(path, null, selected, linkFirst);
                             return;
                         }
+                    } else if (result.inspection() != null) {
+                        inspection = result.inspection();
                     } else {
                         emulation.clearHistory();
                         speedMenu.clearModes();
@@ -757,6 +777,10 @@ final class EmulatorWindow extends JFrame {
                 updateStatus();
                 if (error == null) {
                     fitWindow();
+                    if (inspection != null) {
+                        JOptionPane.showMessageDialog(EmulatorWindow.this, inspection,
+                                UiText.text("Console experimental"), JOptionPane.INFORMATION_MESSAGE);
+                    }
                 } else {
                     if (currentRom == null && RomLoader.isZip(path)) {
                         status.setText(error);
@@ -790,7 +814,7 @@ final class EmulatorWindow extends JFrame {
         return answer == JOptionPane.OK_OPTION ? list.getSelectedValue() : null;
     }
 
-    private record RomLoad(Console console, List<String> entries) { }
+    private record RomLoad(Console console, List<String> entries, String inspection) { }
 
     private void setGameActionsEnabled(boolean enabled) {
         boolean snapshots = enabled && console.supportsSnapshots();
@@ -1146,6 +1170,7 @@ final class EmulatorWindow extends JFrame {
                 case NES -> "Game Genie (6 / 8)";
                 case GBA -> "GameShark · CodeBreaker";
                 case GBC -> "GameShark · CodeBreaker (XXXXXX-XX)";
+                case NDS, N64 -> throw new IllegalStateException("Console experimental sem suporte a trapaças.");
             };
             panel.add(new JLabel(format), BorderLayout.NORTH);
             panel.add(new JScrollPane(codes), BorderLayout.CENTER);
@@ -1404,6 +1429,8 @@ final class EmulatorWindow extends JFrame {
             case GBA -> "Game Boy Advance";
             case GBC -> "Game Boy / Game Boy Color";
             case NES -> "NES";
+            case NDS -> "Nintendo DS";
+            case N64 -> "Nintendo 64";
         };
         if (console instanceof NetplayConsole online) {
             status.setText(UiText.text(pause.isSelected() ? "Netplay interrompido · " + platform

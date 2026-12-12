@@ -3,6 +3,8 @@ package org.example.touemu.core;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -51,7 +53,7 @@ public final class RomLoader {
             if (input.read() != -1) {
                 throw new IOException("O tamanho do arquivo de ROM mudou durante a leitura.");
             }
-            return new RomImage(type, source, null, rom);
+            return new RomImage(type, source, null, canonicalBytes(type, rom));
         } catch (EOFException exception) {
             throw new IOException("O tamanho do arquivo de ROM mudou durante a leitura.", exception);
         }
@@ -128,7 +130,7 @@ public final class RomLoader {
             throw new IOException("Cabeçalho de ROM truncado.");
         }
         validateHeader(type, rom, rom.length);
-        return new RomImage(type, source, entryName, rom);
+        return new RomImage(type, source, entryName, canonicalBytes(type, rom));
     }
 
     private static String extensionOf(String name) {
@@ -141,6 +143,8 @@ public final class RomLoader {
             case ".gba" -> ConsoleType.GBA;
             case ".gb", ".gbc" -> ConsoleType.GBC;
             case ".nes" -> ConsoleType.NES;
+            case ".nds" -> ConsoleType.NDS;
+            case ".z64", ".n64", ".v64" -> ConsoleType.N64;
             default -> null;
         };
     }
@@ -148,7 +152,7 @@ public final class RomLoader {
     private static ConsoleType requireRomType(String name) throws IOException {
         ConsoleType type = typeFromExtension(name);
         if (type == null) {
-            throw new IOException("Use uma ROM com extensão .gba, .gb, .gbc ou .nes.");
+            throw new IOException("Use uma ROM com extensão .gba, .gb, .gbc, .nes, .nds, .z64, .n64 ou .v64.");
         }
         return type;
     }
@@ -158,6 +162,8 @@ public final class RomLoader {
             case GBA -> GBA_HEADER_BYTES;
             case GBC -> GB_HEADER_END;
             case NES -> NES_HEADER_BYTES;
+            case NDS -> 0x160;
+            case N64 -> 0x1000;
         };
     }
 
@@ -166,7 +172,61 @@ public final class RomLoader {
             case GBA -> validateGba(header);
             case GBC -> validateGb(header, size);
             case NES -> validateNes(header, size);
+            case NDS -> validateNds(header, size);
+            case N64 -> {
+                if ((size & 3) != 0) {
+                    throw new IOException("A ROM N64 deve conter palavras completas de 4 bytes.");
+                }
+                n64SwapMask(header);
+            }
         }
+    }
+
+    private static void validateNds(byte[] header, long size) throws IOException {
+        int crc = 0xFFFF;
+        for (int offset = 0; offset < 0x15E; offset++) {
+            crc ^= Byte.toUnsignedInt(header[offset]);
+            for (int bit = 0; bit < 8; bit++) {
+                crc = (crc >>> 1) ^ ((crc & 1) == 0 ? 0 : 0xA001);
+            }
+        }
+        ByteBuffer data = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+        if (crc != Short.toUnsignedInt(data.getShort(0x15E))) {
+            throw new IOException("CRC do cabeçalho NDS inválido.");
+        }
+        for (int section : new int[]{0x20, 0x30}) {
+            long offset = Integer.toUnsignedLong(data.getInt(section));
+            long length = Integer.toUnsignedLong(data.getInt(section + 12));
+            if (offset < headerSize(ConsoleType.NDS) || length == 0 || offset + length > size) {
+                throw new IOException("Seção " + (section == 0x20 ? "ARM9" : "ARM7") + " fora da ROM NDS.");
+            }
+        }
+    }
+
+    private static int n64SwapMask(byte[] header) throws IOException {
+        return switch (ByteBuffer.wrap(header).getInt()) {
+            case 0x80371240 -> 0;
+            case 0x37804012 -> 1;
+            case 0x40123780 -> 3;
+            default -> throw new IOException("Cabeçalho N64 inválido.");
+        };
+    }
+
+    private static byte[] canonicalBytes(ConsoleType type, byte[] rom) throws IOException {
+        if (type == ConsoleType.N64) {
+            int mask = n64SwapMask(rom);
+            if (mask != 0) {
+                for (int i = 0; i < rom.length; i++) {
+                    int other = i ^ mask;
+                    if (i < other) {
+                        byte value = rom[i];
+                        rom[i] = rom[other];
+                        rom[other] = value;
+                    }
+                }
+            }
+        }
+        return rom;
     }
 
     private static void validateGba(byte[] header) throws IOException {

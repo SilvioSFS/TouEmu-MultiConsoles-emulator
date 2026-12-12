@@ -150,27 +150,21 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
             unset KEYSTORE_BASE64
             variant=release
-            abis=(arm64-v8a armeabi-v7a x86_64 universal)
             bash ./gradlew --no-daemon :app:assembleRelease
           else
             echo '::warning::Keystore indisponível para este evento. Gerando APK de debug com assinatura automática.'
             variant=debug
-            abis=(universal)
             bash ./gradlew --no-daemon :app:assembleDebug
           fi
 
           output="app/build/outputs/apk/$variant"
           metadata="$output/output-metadata.json"
-          version=$(jq -er '[.elements[].versionName] | unique | select(length == 1) | .[0]' "$metadata")
+          apk=$(jq -ce '.elements | select(length == 1) | .[0] | select(.filters == [])' "$metadata")
+          version=$(jq -er '.versionName' <<< "$apk")
+          filename=$(jq -er '.outputFile' <<< "$apk")
+          "${ANDROID_HOME}/build-tools/37.0.0/apksigner" verify "$output/$filename"
           mkdir -p dist
-          for abi in "${abis[@]}"; do
-            filename=$(jq -er --arg abi "$abi" '
-              [.elements[] | select(([.filters[] | select(.filterType == "ABI") | .value][0] // "universal") == $abi)]
-              | select(length == 1) | .[0].outputFile
-            ' "$metadata")
-            "${ANDROID_HOME}/build-tools/37.0.0/apksigner" verify "$output/$filename"
-            cp -- "$output/$filename" "dist/touemu-$version-$abi-$variant.apk"
-          done
+          cp -- "$output/$filename" "dist/touemu-$version-universal-$variant.apk"
 
       - name: Enviar artefato
         uses: actions/upload-artifact@v7
@@ -207,17 +201,14 @@ jobs:
           deb=(dist/*.deb)
           exe=(dist/*.exe)
           apk=(dist/*.apk)
-          if (( ${#deb[@]} != 1 || ${#exe[@]} != 1 || ${#apk[@]} != 4 )); then
-            echo 'É esperado um .deb, um .exe e quatro APKs de distribuição.' >&2
+          if (( ${#deb[@]} != 1 || ${#exe[@]} != 1 || ${#apk[@]} != 1 )); then
+            echo 'É esperado um .deb, um .exe e um APK de distribuição.' >&2
             exit 1
           fi
-          for abi in arm64-v8a armeabi-v7a x86_64 universal; do
-            match=(dist/touemu-*-"$abi"-release.apk)
-            if (( ${#match[@]} != 1 )); then
-              echo "É esperado exatamente um APK release para $abi." >&2
-              exit 1
-            fi
-          done
+          if [[ "${apk[0]}" != dist/touemu-*-universal-release.apk ]]; then
+            echo 'É esperado um APK universal de release.' >&2
+            exit 1
+          fi
           packages=("${deb[@]}" "${exe[@]}" "${apk[@]}")
           for package in "${packages[@]}"; do test -s "$package"; done
 

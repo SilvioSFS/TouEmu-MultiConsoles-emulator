@@ -42,7 +42,7 @@ import java.util.stream.Collectors;
 
 final class InputDialog extends JDialog {
     private static final ControlAction[] ACTIONS = ControlAction.values();
-    private static final ConsoleType[] CONSOLES = ConsoleType.values();
+    private static final ConsoleType[] CONSOLES = {ConsoleType.GBA, ConsoleType.GBC, ConsoleType.NES};
     private static final int KEYBOARD = 1;
     private static final int STANDARD = 2;
     private static final int RAW = 3;

@@ -1,6 +1,6 @@
 # TouEmu para Android
 
-O aplicativo nativo roda GBA, GB/GBC e NES em aparelhos Android 13 ou mais recentes. Há APKs individuais para `arm64-v8a`, `armeabi-v7a` e `x86_64`, além de um APK universal. A interface usa `SurfaceView`, `AudioTrack` e o seletor de arquivos do Android. [Entrada de controles no Android](https://developer.android.com/games/sdk/game-controller/controller-input)
+O aplicativo nativo roda GBA, GB/GBC e NES em aparelhos Android 13 ou mais recentes. Um único APK universal inclui as bibliotecas nativas de `arm64-v8a`, `armeabi-v7a` e `x86_64`. A interface usa `SurfaceView`, `AudioTrack` e o seletor de arquivos do Android. [Entrada de controles no Android](https://developer.android.com/games/sdk/game-controller/controller-input)
 
 ## Compilar
 
@@ -12,7 +12,7 @@ cd android
 ./gradlew :app:assembleDebug
 ```
 
-Defina `ANDROID_HOME` ou adicione `sdk.dir` em `android/local.properties`. Em Windows, execute `gradlew.bat`. O APK universal de debug, assinado pela chave de desenvolvimento, fica em `android/app/build/outputs/apk/debug/app-universal-debug.apk`.
+Defina `ANDROID_HOME` ou adicione `sdk.dir` em `android/local.properties`. Em Windows, execute `gradlew.bat`. O APK universal de debug, assinado pela chave de desenvolvimento, fica em `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Assinar a versão de distribuição
 
@@ -23,7 +23,7 @@ keytool -genkeypair -storetype JKS -keystore "$HOME/touemu-release.jks" \
   -alias touemu -keyalg RSA -keysize 3072 -validity 10000
 ```
 
-Defina localmente `KEYSTORE_PATH` com o caminho absoluto, `KEY_ALIAS` com o alias escolhido e `KEYSTORE_PASSWORD` e `KEY_PASSWORD` com as senhas. Execute `./gradlew :app:assembleRelease` em `android/`. O Gradle exige a assinatura, aplica R8, reduz os recursos e grava os quatro APKs em `app/build/outputs/apk/release/`. Para instalação manual, escolha o APK da arquitetura do seu aparelho ou `app-universal-release.apk`. [APKs por arquitetura](https://developer.android.com/build/configure-apk-splits) · [Secrets de assinatura no GitHub](GITHUB-ACTIONS.md#configurar-o-repositório)
+Defina localmente `KEYSTORE_PATH` com o caminho absoluto, `KEY_ALIAS` com o alias escolhido e `KEYSTORE_PASSWORD` e `KEY_PASSWORD` com as senhas. Execute `./gradlew :app:assembleRelease` em `android/`. O Gradle exige a assinatura, aplica R8, reduz os recursos e grava o APK universal em `app/build/outputs/apk/release/app-release.apk`. [Secrets de assinatura no GitHub](GITHUB-ACTIONS.md#configurar-o-repositório)
 
 ## Compartilhamento com o Maven
 

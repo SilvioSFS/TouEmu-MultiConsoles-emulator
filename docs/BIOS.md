@@ -1,5 +1,18 @@
 # BIOS e boot ROM
 
+## Firmware experimental de Nintendo DS e Nintendo 64
+
+No desktop, use **Arquivo → BIOS → Selecionar pasta de firmware do DS…** ou **Selecionar pasta de firmware do N64…**. Os caminhos são independentes. As pastas padrão são `~/.emulador/bios/nds/` e `~/.emulador/bios/n64/`. Extraia os arquivos para uma pasta externa ao repositório e selecione essa pasta.
+
+| Console | Arquivo | Tamanho esperado |
+| --- | --- | --- |
+| DS | `bios7.bin` ou `biosnds7.rom` | 16 KiB |
+| DS | `bios9.bin` ou `biosnds9.rom` | 4 KiB |
+| DS | `firmware.bin` | 256 KiB |
+| N64 | `pif.rom`, opcional | 1.984 bytes |
+
+Nesta fase, a janela inspeciona os arquivos e informa a disponibilidade. O DS prevê inicialização direta quando faltar firmware. O N64 prevê HLE como modo padrão. Os firmwares do acessório Mr. Backup Z64 têm outro formato. [Referência do DS](https://mgba-emu.github.io/gbatek/) · [Mapa de memória do N64](https://n64.readthedocs.io/) · [Manual do Mr. Backup Z64](https://www.manualslib.com/manual/889946/Harrison-Electronics-Mr-Backup-Z64.html)
+
 | Console | Nome padrão do binário e da entrada ZIP | Nome padrão do ZIP | Tamanho |
 | --- | --- | --- | ---: |
 | Game Boy Advance | `gba_bios.bin` | `gba_bios.zip` | 16.384 bytes |

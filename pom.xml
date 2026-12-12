@@ -13,6 +13,8 @@
     <module>gba</module>
     <module>gbc</module>
     <module>nes</module>
+    <module>nds</module>
+    <module>n64</module>
     <module>ui</module>
   </modules>
 

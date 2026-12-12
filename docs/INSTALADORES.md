@@ -50,9 +50,9 @@ Abra o executável produzido. O assistente está configurado para oferecer as op
 
 ## Android
 
-A partir de `android/`, execute `./gradlew :app:assembleDebug` para gerar o APK universal de debug em `app/build/outputs/apk/debug/app-universal-debug.apk`. Para distribuir, use `./gradlew :app:assembleRelease` com as variáveis de assinatura configuradas. Os APKs usam a versão do POM, exigem Android 13 ou mais recente e abrangem ARM64, ARM de 32 bits e x86-64. [SDK, NDK e assinatura local](ANDROID.md) · [Secrets e permissões do GitHub Actions](GITHUB-ACTIONS.md)
+A partir de `android/`, execute `./gradlew :app:assembleDebug` para gerar o APK universal de debug em `app/build/outputs/apk/debug/app-debug.apk`. Para distribuir, use `./gradlew :app:assembleRelease` com as variáveis de assinatura configuradas. Os APKs usam a versão do POM, exigem Android 13 ou mais recente e abrangem ARM64, ARM de 32 bits e x86-64. [SDK, NDK e assinatura local](ANDROID.md) · [Secrets e permissões do GitHub Actions](GITHUB-ACTIONS.md)
 
-Para testar em um aparelho ou emulador conectado, execute `adb install app/build/outputs/apk/debug/app-universal-debug.apk` e abra **TouEmu**. Pelo próprio Android, também é possível abrir o arquivo APK e autorizar a instalação para o aplicativo que o abriu. [Executar em um dispositivo](https://developer.android.com/studio/run/device)
+Para testar em um aparelho ou emulador conectado, execute `adb install app/build/outputs/apk/debug/app-debug.apk` e abra **TouEmu**. Pelo próprio Android, também é possível abrir o arquivo APK e autorizar a instalação para o aplicativo que o abriu. [Executar em um dispositivo](https://developer.android.com/studio/run/device)
 
 ## Build com código-fonte local
 

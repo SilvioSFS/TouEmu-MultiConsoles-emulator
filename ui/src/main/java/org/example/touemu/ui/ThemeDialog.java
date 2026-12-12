@@ -30,7 +30,8 @@ import java.util.Locale;
 import java.util.function.Consumer;
 
 final class ThemeDialog extends JDialog {
-    private final JComboBox<ConsoleType> consoles = new JComboBox<>(ConsoleType.values());
+    private final JComboBox<ConsoleType> consoles = new JComboBox<>(
+            new ConsoleType[]{ConsoleType.GBA, ConsoleType.GBC, ConsoleType.NES});
     private final JComboBox<ThemeFiles.Entry> choices = new JComboBox<>();
     private final ThemeFiles files;
     private final DesktopSettings settings;

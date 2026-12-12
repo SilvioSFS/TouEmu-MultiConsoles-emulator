@@ -1,6 +1,6 @@
 # GitHub Actions e Releases
 
-O workflow gera artefatos para Linux, Windows e Android a cada push em `main` e em pull requests. Um push de tag `v*` publica seis arquivos em **Releases → Assets**, com um `.deb`, um `.exe` e quatro APKs de distribuição assinados. [Workflow](../.github/workflows/release.yml)
+O workflow gera artefatos para Linux, Windows e Android a cada push em `main` e em pull requests. Um push de tag `v*` publica três instaladores em **Releases → Assets**, com um `.deb`, um `.exe` e um APK universal assinado. [Workflow](../.github/workflows/release.yml)
 
 | Artefato | Runner | Build |
 | --- | --- | --- |
@@ -27,13 +27,13 @@ O job Android chama o `sdkmanager` pelo caminho dentro do SDK do runner e export
 
 Para codificar a keystore em Linux, use `base64 -w0 caminho/da/chave.jks` em um terminal privado e copie o resultado diretamente para **New repository secret**. No PowerShell, use `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'caminho/da/chave.jks').Path))`. Mantenha o binário da keystore e o Base64 fora do Git.
 
-Tags `v*` exigem os quatro Secrets. O job falha se faltar qualquer um deles, antes de gerar os APKs. Com a assinatura configurada, pushes geram `touemu-<versão>-<arquitetura>-release.apk` para `arm64-v8a`, `armeabi-v7a`, `x86_64` e `universal`. Pull requests e pushes comuns sem Secrets geram o artefato `touemu-<versão>-universal-debug.apk`, com assinatura de desenvolvimento e aviso no log. Para migrar uma configuração anterior com nomes `ANDROID_*`, cadastre os valores existentes com os nomes da tabela para manter a mesma chave.
+Tags `v*` exigem os quatro Secrets. O job falha se faltar qualquer um deles, antes de gerar o APK. Com a assinatura configurada, pushes geram `touemu-<versão>-universal-release.apk`, que inclui `arm64-v8a`, `armeabi-v7a` e `x86_64`. Pull requests e pushes comuns sem Secrets geram o artefato `touemu-<versão>-universal-debug.apk`, com assinatura de desenvolvimento e aviso no log. Para migrar uma configuração anterior com nomes `ANDROID_*`, cadastre os valores existentes com os nomes da tabela para manter a mesma chave.
 
 ## Verificar a execução
 
 - Em **Actions**, abra a execução de um push ou pull request e confira os artefatos `touemu-deb`, `touemu-exe` e `touemu-apk`.
-- Para a primeira publicação, confira se a tag aponta para um commit que contém o POM e o workflow. Envie a tag e acompanhe o job de Release. Ao final, confira o `.deb`, o `.exe` e os quatro APKs assinados em **Assets**.
-- A publicação cria um rascunho antes do upload. Uma nova execução pode concluir um rascunho. Se a Release já estiver publicada, o job confere se os seis arquivos esperados estão presentes.
+- Para a primeira publicação, confira se a tag aponta para um commit que contém o POM e o workflow. Envie a tag e acompanhe o job de Release. Ao final, confira o `.deb`, o `.exe` e o APK universal assinado em **Assets**.
+- A publicação cria um rascunho antes do upload. Uma nova execução pode concluir um rascunho. Se a Release já estiver publicada, o job confere se os três instaladores esperados estão presentes.
 
 ```bash
 git ls-tree v0.1.0 -- pom.xml .github/workflows/release.yml

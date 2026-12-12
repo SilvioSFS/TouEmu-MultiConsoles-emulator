@@ -136,6 +136,7 @@ final class GameSession {
                 case GBA -> new GbaConsole(rom, null);
                 case GBC -> new GbcConsole(rom, null);
                 case NES -> new NesConsole(rom);
+                case NDS, N64 -> throw new IOException("Este console experimental está disponível apenas para inspeção no desktop.");
             };
             closeGame();
             console = next;

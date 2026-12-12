@@ -1,6 +1,22 @@
 # Estado do projeto
 
-Atualizado em 12 de dezembro de 2026, na etapa 8. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
+Atualizado em 12 de dezembro de 2026, na Parte 3, fase 1. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
+
+## Downloads e APK universal
+
+O README aponta para os instaladores da última Release. Localmente, `assembleRelease` e `assembleDebug` geraram um APK por variante. O `apksigner` verificou ambos, e o conteúdo de cada APK inclui as bibliotecas para ARM64, ARMv7 e x86-64. O release local usou uma chave de teste. O `actionlint` validou o workflow. A publicação no GitHub e a instalação em aparelho estão **não verificadas**.
+
+## Como validar a Parte 3, fase 1
+
+DS e N64 estão **experimentais**. Os módulos implementam os contratos do core para inspeção. Execução de instruções, memória dos consoles, boot direto do DS, HLE do N64, vídeo, áudio e saves estão pendentes.
+
+1. Com um JDK completo, rode `mvn clean verify` e abra a interface pelo JAR em `ui/target`.
+2. Em **Arquivo → BIOS**, escolha a pasta de firmware de cada console. Para o DS, extraia os três arquivos do RAR em uma pasta externa ao projeto. Para o N64, use uma pasta vazia para conferir o aviso de PIF ausente, ou uma pasta com `pif.rom` de 1.984 bytes. O arquivo `Z64 BIOS.7z` contém firmware do acessório Mr. Backup Z64. [Nomes e tamanhos](BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64)
+3. Abra uma ROM de teste `.nds`, `.z64`, `.n64` ou `.v64`, solta ou em ZIP. Confira o diálogo de inspeção e o diagnóstico do firmware. O carregador exige um cabeçalho válido, com CRC no DS, e conserva os limites de 128 MiB para ROM solta e 64 MiB por ROM dentro de ZIP. Esses limites excluem alguns cartuchos de DS.
+
+O Maven concluiu `clean verify` no Linux com **41 testes aprovados**. Em Xvfb, o diálogo do DS aceitou os três arquivos extraídos do RAR fornecido e o do N64 sinalizou a ausência da PIF. Ambos usaram cartuchos sintéticos. A compilação Java de debug no Android passou. Instaladores, execução em aparelho Android, Windows e jogos comerciais estão **não verificados** nesta fase.
+
+## GBA, GB/GBC e NES
 
 | Recurso | GBA | GB/GBC | NES | Evidência |
 | --- | --- | --- | --- | --- |
@@ -125,7 +141,7 @@ O `mvn clean verify` passou no Linux com 37 testes. Em Xvfb, a janela do GBA exi
 Na verificação local, o Gradle concluiu `assembleRelease` e `assembleDebug`, com R8 e redução de recursos no release. Os quatro APKs release receberam a mesma assinatura de teste e passaram no `apksigner`. Os scripts do CI foram exercitados localmente com tag sem Secrets, push comum sem Secrets e tag com chave de teste. O Maven passou com 37 testes no Linux. A instalação em Android e a execução do workflow no GitHub permanecem **não verificadas** para esta parte.
 
 1. Configure a assinatura local e rode `./gradlew :app:assembleRelease` em `android/`. Confira os três APKs por arquitetura e o universal em `app/build/outputs/apk/release/` e execute `apksigner verify` em cada um. Instale o universal ou a variante do aparelho e abra uma ROM própria para exercitar o JNI após a redução com R8. [Build e assinatura Android](ANDROID.md)
-2. No GitHub, confira que um push comum sem Secrets gera somente o APK universal de debug no artefato Android. Em uma tag de distribuição, confira os quatro APKs release assinados junto com o `.deb` e o `.exe`. Uma tag sem os Secrets deve falhar no job Android. [GitHub Actions](GITHUB-ACTIONS.md)
+2. No GitHub, confira que um push comum sem Secrets gera somente o APK universal de debug no artefato Android. Em uma tag de distribuição, confira o único APK universal de release assinado junto com o `.deb` e o `.exe`. Uma tag sem os Secrets deve falhar no job Android. [GitHub Actions](GITHUB-ACTIONS.md)
 
 ## Inconsistências e pontos a confirmar
 

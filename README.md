@@ -2,19 +2,19 @@
 
 TouEmu é um emulador em Java para Linux, Windows e Android. A interface desktop em Swing usa um tema retrô e oferece uma moldura para cada console. As duas interfaces aceitam cartuchos soltos ou em ZIP. GBA e GB/GBC usam o núcleo nativo mGBA, e NES usa o binjnes.
 
-| Console | Cartuchos aceitos, inclusive dentro de ZIP | Estado atual |
-| --- | --- | --- |
-| Game Boy Advance | `.gba` | Executa com BIOS ou inicialização direta |
-| Game Boy / Game Boy Color | `.gb`, `.gbc` | Executa com boot ROM ou inicialização direta |
-| NES | `.nes` com cabeçalho iNES ou NES 2.0 | Executa cartuchos aceitos pelo binjnes. A cobertura de mapeadores ainda é parcial |
-
-![Tela inicial do TouEmu com o logo e os consoles disponíveis](docs/tela-inicial.png)
-
-**Os instaladores e o JAR são gerados sem ROMs de jogos e sem arquivos de BIOS.** Use seus próprios cartuchos e BIOS. O histórico deste checkout ainda contém arquivos de BIOS rastreados pelo Git. Consulte o [estado do projeto](docs/ESTADO-DO-PROJETO.md) antes de preparar uma publicação.
-
 ## Baixar e instalar
 
-Quando houver uma versão publicada, abra [Releases](../../releases) e procure os instaladores em **Assets**. O runtime Java é incluído pelo empacotador. A disponibilidade de uma Release e o funcionamento do instalador no Windows estão a confirmar.
+**[Baixar o TouEmu na última versão](https://github.com/SilvioSFS/TouEmu-MultiConsoles-emulator/releases/latest)** · [Todas as versões](https://github.com/SilvioSFS/TouEmu-MultiConsoles-emulator/releases)
+
+Em **Assets** da versão publicada, escolha o arquivo do seu sistema.
+
+| Sistema | Instalador |
+| --- | --- |
+| Linux Mint e Ubuntu | `.deb` |
+| Windows | `.exe` |
+| Android 13 ou mais recente | `.apk` universal, para ARM64, ARMv7 e x86-64 |
+
+O runtime Java vem incluído nos instaladores desktop.
 
 **Linux Mint e Ubuntu.** Na pasta do download, instale o `.deb` com o nome do arquivo baixado. Abra **TouEmu** pelo menu de aplicativos.
 
@@ -25,6 +25,18 @@ sudo apt install ./touemu_0.1.0-1_amd64.deb
 **Windows.** Execute o `.exe` baixado. O assistente está configurado para oferecer a escolha da pasta de instalação e dos atalhos. Abra **TouEmu** pelo menu Iniciar ou pelo atalho na área de trabalho, se criado.
 
 **Android.** Instale o `.apk` em Android 13 ou mais recente, abra o TouEmu e use **Abrir ROM**. O aplicativo oferece controles na tela e aceita gamepads mapeados pelo Android. [Instalação e build Android](docs/ANDROID.md)
+
+## Consoles
+
+| Console | Cartuchos aceitos, inclusive dentro de ZIP | Estado atual |
+| --- | --- | --- |
+| Game Boy Advance | `.gba` | Executa com BIOS ou inicialização direta |
+| Game Boy / Game Boy Color | `.gb`, `.gbc` | Executa com boot ROM ou inicialização direta |
+| NES | `.nes` com cabeçalho iNES ou NES 2.0 | Executa cartuchos aceitos pelo binjnes. A cobertura de mapeadores ainda é parcial |
+
+![Tela inicial do TouEmu com o logo e os consoles disponíveis](docs/tela-inicial.png)
+
+**Os instaladores e o JAR são gerados sem ROMs de jogos e sem arquivos de BIOS.** Use seus próprios cartuchos e BIOS. O histórico deste checkout ainda contém arquivos de BIOS rastreados pelo Git. Consulte o [estado do projeto](docs/ESTADO-DO-PROJETO.md) antes de preparar uma publicação.
 
 ## Compilar e executar
 

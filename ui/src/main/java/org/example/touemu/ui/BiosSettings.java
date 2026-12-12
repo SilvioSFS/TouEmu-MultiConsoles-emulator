@@ -25,6 +25,15 @@ final class BiosSettings {
         }
     }
 
+    synchronized Path firmwareDirectoryFor(ConsoleType type) throws IOException {
+        if (!type.experimental()) throw new IllegalArgumentException("O console não usa uma pasta de firmware.");
+        String key = key(type);
+        String configured = readProperties().getProperty(key);
+        return configured == null || configured.isBlank()
+                ? config.getParent().resolve("bios").resolve(type.name().toLowerCase(java.util.Locale.ROOT))
+                : resolve(configured, config.getParent());
+    }
+
     synchronized Path pathFor(ConsoleType type) throws IOException {
         Path sessionDirectory = sessionDirectories.get(type);
         if (sessionDirectory != null) {
@@ -46,7 +55,7 @@ final class BiosSettings {
         Path archive = directory.resolve(switch (type) {
             case GBA -> "gba_bios.zip";
             case GBC -> "GBC Bios (gbc_bios.bin).zip";
-            case NES -> throw new IllegalArgumentException("O NES não usa BIOS.");
+            default -> throw new IllegalArgumentException("O console não usa este tipo de BIOS.");
         });
         return mayExist(archive) ? archive : directory.resolve(defaultFilename(type));
     }
@@ -102,7 +111,9 @@ final class BiosSettings {
         return switch (type) {
             case GBA -> "bios.gba";
             case GBC -> "bios.gbc";
-            case NES -> throw new IllegalArgumentException("O NES não usa BIOS.");
+            case NDS -> "firmware.nds.directory";
+            case N64 -> "firmware.n64.directory";
+            default -> throw new IllegalArgumentException("O console não usa este tipo de BIOS.");
         };
     }
 
@@ -110,7 +121,7 @@ final class BiosSettings {
         return switch (type) {
             case GBA -> "gba_bios.bin";
             case GBC -> "gbc_bios.bin";
-            case NES -> throw new IllegalArgumentException("O NES não usa BIOS.");
+            default -> throw new IllegalArgumentException("O console não usa este tipo de BIOS.");
         };
     }
 }

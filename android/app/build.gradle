@@ -48,15 +48,6 @@ android {
         }
     }
 
-    splits {
-        abi {
-            enable true
-            reset()
-            include(*androidAbis)
-            universalApk true
-        }
-    }
-
     sourceSets {
         main {
             java.srcDirs += ['core', 'gba', 'gbc', 'nes']

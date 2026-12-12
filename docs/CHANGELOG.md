@@ -1,5 +1,14 @@
 # Histórico do projeto
 
+## Downloads e APK universal
+
+- Destaca os instaladores da última versão no início do README. O Gradle e o GitHub Actions geram um APK universal por build, com ARM64, ARMv7 e x86-64. [Instaladores](INSTALADORES.md)
+
+## Parte 3 · Fase 1 · Infraestrutura de DS e N64
+
+- Adiciona os módulos experimentais `nds` e `n64`. O desktop inspeciona ROMs soltas ou em ZIP e aceita pastas independentes de firmware. O carregador valida o cabeçalho do DS e normaliza as três ordens de bytes do N64.
+- Build Maven com 41 testes aprovados. A janela de inspeção foi testada no Linux com cartuchos sintéticos e os arquivos de firmware do DS fornecidos pelo usuário. [Validação e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-1)
+
 ## Parte 2 · APK de distribuição
 
 - Atualiza o Android para `targetSdk` 37, com SDK 37.2, ícone adaptativo e R8 com regras de preservação do JNI e redução de recursos no release.
