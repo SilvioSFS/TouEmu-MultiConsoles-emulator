@@ -3,6 +3,8 @@ package org.example.touemu.n64;
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.core.ExperimentalAudio;
+import org.example.touemu.core.Input;
 import org.example.touemu.core.RomImage;
 
 import java.io.IOException;
@@ -17,6 +19,25 @@ public final class N64Console extends ExperimentalConsole {
         super(rom, ConsoleType.N64, 320, 240);
         pifRom = BootRom.load(directory.resolve("pif.rom"), 1984);
     }
+
+    public N64Controller port(int number) {
+        if (number < 1 || number > 4) throw new IllegalArgumentException("Porta de controle inválida.");
+        if (memory == null) reset();
+        return memory.pif.port(number - 1);
+    }
+
+    @Override public Input input() { return port(1); }
+    @Override public Input secondInput() { return port(2); }
+    @Override public boolean rumbleActive() { return port(1).rumbling(); }
+    @Override public byte[] batteryData() {
+        if (memory == null) reset();
+        return memory.batteryData();
+    }
+    @Override public void restoreBatteryData(byte[] data) {
+        if (memory == null) reset();
+        memory.restoreBatteryData(data);
+    }
+    @Override protected int batterySize() { return N64Memory.BATTERY_SIZE; }
 
     @Override public BootRom bootRom() { return pifRom; }
 
@@ -54,6 +75,12 @@ public final class N64Console extends ExperimentalConsole {
         if (memory == null) {
             super.copyArgbTo(destination);
         } else memory.video.copyArgbTo(destination);
+    }
+
+    @Override
+    public ExperimentalAudio audio() {
+        if (cpu == null) reset();
+        return memory.audio;
     }
 
     @Override

@@ -778,8 +778,11 @@ final class EmulatorWindow extends JFrame {
                 if (error == null) {
                     fitWindow();
                     if (inspection != null) {
+                        stopEmulation();
                         try (ExperimentalConsole experimental = preview) {
-                            new ExperimentalVideoDialog(EmulatorWindow.this, experimental, settings, theme, inspection).showPreview();
+                            new ExperimentalVideoDialog(EmulatorWindow.this, experimental, settings, theme, inspection, controls, gameFiles).showPreview();
+                        } finally {
+                            restartEmulation();
                         }
                     }
                 } else {
@@ -1075,7 +1078,7 @@ final class EmulatorWindow extends JFrame {
             }
         }
         try {
-            List<String> codes = activeCodes(readCheats());
+            List<String> codes = activeCodes(readCheats(gameFiles.cheats(console.rom())));
             if (!codes.isEmpty()) {
                 console.setCheats(codes);
             }
@@ -1144,8 +1147,7 @@ final class EmulatorWindow extends JFrame {
         gameFiles.save(console.rom(), slot, thumbnail.getRGB(0, 0, width, height, null, 0, width), data);
     }
 
-    private String readCheats() throws IOException {
-        Path path = gameFiles.cheats(console.rom());
+    static String readCheats(Path path) throws IOException {
         if (!Files.exists(path)) {
             return "";
         }
@@ -1155,7 +1157,7 @@ final class EmulatorWindow extends JFrame {
         return Files.readString(path);
     }
 
-    private static List<String> activeCodes(String text) {
+    static List<String> activeCodes(String text) {
         if (text.length() > 32_000) {
             throw new IllegalArgumentException("A lista de códigos é muito longa.");
         }
@@ -1164,7 +1166,7 @@ final class EmulatorWindow extends JFrame {
 
     private void editCheats() {
         try {
-            String previous = readCheats();
+            String previous = readCheats(gameFiles.cheats(console.rom()));
             JTextArea codes = new JTextArea(previous, 12, 44);
             JPanel panel = new JPanel(new BorderLayout(0, 6));
             String format = switch (console.type()) {
@@ -1252,11 +1254,15 @@ final class EmulatorWindow extends JFrame {
     }
 
     private void saveScreenshot() {
+        saveScreenshot(this, display);
+    }
+
+    static void saveScreenshot(java.awt.Component owner, DisplayPanel display) {
         var frame = display.copyFrame();
         JFileChooser png = new JFileChooser();
         png.setDialogTitle(UiText.text("Salvar captura de tela"));
         png.setFileFilter(new FileNameExtensionFilter("Imagem PNG", "png"));
-        if (png.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+        if (png.showSaveDialog(owner) != JFileChooser.APPROVE_OPTION) {
             return;
         }
         Path path = png.getSelectedFile().toPath();
@@ -1264,7 +1270,7 @@ final class EmulatorWindow extends JFrame {
             path = path.resolveSibling(path.getFileName() + ".png");
         }
         boolean overwrite = Files.exists(path);
-        if (overwrite && JOptionPane.showConfirmDialog(this, "Substituir " + path.getFileName() + "?",
+        if (overwrite && JOptionPane.showConfirmDialog(owner, "Substituir " + path.getFileName() + "?",
                 "Salvar captura de tela", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
             return;
         }
@@ -1283,7 +1289,7 @@ final class EmulatorWindow extends JFrame {
                 Files.deleteIfExists(temporary);
             }
         } catch (IOException e) {
-            JOptionPane.showMessageDialog(this, e.getMessage(), "Não foi possível salvar a captura",
+            JOptionPane.showMessageDialog(owner, e.getMessage(), "Não foi possível salvar a captura",
                     JOptionPane.ERROR_MESSAGE);
         }
     }

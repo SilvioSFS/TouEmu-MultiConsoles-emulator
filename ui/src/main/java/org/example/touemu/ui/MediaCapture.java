@@ -41,6 +41,11 @@ final class MediaCapture {
     private volatile String warning;
 
     MediaCapture(Kind kind, Path result, boolean overwrite, Console console, Consumer<String> completion) throws IOException {
+        this(kind, result, overwrite, console, console.frameRate(), completion);
+    }
+
+    MediaCapture(Kind kind, Path result, boolean overwrite, Console console, double frameRate,
+                 Consumer<String> completion) throws IOException {
         this.kind = kind;
         this.result = result.toAbsolutePath();
         this.overwrite = overwrite;
@@ -50,7 +55,7 @@ final class MediaCapture {
         try {
             out = new RandomAccessFile(temporary.toFile(), "rw");
             file = kind == Kind.AUDIO ? new Wave(out, console.audio().sampleRate(), console.audio().channels())
-                    : new Avi(out, console.video().width(), console.video().height(), console.frameRate());
+                    : new Avi(out, console.video().width(), console.video().height(), frameRate);
         } catch (IOException | RuntimeException e) {
             if (out != null) {
                 out.close();

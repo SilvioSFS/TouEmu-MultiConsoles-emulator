@@ -12,7 +12,12 @@ enum ControlAction {
     TURBO_A("Turbo A", null), TURBO_B("Turbo B", null),
     SAVE("Salvar estado", null), LOAD("Carregar estado", null), FAST("Avanço rápido", null),
     REWIND("Rebobinar", null), SCREENSHOT("Captura de tela", null), PAUSE("Pausar / retomar", null),
-    MENU("Abrir / fechar menu", null), FULLSCREEN("Tela cheia", null);
+    MENU("Abrir / fechar menu", null), FULLSCREEN("Tela cheia", null),
+    X("X", Button.X), Y("Y", Button.Y), Z("Z", Button.Z),
+    C_UP("Cima C", Button.C_UP), C_DOWN("Baixo C", Button.C_DOWN),
+    C_LEFT("Esquerda C", Button.C_LEFT), C_RIGHT("Direita C", Button.C_RIGHT),
+    STICK_UP("Analógico para cima", null), STICK_DOWN("Analógico para baixo", null),
+    STICK_LEFT("Analógico para a esquerda", null), STICK_RIGHT("Analógico para a direita", null);
 
     static final Set<ControlAction> SHORTCUTS = Set.copyOf(EnumSet.range(SAVE, FULLSCREEN));
     private final String label;

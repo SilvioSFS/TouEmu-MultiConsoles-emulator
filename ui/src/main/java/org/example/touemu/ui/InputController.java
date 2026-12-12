@@ -162,6 +162,10 @@ final class InputController implements AutoCloseable {
         gameRumble = active;
     }
 
+    boolean rumblePad(int id, int strength, int milliseconds) {
+        return backend.rumble(id, strength, milliseconds);
+    }
+
     boolean testRumble(GamepadBackend.Gamepad pad) {
         return pad.rumble() && backend.rumble(pad.id(), 0x6000, 250);
     }

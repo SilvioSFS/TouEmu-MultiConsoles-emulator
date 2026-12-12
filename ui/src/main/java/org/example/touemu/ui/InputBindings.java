@@ -1,5 +1,7 @@
 package org.example.touemu.ui;
 
+import org.example.touemu.core.ConsoleType;
+
 import java.awt.event.KeyEvent;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -20,6 +22,46 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
         keys = Map.copyOf(keys);
         standard = Map.copyOf(standard);
         raw = Map.copyOf(raw);
+    }
+
+    static InputBindings defaults(ConsoleType console, int player) {
+        InputBindings base = defaults(player);
+        if (console != ConsoleType.NDS && console != ConsoleType.N64) return base;
+        InputBindings padBase = player > 2 && console == ConsoleType.N64 ? defaults(2) : base;
+        var keys = new EnumMap<ControlAction, Integer>(ControlAction.class);
+        var standard = new EnumMap<ControlAction, PadControl>(ControlAction.class);
+        keys.putAll(base.keys());
+        standard.putAll(padBase.standard());
+        if (console == ConsoleType.NDS) {
+            if (player == 1) {
+                keys.put(X, KeyEvent.VK_D);
+                keys.put(Y, KeyEvent.VK_F);
+            }
+            standard.put(X, button(2));
+            standard.put(Y, button(3));
+            standard.remove(TURBO_A);
+            standard.remove(TURBO_B);
+        } else {
+            standard.put(Z, new PadControl(PadControl.Kind.AXIS_POSITIVE, 4));
+            standard.put(C_UP, new PadControl(PadControl.Kind.AXIS_NEGATIVE, 3));
+            standard.put(C_DOWN, new PadControl(PadControl.Kind.AXIS_POSITIVE, 3));
+            standard.put(C_LEFT, new PadControl(PadControl.Kind.AXIS_NEGATIVE, 2));
+            standard.put(C_RIGHT, new PadControl(PadControl.Kind.AXIS_POSITIVE, 2));
+            if (player == 1) {
+                keys.put(L, KeyEvent.VK_Q);
+                keys.put(R, KeyEvent.VK_E);
+                keys.put(Z, KeyEvent.VK_SHIFT);
+                keys.put(STICK_UP, KeyEvent.VK_W);
+                keys.put(STICK_DOWN, KeyEvent.VK_S);
+                keys.put(STICK_LEFT, KeyEvent.VK_A);
+                keys.put(STICK_RIGHT, KeyEvent.VK_D);
+                keys.put(C_UP, KeyEvent.VK_T);
+                keys.put(C_DOWN, KeyEvent.VK_G);
+                keys.put(C_LEFT, KeyEvent.VK_F);
+                keys.put(C_RIGHT, KeyEvent.VK_H);
+            }
+        }
+        return new InputBindings(keys, standard, padBase.raw(), base.deadZone(), base.triggerThreshold());
     }
 
     static InputBindings defaults(int player) {

@@ -23,3 +23,10 @@ Cada lado aguarda as entradas do quadro correspondente. O atraso adiciona quadro
 - Pausa, reset, rebobinagem, estado rápido e alteração de velocidade ficam disponíveis na sessão local. Na sala, o ritmo e a configuração nativa de áudio são fixos. Volume e mudo locais podem ser ajustados. No link, ouve-se o cartucho da esquerda.
 - A sala aceita uma conexão direta por vez. Ela carece de autenticação, criptografia, descoberta de salas e travessia automática de NAT.
 - O loopback TCP foi testado no Linux com cartuchos sintéticos de NES, GBA e GB/GBC. Internet pública, Windows e jogos comerciais estão **não verificados**. [Estado do projeto](ESTADO-DO-PROJETO.md)
+
+## Multiplayer local experimental de DS e N64
+
+- **DS.** Na janela experimental, abra **Sessão → Conectar segundo DS…**, escolha um arquivo `.nds` e clique em **Executar**. O segundo console usa o perfil do jogador 2. As duas instâncias do ARM7 trocam quadros sem criptografia pelos buffers Wi-Fi no mesmo processo. O teste confirma o transporte de quadros. Pareamento, beacons, comandos de multiplayer dos jogos e acesso à rede real estão pendentes.
+- **N64.** Em **Sessão → Atribuir controles…**, marque **Conectado** para cada porta em uso. Escolha um controle físico distinto ou teclado por jogador. O gamepad padrão usa o analógico esquerdo, o gatilho esquerdo para Z e o analógico direito para os botões C. Para vibração, escolha **RUMBLE_PAK** na porta correspondente. A vibração em um dispositivo físico está **não verificada**.
+
+As salas TCP atuais atendem NES, GBA e GB/GBC. O netplay de DS e N64 depende de execução determinística por quadro e de snapshots com o estado completo dos dois núcleos.

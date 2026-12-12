@@ -85,7 +85,7 @@ final class NetplayConsole implements Console {
 
     private static int buttonMask(Input input) {
         int mask = 0;
-        for (Input.Button button : Input.Button.values()) {
+        for (Input.Button button : java.util.EnumSet.range(Input.Button.UP, Input.Button.SELECT)) {
             if (input.isPressed(button)) {
                 mask |= 1 << button.ordinal();
             }
@@ -94,7 +94,7 @@ final class NetplayConsole implements Console {
     }
 
     private static void setButtons(Input input, int mask) {
-        for (Input.Button button : Input.Button.values()) {
+        for (Input.Button button : java.util.EnumSet.range(Input.Button.UP, Input.Button.SELECT)) {
             input.setPressed(button, (mask & (1 << button.ordinal())) != 0);
         }
     }

@@ -1,5 +1,18 @@
 # Histórico do projeto
 
+## Parte 3 · Fase 5 · Controles, saves e multiplayer de DS e N64
+
+- Liga D-pad, botões e toque do DS aos registradores do cartucho. Adiciona quatro portas Joybus ao N64 com analógico, botões C, Z, Controller Pak e Rumble Pak experimentais.
+- Persiste a EEPROM do DS, a SRAM do N64 e os dados dos Controller Paks por hash da ROM. Adiciona escritas simples de Action Replay e GameShark.
+- Adiciona dois DS na mesma janela com transporte Wi-Fi local experimental e atribuição de até quatro controles no N64. A janela também oferece PNG, AVI, WAV e avanço por lotes de instruções.
+- Valida 60 testes no Linux, com capturas e controles da janela exercitados em Xvfb. [Validação e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-5)
+
+## Parte 3 · Fase 4 · Áudio de DS e N64
+
+- Adiciona o mixer estéreo experimental de 16 canais do DS, com PCM8, PCM16, IMA-ADPCM e geração de onda quadrada e ruído.
+- Conecta a AI do N64 à RDRAM com dois slots de DMA, saída PCM16 estéreo e sinal de conclusão, exercitados também com áudio sintetizado por um programa escalar de teste do RSP.
+- Reaproveita o menu **Áudio** e a saída Java Sound na janela experimental. O build Linux passou com 55 testes, e um mixer de captura recebeu PCM dos dois consoles. [Validação e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-4)
+
 ## Parte 3 · Fase 3 · Vídeo de DS e N64
 
 - Adiciona prévia de vídeo do Nintendo DS com duas telas, layouts persistentes, toque por mouse, tilemaps e triângulos simples por software.

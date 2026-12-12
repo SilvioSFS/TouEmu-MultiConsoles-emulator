@@ -43,7 +43,7 @@ final class ControlSettings {
     InputBindings bindings(ConsoleType console, int player, Device device) {
         String globalPrefix = prefix(null, player);
         String localPrefix = prefix(console, player);
-        InputBindings base = InputBindings.read(properties, globalPrefix, InputBindings.defaults(player));
+        InputBindings base = InputBindings.read(properties, globalPrefix, InputBindings.defaults(console, player));
         if (console != null) {
             base = InputBindings.read(properties, localPrefix, base);
         }

@@ -1,5 +1,8 @@
 package org.example.touemu.nds;
 
+import org.example.touemu.core.Input;
+import org.example.touemu.core.Input.Button;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;
@@ -11,11 +14,17 @@ final class DsMemory {
     private final byte[] main = new byte[4 << 20];
     private final byte[] shared = new byte[32 << 10];
     private final byte[] arm7 = new byte[64 << 10];
+    private static final Button[] KEYS = {Button.A, Button.B, Button.SELECT, Button.START,
+            Button.RIGHT, Button.LEFT, Button.UP, Button.DOWN, Button.R, Button.L};
     private final byte[] rom;
+    private final Input input;
+    private final boolean[] keypadMatch = new boolean[2];
+    final DsWireless wireless = new DsWireless(() -> requestInterrupt(1, 24));
     final DsVideo video = new DsVideo(this);
+    final DsAudio audio = new DsAudio(this);
     private int touchX, touchY, touchResult, touchPhase, touchResponse;
     private boolean touched;
-    private final Eeprom eeprom = new Eeprom();
+    final Eeprom eeprom = new Eeprom();
     private int spiResponse;
     private final byte[][] io = new byte[][] {new byte[0x2000], new byte[0x1000]};
     private final List<ArrayDeque<Integer>> fifo = List.of(new ArrayDeque<>(), new ArrayDeque<>());
@@ -26,8 +35,9 @@ final class DsMemory {
     private final int[] cardRemaining = new int[2];
     private int wramControl;
 
-    DsMemory(byte[] rom) {
+    DsMemory(byte[] rom, Input input) {
         this.rom = rom;
+        this.input = input;
     }
 
     int[] reset() {
@@ -40,7 +50,10 @@ final class DsMemory {
         Arrays.fill(cardRemaining, 0);
         wramControl = 3;
         eeprom.reset();
+        Arrays.fill(keypadMatch, false);
         video.reset();
+        wireless.reset();
+        audio.reset();
         touchResult = touchPhase = touchResponse = 0;
         spiResponse = 0;
         var header = ByteBuffer.wrap(rom).order(ByteOrder.LITTLE_ENDIAN);
@@ -72,14 +85,45 @@ final class DsMemory {
         touched = pressed;
     }
 
+    int soundSample(int address, int size) {
+        byte[] bytes = ram(1, address);
+        if (bytes == shared) return get(bytes, sharedOffset(1, address), size);
+        return bytes == null ? 0 : get(bytes, address & (bytes.length - 1), size);
+    }
+
+    private static boolean isSoundRegister(int core, int address, int size) {
+        return core == 1 && address >= 0x04000400 && address <= 0x0400050c - size;
+    }
+
+    private int keypad() {
+        int keys = 0x3ff;
+        for (int bit = 0; bit < KEYS.length; bit++) {
+            if (input.isPressed(KEYS[bit])) keys &= ~(1 << bit);
+        }
+        return keys;
+    }
+
+    private int extendedKeys() {
+        int keys = touched ? 0x3f : 0x7f;
+        if (input.isPressed(Button.X)) keys &= ~1;
+        if (input.isPressed(Button.Y)) keys &= ~2;
+        return keys;
+    }
+
     int read(int core, int address, int size) {
+        if (core == 1 && DsWireless.contains(address, size)) return wireless.read(address, size);
+        if (address == 0x04000130 && size == 4) return keypad() | (get(io[core], 0x132, 2) << 16);
+        if (address >= 0x04000130 && address <= 0x04000132 - size) {
+            return address == 0x04000131 ? keypad() >>> 8 : size == 1 ? keypad() & 255 : keypad();
+        }
+        if (isSoundRegister(core, address, size)) return audio.read(address - 0x04000400, size);
         if (core == 0 && isVideoMemory(address)) {
             int value = 0;
             for (int i = 0; i < size; i++) value |= video.readByte(address + i) << (i * 8);
             return value;
         }
         if (core == 1 && address == 0x040001c2 && size <= 2) return touchResponse;
-        if (core == 1 && address == 0x04000136 && size <= 2) return touched ? 0x3f : 0x7f;
+        if (core == 1 && address == 0x04000136 && size <= 2) return extendedKeys();
         if (address == 0x040001a2 && size <= 2) return spiResponse;
         if (address == 0x04100010 && size == 4) return readCard(core);
         if (address >= 0x04000100 && address < 0x04000110 && (address & 3) == 0 && size == 2) {
@@ -108,6 +152,14 @@ final class DsMemory {
     }
 
     void write(int core, int address, int size, int value) {
+        if (core == 1 && DsWireless.contains(address, size)) {
+            wireless.write(address, size, value);
+            return;
+        }
+        if (isSoundRegister(core, address, size)) {
+            audio.write(address - 0x04000400, size, value);
+            return;
+        }
         if (core == 0 && isVideoMemory(address)) {
             for (int i = 0; i < size; i++) video.writeByte(address + i, value >>> (i * 8));
             return;
@@ -214,6 +266,13 @@ final class DsMemory {
     }
 
     void tick(int core) {
+        int keyControl = get(io[core], 0x132, 2);
+        int selected = keyControl & 0x3ff;
+        int pressed = selected & ~keypad();
+        boolean match = (keyControl & 0x4000) != 0 && selected != 0
+                && ((keyControl & 0x8000) != 0 ? pressed == selected : pressed != 0);
+        if (match && !keypadMatch[core]) requestInterrupt(core, 12);
+        keypadMatch[core] = match;
         boolean overflow = false;
         for (int timer = 0; timer < 4; timer++) {
             int offset = 0x100 + timer * 4;

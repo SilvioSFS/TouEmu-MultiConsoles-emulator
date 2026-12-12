@@ -1,0 +1,269 @@
+package org.example.touemu.ui;
+
+import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.core.Input;
+import org.example.touemu.n64.N64Console;
+import org.example.touemu.n64.N64Controller;
+
+import javax.swing.JComboBox;
+import javax.swing.JCheckBox;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.MenuSelectionManager;
+import javax.swing.Timer;
+import java.awt.GridLayout;
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
+import java.awt.Window;
+import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
+
+import static org.example.touemu.ui.ControlAction.*;
+
+final class ExperimentalControls implements AutoCloseable {
+    private static final int AUTO = -1;
+    private static final int KEYBOARD_ONLY = -2;
+    private final Window window;
+    private final ExperimentalConsole console;
+    private final InputController controls;
+    private final Consumer<ControlAction> shortcuts;
+    private final BooleanSupplier running;
+    private final List<Port> ports = new ArrayList<>();
+    private final Set<Integer> keys = new HashSet<>();
+    private final KeyEventDispatcher dispatcher = this::dispatch;
+    private final Timer timer = new Timer(16, event -> update());
+    private final WindowAdapter focus = new WindowAdapter() {
+        @Override public void windowLostFocus(WindowEvent event) {
+            keys.clear();
+            update();
+        }
+    };
+    private EnumSet<ControlAction> previousShortcuts = EnumSet.noneOf(ControlAction.class);
+    private boolean fast;
+
+    ExperimentalControls(Window window, ExperimentalConsole console, InputController controls,
+                         Consumer<ControlAction> shortcuts, BooleanSupplier running) {
+        this.window = window;
+        this.console = console;
+        this.controls = controls;
+        this.shortcuts = shortcuts;
+        this.running = running;
+        ControlSettings settings = controls.settings();
+        if (console instanceof N64Console n64) {
+            for (int player = 1; player <= 4; player++) {
+                ports.add(new Port(player, n64.port(player), settings));
+            }
+        } else ports.add(new Port(1, console.input(), settings));
+        window.addWindowFocusListener(focus);
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher);
+        timer.start();
+    }
+
+    void setDsPeer(Input peer) {
+        if (ports.size() > 1) {
+            Port previous = ports.remove(1);
+            previous.update(false, null, System.nanoTime());
+        }
+        if (peer != null) ports.add(new Port(2, peer, controls.settings()));
+    }
+
+    boolean fast() { return fast; }
+
+    void assign() {
+        JPanel panel = new JPanel(new GridLayout(0, console instanceof N64Console ? 4 : 2, 8, 6));
+        List<GamepadBackend.Gamepad> pads = controls.gamepads();
+        var choices = new ArrayList<JComboBox<Choice>>();
+        var accessories = new ArrayList<JComboBox<N64Controller.Accessory>>();
+        var connected = new ArrayList<JCheckBox>();
+        for (Port port : ports) {
+            panel.add(new JLabel("Jogador " + port.number));
+            var chooser = new JComboBox<Choice>();
+            chooser.addItem(new Choice(AUTO, "Automático + teclado"));
+            chooser.addItem(new Choice(KEYBOARD_ONLY, "Somente teclado"));
+            for (var pad : pads) chooser.addItem(new Choice(pad.id(), pad.device().name() + " (#" + pad.id() + ")"));
+            boolean found = false;
+            for (int index = 0; index < chooser.getItemCount(); index++) {
+                if (chooser.getItemAt(index).id() == port.assignment) {
+                    chooser.setSelectedIndex(index);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                var choice = new Choice(port.assignment, "Controle desconectado (#" + port.assignment + ")");
+                chooser.addItem(choice);
+                chooser.setSelectedItem(choice);
+            }
+            choices.add(chooser);
+            panel.add(chooser);
+            if (port.input instanceof N64Controller n64) {
+                var check = new JCheckBox("Conectado", n64.connected());
+                var accessory = new JComboBox<>(N64Controller.Accessory.values());
+                accessory.setSelectedItem(n64.accessory());
+                connected.add(check);
+                accessories.add(accessory);
+                panel.add(check);
+                panel.add(accessory);
+            }
+        }
+        if (JOptionPane.showConfirmDialog(window, panel, "Atribuir controles",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
+        Set<Integer> selected = new HashSet<>();
+        for (var chooser : choices) {
+            int id = ((Choice) chooser.getSelectedItem()).id();
+            if (id >= 0 && !selected.add(id)) {
+                JOptionPane.showMessageDialog(window, "Atribua cada controle físico a apenas um jogador.");
+                return;
+            }
+        }
+        for (int index = 0; index < ports.size(); index++) {
+            Port port = ports.get(index);
+            port.assignment = ((Choice) choices.get(index).getSelectedItem()).id();
+            if (port.input instanceof N64Controller n64) {
+                n64.setAccessory((N64Controller.Accessory) accessories.get(index).getSelectedItem());
+                n64.setConnected(connected.get(index).isSelected());
+            }
+        }
+        update();
+    }
+
+    private boolean dispatch(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (event.getID() == KeyEvent.KEY_RELEASED) return keys.remove(code) && window.isFocused();
+        if (event.getID() != KeyEvent.KEY_PRESSED || !active() || event.isControlDown()
+                || event.isAltDown() || event.isMetaDown()) return false;
+        if (ports.stream().noneMatch(port -> port.keyboard.keys().containsValue(code))) return false;
+        if (keys.add(code)) update();
+        return true;
+    }
+
+    private boolean active() {
+        return window.isFocused() && MenuSelectionManager.defaultManager().getSelectedPath().length == 0;
+    }
+
+    private void update() {
+        boolean active = active();
+        if (!active) keys.clear();
+        List<GamepadBackend.Gamepad> pads = controls.gamepads();
+        Set<Integer> reserved = new HashSet<>();
+        for (Port port : ports) if (port.assignment >= 0) reserved.add(port.assignment);
+        long now = System.nanoTime();
+        for (Port port : ports) {
+            GamepadBackend.Gamepad pad = null;
+            if (port.assignment == AUTO) {
+                pad = pads.stream().filter(device -> !reserved.contains(device.id())).findFirst().orElse(null);
+                if (pad != null) reserved.add(pad.id());
+            } else if (port.assignment >= 0) {
+                pad = pads.stream().filter(device -> device.id() == port.assignment).findFirst().orElse(null);
+            }
+            var actions = port.update(active, pad, now);
+            if (port.number == 1) {
+                fast = actions.contains(FAST);
+                actions.retainAll(SHORTCUTS);
+                var held = previousShortcuts;
+                previousShortcuts = actions.clone();
+                actions.removeAll(held);
+                for (ControlAction shortcut : actions) {
+                    javax.swing.SwingUtilities.invokeLater(() -> {
+                        if (active()) shortcuts.accept(shortcut);
+                    });
+                }
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        timer.stop();
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dispatcher);
+        window.removeWindowFocusListener(focus);
+        for (Port port : ports) port.update(false, null, System.nanoTime());
+    }
+
+    private final class Port {
+        final int number;
+        final Input input;
+        final ControlSettings settings;
+        final InputBindings keyboard;
+        final TurboButtons turbo = new TurboButtons();
+        final Map<String, InputBindings> profiles = new HashMap<>();
+        final EnumSet<Input.Button> previous = EnumSet.noneOf(Input.Button.class);
+        int assignment = AUTO;
+        int rumblingPad = KEYBOARD_ONLY;
+        long renewRumble;
+
+        Port(int number, Input input, ControlSettings settings) {
+            this.number = number;
+            this.input = input;
+            this.settings = settings;
+            keyboard = settings.bindings(console.type(), number, null);
+        }
+
+        EnumSet<ControlAction> update(boolean active, GamepadBackend.Gamepad pad, long now) {
+            var actions = EnumSet.noneOf(ControlAction.class);
+            float[] axes = null;
+            int deadZone = keyboard.deadZone();
+            if (active) {
+                keyboard.collectKeys(keys, actions);
+                if (pad != null) {
+                    InputBindings profile = profiles.computeIfAbsent(pad.device().key(),
+                            ignored -> settings.bindings(console.type(), number, pad.device()));
+                    profile.collectPad(pad, actions);
+                    axes = pad.axes();
+                    deadZone = profile.deadZone();
+                }
+            }
+            var buttons = turbo.buttons(actions, now);
+            for (Input.Button button : Input.Button.values()) {
+                if (previous.contains(button) != buttons.contains(button)) input.setPressed(button, buttons.contains(button));
+            }
+            previous.clear();
+            previous.addAll(buttons);
+            if (input instanceof N64Controller n64) {
+                int x = step(actions, STICK_RIGHT, STICK_LEFT);
+                int y = step(actions, STICK_UP, STICK_DOWN);
+                if (axes != null && axes.length >= 2) {
+                    if (x == 0) x = axis(axes[0], deadZone);
+                    if (y == 0) y = -axis(axes[1], deadZone);
+                }
+                n64.setStick(x, y);
+                int rumble = active && running.getAsBoolean() && pad != null && pad.rumble() && n64.rumbling() ? pad.id() : KEYBOARD_ONLY;
+                if (rumble != rumblingPad) {
+                    if (rumblingPad != KEYBOARD_ONLY) controls.rumblePad(rumblingPad, 0, 0);
+                    rumblingPad = rumble;
+                    renewRumble = 0;
+                }
+                if (rumble != KEYBOARD_ONLY && now >= renewRumble) {
+                    controls.rumblePad(rumble, 0x5000, 140);
+                    renewRumble = now + 80_000_000L;
+                }
+            }
+            return actions;
+        }
+    }
+
+    private static int step(Set<ControlAction> actions, ControlAction plus, ControlAction minus) {
+        return (actions.contains(plus) ? 80 : 0) - (actions.contains(minus) ? 80 : 0);
+    }
+
+    private static int axis(float value, int deadZone) {
+        float threshold = deadZone / 100f;
+        float scaled = Math.max(0, (Math.abs(value) - threshold) / (1 - threshold));
+        return Math.round(Math.copySign(scaled, value) * 80);
+    }
+
+    private record Choice(int id, String name) {
+        @Override public String toString() { return name; }
+    }
+}

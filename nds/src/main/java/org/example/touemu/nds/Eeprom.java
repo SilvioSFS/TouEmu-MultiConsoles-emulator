@@ -4,7 +4,8 @@ import java.util.Arrays;
 
 /** 4-Kbit cartridge EEPROM with a one-byte address and a command-selected bank. */
 final class Eeprom {
-    private final byte[] data = new byte[512];
+    static final int SIZE = 512;
+    private final byte[] data = new byte[SIZE];
     private int command, address, phase;
     private boolean writeEnabled, wroteData;
 
@@ -22,6 +23,14 @@ final class Eeprom {
         if (wroteData) writeEnabled = false;
         phase = 0;
         wroteData = false;
+    }
+
+    byte[] contents() { return data.clone(); }
+
+    void restore(byte[] saved) {
+        if (saved.length != SIZE) throw new IllegalArgumentException("Tamanho inválido para EEPROM do DS.");
+        System.arraycopy(saved, 0, data, 0, SIZE);
+        reset();
     }
 
     int transfer(int value) {

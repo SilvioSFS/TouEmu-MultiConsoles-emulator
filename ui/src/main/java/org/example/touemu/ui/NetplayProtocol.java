@@ -15,7 +15,7 @@ final class NetplayProtocol {
     private static final int MAGIC = 0x544F554E;
     private static final int REVISION = 1;
     private static final int HASH_BYTES = 32;
-    private static final int BUTTON_MASK = (1 << Input.Button.values().length) - 1;
+    private static final int BUTTON_MASK = (1 << (Input.Button.SELECT.ordinal() + 1)) - 1;
     static final int MAX_DELAY = 12;
     static final int CHECK_INTERVAL = 60;
 

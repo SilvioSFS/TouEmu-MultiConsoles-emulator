@@ -7,7 +7,9 @@ public interface Audio {
     List<Integer> SAMPLE_RATES = List.of(44_100, DEFAULT_SAMPLE_RATE);
 
     enum Track {
-        PULSE_1, PULSE_2, WAVE, TRIANGLE, NOISE, DIRECT_SOUND_A, DIRECT_SOUND_B, DMC
+        PULSE_1, PULSE_2, WAVE, TRIANGLE, NOISE, DIRECT_SOUND_A, DIRECT_SOUND_B, DMC,
+        DS_0, DS_1, DS_2, DS_3, DS_4, DS_5, DS_6, DS_7,
+        DS_8, DS_9, DS_10, DS_11, DS_12, DS_13, DS_14, DS_15, N64_AI
     }
 
     int sampleRate();

@@ -3,6 +3,7 @@ package org.example.touemu.nds;
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.core.ExperimentalAudio;
 import org.example.touemu.core.RomImage;
 
 import java.io.IOException;
@@ -17,12 +18,14 @@ public final class NdsConsole extends ExperimentalConsole {
     private int steps;
 
     public enum Layout { VERTICAL, HORIZONTAL, SINGLE }
+    private final Path firmwareDirectory;
     private final BootRom bios7;
     private final BootRom bios9;
     private final BootRom firmware;
 
     public NdsConsole(RomImage rom, Path directory) throws IOException {
         super(rom, ConsoleType.NDS, 256, 384);
+        firmwareDirectory = directory;
         bios7 = BootRom.load(firmwarePath(directory, "bios7.bin", "biosnds7.rom"), 16 * 1024);
         bios9 = BootRom.load(firmwarePath(directory, "bios9.bin", "biosnds9.rom"), 4 * 1024);
         firmware = BootRom.load(directory.resolve("firmware.bin"), 256 * 1024);
@@ -79,7 +82,7 @@ public final class NdsConsole extends ExperimentalConsole {
     }
 
     private DsMemory memory() {
-        if (memory == null) memory = new DsMemory(rom().bytes());
+        if (memory == null) memory = new DsMemory(rom().bytes(), input());
         return memory;
     }
 
@@ -94,6 +97,27 @@ public final class NdsConsole extends ExperimentalConsole {
     public void setTouch(int x, int y, boolean pressed) {
         memory().touch(x, y, pressed);
     }
+
+    public NdsConsole openLocalPeer(RomImage image) throws IOException {
+        NdsConsole peer = new NdsConsole(image, firmwareDirectory);
+        peer.reset();
+        linkLocal(peer);
+        return peer;
+    }
+
+    public void linkLocal(NdsConsole peer) {
+        memory().wireless.link(peer.memory().wireless);
+    }
+
+    @Override public void close() {
+        if (memory != null) memory.wireless.unlink();
+    }
+
+    @Override public byte[] batteryData() { return memory().eeprom.contents(); }
+    @Override public void restoreBatteryData(byte[] data) { memory().eeprom.restore(data); }
+    @Override protected int batterySize() { return Eeprom.SIZE; }
+
+    @Override public ExperimentalAudio audio() { return memory().audio; }
 
     @Override
     public String firmwareSummary() {

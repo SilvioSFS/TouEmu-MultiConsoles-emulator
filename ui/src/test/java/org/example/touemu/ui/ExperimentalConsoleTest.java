@@ -88,7 +88,7 @@ class ExperimentalConsoleTest {
         try (var console = new N64Console(rom, directory)) {
             assertEquals(BootRom.Status.MISSING, console.bootRom().status());
             assertTrue(console.firmwareSummary().contains("HLE"));
-            assertThrows(UnsupportedOperationException.class, console::load);
+            assertEquals(5 * 32 * 1024, console.batteryData().length);
         }
         Path pif = directory.resolve("pif.rom");
         Files.write(pif, new byte[2048]);

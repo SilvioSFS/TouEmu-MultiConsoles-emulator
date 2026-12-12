@@ -14,13 +14,15 @@ final class N64Memory {
     private final byte[] rdram = new byte[4 << 20];
     private final byte[] sp = new byte[8192];
     private final byte[] pifRam = new byte[64];
+    final Pif pif = new Pif();
     private final byte[] rom;
     private final byte[] sram = new byte[32 << 10];
+    static final int BATTERY_SIZE = (32 << 10) + 4 * N64Controller.PAK_SIZE;
     private final int[] pi = new int[13];
     private final int[] vi = new int[14];
     final N64Video video = new N64Video(rdram, vi);
     private final Rdp rdp = new Rdp(rdram);
-    private final int[] ai = new int[6];
+    final N64Audio audio = new N64Audio(rdram, this::signalAudio);
     private int siAddress, siStatus, interrupts, interruptMask;
     private int spAddress, spDramAddress;
     private final Rsp rsp = new Rsp(this);
@@ -31,12 +33,26 @@ final class N64Memory {
 
     void reset() {
         for (byte[] bytes : new byte[][] {rdram, sp, pifRam}) Arrays.fill(bytes, (byte) 0);
-        for (int[] registers : new int[][] {pi, vi, ai}) Arrays.fill(registers, 0);
+        for (int[] registers : new int[][] {pi, vi}) Arrays.fill(registers, 0);
         siAddress = siStatus = interrupts = interruptMask = 0;
         spAddress = spDramAddress = 0;
         rsp.reset();
+        pif.reset();
         rdp.reset();
+        audio.reset();
         System.arraycopy(rom, 0, sp, 0, 4096);
+    }
+
+    byte[] batteryData() {
+        byte[] result = Arrays.copyOf(sram, BATTERY_SIZE);
+        for (int port = 0; port < 4; port++) pif.port(port).copyPak(result, sram.length + port * N64Controller.PAK_SIZE);
+        return result;
+    }
+
+    void restoreBatteryData(byte[] data) {
+        if (data.length != BATTERY_SIZE) throw new IllegalArgumentException("Tamanho inválido para o save do N64.");
+        System.arraycopy(data, 0, sram, 0, sram.length);
+        for (int port = 0; port < 4; port++) pif.port(port).restorePak(data, sram.length + port * N64Controller.PAK_SIZE);
     }
 
     long read(int address, int size) {
@@ -76,6 +92,7 @@ final class N64Memory {
     }
 
     private int readRegister(int address) {
+        if (address >= 0x04500000 && address < 0x04500018) return audio.read(address & 31);
         if (address >= 0x04100000 && address < 0x04100020) return rdp.read(address & 31);
         return switch (address) {
             case 0x04040000 -> spAddress;
@@ -97,6 +114,11 @@ final class N64Memory {
     }
 
     private void writeRegister(int address, int value) {
+        if (address >= 0x04500000 && address < 0x04500018) {
+            if (address == 0x0450000c) interrupts &= ~(1 << 2);
+            else audio.write(address & 31, value);
+            return;
+        }
         if (address >= 0x04100000 && address < 0x04100020) {
             if (rdp.write(address & 31, value)) interrupts |= 1 << 5;
             return;
@@ -130,8 +152,13 @@ final class N64Memory {
             case SI -> siAddress = value & 0x00fffff8;
             case SI + 4, SI + 0x10 -> {
                 if (value != PIF_RAM || siAddress > rdram.length - pifRam.length) throw unmapped(value);
-                if (address == SI + 4) System.arraycopy(pifRam, 0, rdram, siAddress, pifRam.length);
-                else System.arraycopy(rdram, siAddress, pifRam, 0, pifRam.length);
+                if (address == SI + 4) {
+                    pif.execute(pifRam);
+                    System.arraycopy(pifRam, 0, rdram, siAddress, pifRam.length);
+                } else {
+                    System.arraycopy(rdram, siAddress, pifRam, 0, pifRam.length);
+                    pif.execute(pifRam);
+                }
                 siStatus |= 0x1000;
                 interrupts |= 1 << 1;
             }
@@ -162,6 +189,8 @@ final class N64Memory {
         interrupts |= 1 << 4;
     }
 
+    private void signalAudio() { interrupts |= 1 << 2; }
+
     void tick() {
         if (rsp.step()) interrupts |= 1;
     }
@@ -190,7 +219,6 @@ final class N64Memory {
     private int[] bank(int address) {
         if (address >= PI && address < PI + pi.length * 4) return pi;
         if (address >= 0x04400000 && address < 0x04400000 + vi.length * 4) return vi;
-        if (address >= 0x04500000 && address < 0x04500000 + ai.length * 4) return ai;
         return null;
     }
 

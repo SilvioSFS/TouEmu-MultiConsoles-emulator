@@ -7,7 +7,38 @@
 - **Verificado localmente.** A simulação do job de Release conferiu os seis instaladores e o manifesto, rejeitou checksums divergentes e exercitou a criação, retomada e proteção de Releases já publicadas. O passo Android falhou com os nomes dos Secrets ausentes. O `actionlint` 1.7.12 aprovou o restante do YAML ao ignorar apenas o diagnóstico de `queue: max`, chave presente na documentação oficial do GitHub e ainda ausente do schema dessa versão do linter. [Fila de concorrência do Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-queueing-multiple-pending-runs)
 - **Parcial.** A execução remota chegou à assinatura e encontrou os quatro Secrets vazios. Eles estavam cadastrados no ambiente `TouEmu`, que o novo job Android deixou de referenciar. O vínculo foi restaurado localmente. Uma nova execução precisa confirmar o acesso aos Secrets, a assinatura, a criação da tag e a publicação marcada como **Latest**. [Checklist do primeiro push](GITHUB-ACTIONS.md#conferir-o-primeiro-push)
 
-Atualizado em 12 de dezembro de 2026, na Parte 3, fase 3. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
+Atualizado em 12 de dezembro de 2026, na Parte 3, fase 5. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
+
+## Como validar a Parte 3, fase 5
+
+| Recurso | DS | N64 |
+| --- | --- | --- |
+| Controles | **Experimental.** D-pad, A/B/X/Y, L/R, Start/Select e toque por mouse. Leitura de `KEYINPUT` e `EXTKEYIN` verificada com ROM sintética | **Experimental.** Quatro portas Joybus, analógico, gatilho Z, botões C, Controller Pak e Rumble Pak. Os testes cobriram consulta das quatro portas, leitura e escrita por bloco e mudança de estado do motor |
+| Saves de bateria | EEPROM de 512 bytes em disco | SRAM de 32 KiB e dados dos quatro Controller Paks em disco. O arquivo é específico da ROM |
+| Multiplayer local | Dois DS na mesma janela, com transporte de quadros Wi-Fi sem criptografia entre os buffers dos dois ARM7 | Até quatro jogadores no mesmo computador, com porta, gamepad e acessório configuráveis na prévia |
+| Cheats | Action Replay, escritas incondicionais de 8, 16 e 32 bits na RAM principal | GameShark, escritas incondicionais de 8 e 16 bits na RDRAM |
+| Captura e velocidade | PNG, vídeo AVI, áudio WAV e lote de instruções 2× enquanto o atalho de avanço está pressionado | As mesmas opções da prévia |
+
+1. Rode `mvn clean verify`, abra o JAR de `ui/target` e use **Controles** para configurar os perfis do console e dos jogadores.
+2. Abra uma ROM de teste. Na janela experimental, use **Sessão → Atribuir controles…**. No N64, marque **Conectado** nas portas adicionais e escolha **Controller Pak** ou **Rumble Pak**. No DS, use **Sessão → Conectar segundo DS…** e escolha o segundo `.nds`.
+3. Use **Executar**. O save do cartucho principal é carregado ao abrir, gravado ao fechar se mudou e pode ser gerenciado em **Sessão**. O save do segundo DS é volátil. As opções PNG, AVI e WAV ficam no menu **Captura**.
+
+No Linux, o Maven passou com **60 testes**. Os testes confirmaram transferência local entre os buffers Wi‑Fi de dois DS, interrupção do ARM7, quatro portas do N64, saves reabertos em novas instâncias e escritas de cheats nas ordens de bytes corretas. Em Xvfb, a janela abriu e desconectou o segundo DS, exibiu a atribuição das quatro portas do N64 e produziu PNG nos dois consoles, AVI no DS e WAV no N64.
+
+Save states, rebobinagem e netplay de DS/N64 estão **pendentes**. A rede local do DS ainda carece de beacons, pareamento, comandos oficiais de multiplayer e temporização do rádio. Tipos de save além dos descritos, compatibilidade dos Controller Paks com jogos reais, gamepads e vibração físicos, ROMs comerciais, Windows e Android estão **não verificados**. [Multiplayer experimental](MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64) · [Manual de dispositivos SI](https://ultra64.ca/files/documentation/online-manuals/man/pro-man/pro26/26-01.html) · [Registradores do DS](https://mgba-emu.github.io/gbatek/)
+
+## Como validar a Parte 3, fase 4
+
+| Console | Áudio experimental | Limitações |
+| --- | --- | --- |
+| DS | Mixagem estéreo dos 16 canais, PCM8, PCM16, IMA-ADPCM, timbres quadrados e ruído. Volume e pan por voz, temporizador e loop | **Parcial.** As formas PCM8, PCM16, ADPCM e onda quadrada foram verificadas. Ruído, captura do hardware e modos especiais de roteamento do mixer carecem de verificação ou implementação |
+| N64 | AI com dois slots de DMA, saída PCM16 estéreo, divisor de frequência NTSC e interrupção de conclusão. Um programa escalar sintético do RSP escreveu PCM em DMEM, e os testes transferiram esse PCM para RDRAM e AI | **Parcial.** Microcódigos comerciais do RSP e operações vetoriais, temporização precisa e frequências PAL/MPAL estão pendentes |
+
+1. Execute `mvn clean verify` e abra o JAR em `ui/target`.
+2. Carregue uma ROM de teste que programe os registradores de som. Na janela **Console experimental**, clique em **Executar**. A prévia usa a cadência do desktop para produzir PCM enquanto avança lotes de instruções.
+3. Em **Áudio**, teste volume, mudo, 44.100 e 48.000 Hz, e desative um canal que a ROM esteja usando. No N64, **AI** controla a saída estéreo inteira. No DS, os canais individuais aparecem de 0 a 15.
+
+No Linux, o Maven passou com **55 testes**. Em Xvfb, os dois cartuchos sintéticos produziram PCM com sinal em um mixer de captura Java Sound. Audição em hardware, latência, sincronismo com jogos, Windows, Android e ROMs comerciais estão **não verificados**. [Registradores de som do DS](https://mgba-emu.github.io/gbatek/) · [Manual de áudio do N64](https://ultra64.ca/files/documentation/online-manuals/man-v5-1/tutorial/audio/1/1_1.htm)
 
 ## Como validar a Parte 3, fase 3
 
