@@ -11,7 +11,7 @@ Atualizado em 12 de dezembro de 2026, na etapa 8. A coluna de evidência disting
 | Inicializar a CPU pelo cartucho sem BIOS | Funcionando | Funcionando | Funcionando | Inicialização direta exercitada nos três consoles com cartuchos sintéticos. O teste de NES executa instruções 6502 que configuram o vídeo e a APU |
 | Executar quadros e desenhar o jogo | Funcionando | Funcionando | Parcial | GBA/GBC foram testados anteriormente com firmware e inicialização direta. Para NES, a CPU, a PPU e a APU rodaram com um cartucho NROM sintético. A cobertura de outros mapeadores ainda precisa de testes |
 | Tela retrô, moldura, escala, filtros e scanlines | Funcionando | Funcionando | Funcionando | Validados na janela em testes anteriores. Na etapa 1, o NES forneceu imagem gerada pela PPU ao componente de vídeo |
-| Rodapé com console, nome da ROM, BIOS e FPS | Funcionando | Funcionando | Funcionando | O teste da janela observou o indicador de FPS ativo nos três consoles |
+| Rodapé com console, nome da ROM, avisos de BIOS e FPS | Funcionando | Funcionando | Funcionando | A Parte 1 oculta a linha de confirmação quando o firmware é aceito. O teste anterior da janela observou o indicador de FPS nos três consoles |
 | Teclado configurável e integração com o jogo | Funcionando | Funcionando | Funcionando | Entradas entregues ao mGBA e às duas portas do binjnes. Dois conjuntos de teclas foram verificados na janela com NES sintético |
 | Gamepads, perfis e teste visual | Parcial | Parcial | Parcial | SDL3 testado com gamepad padronizado e joystick genérico virtuais. Testes cobriram conexão, desconexão, direcional, gatilho, persistência e remapeamento. Xbox, PlayStation, Switch Pro e genéricos físicos **não verificados** |
 | Vibração | Parcial | Parcial | Parcial | Pulso confirmado pelo retorno de um controle virtual SDL. Um cartucho sintético MBC5 confirmou o sinal do mGBA em GB/GBC. Motores físicos e sinal de cartuchos de GBA **não verificados** |
@@ -52,7 +52,7 @@ java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar
 | Build Maven e bibliotecas nativas no Linux x86-64 | Funcionando | `clean verify` gerou as classes, `libtouemu_mgba.so`, `libtouemu_nes.so` e o JAR com dependências |
 | Pacote `.deb` | Funcionando | `dpkg-deb` confirmou pacote `touemu`, versão `0.1.0-1` e arquitetura `amd64`. O lançador do pacote extraído respondeu a `--help` |
 | Pacote `.exe`, assistente e atalhos | Parcial | A primeira execução do GitHub Actions falhou no `FindJNI` do CMake 4.5 ao ler as barras invertidas do caminho do JDK. A configuração normaliza o caminho e ativa `CMP0219` onde disponível. A geração e a instalação no Windows seguem **não verificadas** |
-| APK Android e assinatura | Parcial | Gradle gerou APKs de debug e release com versão `0.1.0`. `apksigner` verificou ambos, com chave temporária no fluxo de distribuição. O alinhamento de 16 KiB foi conferido para ARM64 e x86-64. O lint teve zero erros e um aviso sobre a extração JNI do desktop. O emulador local, sem KVM, não concluiu o boot em modo software. A execução Android e os controles físicos estão **não verificados** |
+| APK Android e assinatura | Parcial | Na Parte 2, o Gradle gerou release para ARM64, ARMv7, x86-64 e universal com versão `0.1.0` e código `1001`. O `apksigner` validou os quatro com chave de teste. A execução em aparelhos Android e os controles físicos estão **não verificados** |
 | Publicação automática pelo GitHub | Parcial | A primeira execução em `main` gerou o `.deb` como artefato. O job Android falhou porque o `sdkmanager` estava fora do `PATH`. O workflow agora chama a ferramenta pelo caminho do SDK. A nova execução, a publicação por tag e os Secrets estão **não verificados** |
 | Exclusão de arquivos locais e de build no Git | Parcial | O `.gitignore` agora fica na raiz. O levantamento inicial encontrou quatro arquivos de BIOS e 3.065 entradas rastreadas em `target/`, incluindo 157 ROMs de teste dos fontes extraídos do mGBA |
 
@@ -112,6 +112,20 @@ Rollback fica pendente. Os testes verificaram cartuchos sintéticos em TCP local
 1. Gere os instaladores desktop com `mvn -Pinstaller clean verify` em cada sistema e confira a versão exibida nas propriedades do pacote. [Instaladores](INSTALADORES.md)
 2. Gere o APK com `./gradlew :app:assembleDebug` em `android/`, instale-o e abra cartuchos próprios dos três consoles. Exercite o seletor de ZIP, o áudio, os controles na tela e o controle físico. [Android](ANDROID.md)
 3. Confira os três artefatos na execução de um push ou pull request. Depois, configure os Secrets e use uma tag `v*` para conferir a assinatura do APK e os três assets da Release. [GitHub Actions](GITHUB-ACTIONS.md)
+
+## Como validar a Parte 1 · Rodapé da BIOS
+
+O `mvn clean verify` passou no Linux com 37 testes. Em Xvfb, a janela do GBA exibiu o aviso de tamanho inválido, ocultou a linha e a dica ao aceitar o firmware sintético e voltou a exibir o aviso de inicialização direta quando o arquivo ficou ausente.
+
+1. Em **Arquivo → BIOS**, selecione uma BIOS própria válida e abra uma ROM de GBA ou GB/GBC. Confira se a confirmação e o caminho desapareceram do rodapé.
+2. Selecione um arquivo ausente ou inválido e repita. Confira se o aviso correspondente aparece. [Mensagens da BIOS](BIOS.md)
+
+## Como validar a Parte 2 · APK de distribuição
+
+Na verificação local, o Gradle concluiu `assembleRelease` e `assembleDebug`, com R8 e redução de recursos no release. Os quatro APKs release receberam a mesma assinatura de teste e passaram no `apksigner`. Os scripts do CI foram exercitados localmente com tag sem Secrets, push comum sem Secrets e tag com chave de teste. O Maven passou com 37 testes no Linux. A instalação em Android e a execução do workflow no GitHub permanecem **não verificadas** para esta parte.
+
+1. Configure a assinatura local e rode `./gradlew :app:assembleRelease` em `android/`. Confira os três APKs por arquitetura e o universal em `app/build/outputs/apk/release/` e execute `apksigner verify` em cada um. Instale o universal ou a variante do aparelho e abra uma ROM própria para exercitar o JNI após a redução com R8. [Build e assinatura Android](ANDROID.md)
+2. No GitHub, confira que um push comum sem Secrets gera somente o APK universal de debug no artefato Android. Em uma tag de distribuição, confira os quatro APKs release assinados junto com o `.deb` e o `.exe`. Uma tag sem os Secrets deve falhar no job Android. [GitHub Actions](GITHUB-ACTIONS.md)
 
 ## Inconsistências e pontos a confirmar
 

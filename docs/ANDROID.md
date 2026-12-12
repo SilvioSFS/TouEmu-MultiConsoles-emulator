@@ -1,24 +1,33 @@
 # TouEmu para Android
 
-O aplicativo nativo roda GBA, GB/GBC e NES em aparelhos Android 13 ou mais recentes. O APK contém as bibliotecas JNI para ARM64 (`arm64-v8a`) e x86-64 (`x86_64`). A interface usa `SurfaceView`, `AudioTrack` e o seletor de arquivos do Android. [Entrada de controles no Android](https://developer.android.com/games/sdk/game-controller/controller-input)
+O aplicativo nativo roda GBA, GB/GBC e NES em aparelhos Android 13 ou mais recentes. Há APKs individuais para `arm64-v8a`, `armeabi-v7a` e `x86_64`, além de um APK universal. A interface usa `SurfaceView`, `AudioTrack` e o seletor de arquivos do Android. [Entrada de controles no Android](https://developer.android.com/games/sdk/game-controller/controller-input)
 
 ## Compilar
 
-Use um JDK 21 completo, o Android SDK e o wrapper do repositório. Instale os componentes abaixo pelo SDK Manager do Android Studio ou pelo `sdkmanager`. O NDK r28 gera bibliotecas alinhadas para dispositivos com páginas de 16 KiB. [Android Gradle Plugin 8.9](https://developer.android.com/build/releases/agp-8-9-0-release-notes) · [Páginas de 16 KiB](https://developer.android.com/guide/practices/page-sizes)
+Use um JDK 21 completo, o Android SDK e o wrapper do repositório. O app compila com a API 37.2 e tem `targetSdk` 37. Instale os componentes pelo SDK Manager do Android Studio ou pelo `sdkmanager`. [Android Gradle Plugin 9.4](https://developer.android.com/build/releases/agp-9-4-0-release-notes) · [Níveis de API no Gradle](https://developer.android.com/build#sdk)
 
 ```bash
-sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.31.6'
+sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;28.2.13676358' 'cmake;3.31.6'
 cd android
 ./gradlew :app:assembleDebug
 ```
 
-Defina `ANDROID_HOME` ou adicione `sdk.dir` em `android/local.properties`. Em Windows, execute `gradlew.bat`. O resultado de debug, assinado pela chave de desenvolvimento do SDK, fica em `android/app/build/outputs/apk/debug/app-debug.apk`.
+Defina `ANDROID_HOME` ou adicione `sdk.dir` em `android/local.properties`. Em Windows, execute `gradlew.bat`. O APK universal de debug, assinado pela chave de desenvolvimento, fica em `android/app/build/outputs/apk/debug/app-universal-debug.apk`.
 
-Para gerar o APK de distribuição, defina `ANDROID_KEYSTORE_PATH` (caminho absoluto), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` e `ANDROID_KEY_PASSWORD` no ambiente, depois execute `./gradlew :app:assembleRelease`. O APK fica em `android/app/build/outputs/apk/release/app-release.apk`. Use a mesma chave para assinar versões que devem atualizar instalações existentes. [Assinatura de apps Android](https://developer.android.com/studio/publish/app-signing)
+## Assinar a versão de distribuição
+
+Se já tiver uma chave de distribuição do TouEmu, use essa mesma chave nas atualizações. Para uma primeira distribuição, crie uma keystore fora do repositório com o `keytool`. O comando solicita a senha no terminal. [Assinatura de apps Android](https://developer.android.com/studio/publish/app-signing)
+
+```bash
+keytool -genkeypair -storetype JKS -keystore "$HOME/touemu-release.jks" \
+  -alias touemu -keyalg RSA -keysize 3072 -validity 10000
+```
+
+Defina localmente `KEYSTORE_PATH` com o caminho absoluto, `KEY_ALIAS` com o alias escolhido e `KEYSTORE_PASSWORD` e `KEY_PASSWORD` com as senhas. Execute `./gradlew :app:assembleRelease` em `android/`. O Gradle exige a assinatura, aplica R8, reduz os recursos e grava os quatro APKs em `app/build/outputs/apk/release/`. Para instalação manual, escolha o APK da arquitetura do seu aparelho ou `app-universal-release.apk`. [APKs por arquitetura](https://developer.android.com/build/configure-apk-splits) · [Secrets de assinatura no GitHub](GITHUB-ACTIONS.md#configurar-o-repositório)
 
 ## Compartilhamento com o Maven
 
-O Gradle compila os diretórios Java de `core`, `gba`, `gbc` e `nes` diretamente. O Maven compila os mesmos fontes no desktop. Esses módulos não importam Swing, AWT ou LWJGL. O CMake compartilhado usa o NDK no Android e o JNI do JDK no desktop. A versão do APK vem do `pom.xml` raiz. O `versionCode` deriva dos três componentes numéricos, e versões com o mesmo número base compartilham o mesmo código.
+O Gradle compila os diretórios Java de `core`, `gba`, `gbc` e `nes` diretamente. O Maven compila os mesmos fontes no desktop. Esses módulos dependem de `java.base` e dos outros módulos compartilhados. O CMake usa o NDK no Android e o JNI do JDK no desktop. O `versionName` vem do POM raiz. O `versionCode` é calculado como `major × 1.000.000 + minor × 1.000 + patch + 1` e sobe automaticamente com o aumento da versão numérica no POM. Os APKs da mesma versão numérica compartilham o código para distribuição direta. Incremente a versão no POM a cada publicação que precise atualizar instalações existentes.
 
 Os dois builds reutilizam as revisões nativas fixadas e conferem o SHA-256. Para usar cópias locais, passe `-PmgbaArchive=/caminho/mgba-0.10.5.tar.gz` e `-PbinjnesSource=/caminho/binjnes`. As licenças dos núcleos são MPL 2.0 para mGBA e MIT para binjnes. [Fontes do mGBA](https://github.com/mgba-emu/mgba/tree/0.10.5) · [Fontes do binjnes](https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd)
 

@@ -1,0 +1,7 @@
+# The C bridges export JNI entry points by package, class and method name.
+-keepclasseswithmembernames class org.example.touemu.core.MgbaConsole {
+    native <methods>;
+}
+-keepclasseswithmembernames class org.example.touemu.nes.NesConsole {
+    native <methods>;
+}

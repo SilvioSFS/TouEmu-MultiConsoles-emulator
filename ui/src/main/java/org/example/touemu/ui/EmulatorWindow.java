@@ -1381,21 +1381,22 @@ final class EmulatorWindow extends JFrame {
         }
 
         BootRom boot = console.bootRom();
-        bootStatus.setVisible(true);
         bootStatus.setForeground(switch (boot.status()) {
             case LOADED, NOT_REQUIRED -> theme.text(MUTED, PANEL);
             case MISSING, INVALID_SIZE, INVALID_ARCHIVE, INVALID_CONTENT -> theme.text(WARNING, PANEL);
         });
-        bootStatus.setText(UiText.text(switch (boot.status()) {
-            case LOADED -> "BIOS carregada: " + boot.path().orElseThrow();
+        String bootMessage = UiText.text(switch (boot.status()) {
+            case LOADED -> "";
             case MISSING -> "BIOS não encontrada em " + boot.path().orElseThrow() + ": usando inicialização direta";
             case INVALID_SIZE -> "BIOS inválida (tamanho " + boot.actualBytes() + ", esperado "
                     + boot.expectedBytes() + ")";
             case INVALID_ARCHIVE -> "ZIP de BIOS inválido em " + boot.path().orElseThrow() + ": usando inicialização direta";
             case INVALID_CONTENT -> "BIOS inválida em " + boot.path().orElseThrow() + ": usando inicialização direta";
             case NOT_REQUIRED -> "O NES inicia pelo cartucho.";
-        }));
-        bootStatus.setToolTipText(bootStatus.getText());
+        });
+        bootStatus.setText(bootMessage);
+        bootStatus.setToolTipText(bootMessage.isEmpty() ? null : bootMessage);
+        bootStatus.setVisible(!bootMessage.isEmpty());
     }
 
     private void updateSessionStatus() {

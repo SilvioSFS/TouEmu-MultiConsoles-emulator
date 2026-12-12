@@ -55,6 +55,14 @@ EmulatorConfig config;
   struct { u16 address; u8 value; int compare; } game_genie[64];]=])
 file(CONFIGURE OUTPUT "${binjnes_generated}/emulator.h" CONTENT "${header}" @ONLY)
 
+if(ANDROID_ABI STREQUAL "armeabi-v7a")
+    # The ARMv7 compiler supports the vector operations, but not this unused scalar member.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${binjnes_source}/vec.h")
+    file(READ "${binjnes_source}/vec.h" vector_header)
+    binjnes_replace(vector_header "  unsigned __int128 u128;\n" "")
+    file(CONFIGURE OUTPUT "${binjnes_generated}/vec.h" CONTENT "${vector_header}" @ONLY)
+endif()
+
 file(READ "${binjnes_source}/emulator.c" source)
 binjnes_replace(source "static inline u8 rom_read(E *e, u16 addr) {" [=[
 static inline u8 game_genie_read(E* e, u16 address, u8 original) {

@@ -1,5 +1,15 @@
 # Histórico do projeto
 
+## Parte 2 · APK de distribuição
+
+- Atualiza o Android para `targetSdk` 37, com SDK 37.2, ícone adaptativo e R8 com regras de preservação do JNI e redução de recursos no release.
+- Gera APKs assinados para ARM64, ARMv7 e x86-64, além do universal. O POM define a versão e o cálculo incremental do `versionCode`.
+- Exige os quatro Secrets de assinatura em tags `v*`. Pushes comuns sem Secrets e pull requests geram um APK universal identificado como debug. [Assinatura e distribuição](ANDROID.md)
+
+## Parte 1 · Rodapé da BIOS
+
+- Oculta a confirmação de BIOS carregada e seu caminho no rodapé. Os avisos de ausência, invalidez e inicialização direta continuam visíveis. [Mensagens da BIOS](BIOS.md)
+
 ## Etapa 8 · Instaladores e Android
 
 - Corrige as falhas da primeira execução no GitHub Actions. O job Android procura o `sdkmanager` dentro do SDK, e o CMake normaliza o caminho do JDK no Windows antes de localizar o JNI.

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="@string/app_name" android:theme="@android:style/Theme.Material.NoActionBar"
-        android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction" android:icon="@drawable/touemu">
+        android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction" android:icon="@mipmap/ic_launcher">
         <activity android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>

@@ -1,7 +1,7 @@
 import groovy.xml.XmlSlurper
 
 plugins {
-    id 'com.android.application' version '8.9.2'
+    id 'com.android.application' version '9.4.0'
 }
 
 def pom = new XmlSlurper(false, false).parse(rootProject.file('../pom.xml'))
@@ -13,29 +13,30 @@ if (!parts.matches()) {
 def major = parts.group(1).toInteger()
 def minor = parts.group(2).toInteger()
 def patch = parts.group(3).toInteger()
-def signing = ['ANDROID_KEYSTORE_PATH', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']
+def androidAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64']
+def signing = ['KEYSTORE_PATH', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
         .collectEntries { [(it): providers.environmentVariable(it).orNull] }
 def signedRelease = signing.values().every { it }
-if (!signedRelease && signing.values().any { it }) {
-    throw new GradleException('Defina as quatro variáveis de assinatura Android.')
-}
 
 android {
     namespace 'org.example.touemu.android'
-    compileSdk 35
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    buildToolsVersion '37.0.0'
     ndkVersion '28.2.13676358'
 
     defaultConfig {
         applicationId 'org.example.touemu'
         minSdk 33
-        targetSdk 35
+        targetSdk 37
         versionName touemuVersion
         versionCode major * 1_000_000 + minor * 1_000 + patch + 1
-        ndk {
-            abiFilters 'arm64-v8a', 'x86_64'
-        }
         externalNativeBuild {
             cmake {
+                abiFilters.addAll(androidAbis)
                 targets 'touemu_mgba', 'touemu_nes'
                 if (providers.gradleProperty('mgbaArchive').isPresent()) {
                     arguments "-DMGBA_ARCHIVE=${providers.gradleProperty('mgbaArchive').get()}"
@@ -44,6 +45,15 @@ android {
                     arguments "-DBINJNES_SOURCE=${providers.gradleProperty('binjnesSource').get()}"
                 }
             }
+        }
+    }
+
+    splits {
+        abi {
+            enable true
+            reset()
+            include(*androidAbis)
+            universalApk true
         }
     }
 
@@ -69,19 +79,36 @@ android {
     signingConfigs {
         if (signedRelease) {
             release {
-                storeFile file(signing.ANDROID_KEYSTORE_PATH)
-                storePassword signing.ANDROID_KEYSTORE_PASSWORD
-                keyAlias signing.ANDROID_KEY_ALIAS
-                keyPassword signing.ANDROID_KEY_PASSWORD
+                storeFile file(signing.KEYSTORE_PATH)
+                storePassword signing.KEYSTORE_PASSWORD
+                keyAlias signing.KEY_ALIAS
+                keyPassword signing.KEY_PASSWORD
             }
         }
     }
 
     buildTypes {
         release {
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (signedRelease) {
                 signingConfig signingConfigs.release
             }
         }
+    }
+}
+
+def requireReleaseSigning = tasks.register('requireReleaseSigning') {
+    doLast {
+        if (!signedRelease) {
+            throw new GradleException('Defina KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS e KEY_PASSWORD para gerar o APK release assinado.')
+        }
+    }
+}
+tasks.configureEach {
+    if (name == 'preReleaseBuild') {
+        dependsOn(requireReleaseSigning)
     }
 }

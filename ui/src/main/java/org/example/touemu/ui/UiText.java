@@ -218,7 +218,6 @@ final class UiText {
             Entradas do controle: |Controller inputs: 
             Controles detectados: |Detected controllers: 
             Pressione uma tecla para |Press a key for 
-            BIOS carregada: |BIOS loaded: 
             Local do jogo: |Game path: 
             Sala experimental · aguardando na porta |Experimental room · listening on port 
             Conectando a |Connecting to 

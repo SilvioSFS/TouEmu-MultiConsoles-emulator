@@ -29,7 +29,7 @@ bios.gbc=bios/gbc_bios.bin
 
 | Resultado | Mensagem no rodapé | Comportamento |
 | --- | --- | --- |
-| Firmware aceito | `BIOS carregada: <caminho>` | Executa o boot |
+| Firmware aceito | Sem mensagem | Executa o boot |
 | Arquivo ausente | `BIOS não encontrada em <caminho>: usando inicialização direta` | Inicialização direta |
 | Tamanho incorreto | `BIOS inválida (tamanho X, esperado Y)` | Inicialização direta |
 | ZIP inválido | `ZIP de BIOS inválido em <caminho>: usando inicialização direta` | Inicialização direta |
