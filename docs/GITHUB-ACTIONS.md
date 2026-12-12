@@ -33,7 +33,7 @@ Pull requests e execuções manuais com **dry_run** ligado deixam os arquivos so
 
 1. Em **Settings → Actions → General**, habilite o GitHub Actions e permita as ações usadas no workflow. Em **Workflow permissions**, selecione **Read and write permissions** se a política da organização permitir. Confirme também que o job de Release pode solicitar `contents: write`. [Configurações de Actions](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)
 2. Se ainda precisar de uma chave, crie a keystore fora do Git com `keytool -genkeypair -storetype JKS -keystore touemu-release.jks -alias touemu -keyalg RSA -keysize 3072 -validity 10000`, a partir de uma pasta externa ao projeto. Preserve uma cópia segura para futuras atualizações. [Assinatura Android](https://developer.android.com/studio/publish/app-signing)
-3. Em **Settings → Secrets and variables → Actions → Repository secrets**, adicione os quatro Secrets abaixo. Se eles já estiverem no ambiente `TouEmu`, cadastre os mesmos valores como **Repository secrets** para o novo workflow, usando a mesma chave Android. [Secrets no GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
+3. O job Android referencia o ambiente `TouEmu`. Os quatro Secrets abaixo podem ficar em **Settings → Environments → TouEmu → Environment secrets** ou em **Settings → Secrets and variables → Actions → Repository secrets**. Se houver o mesmo nome nos dois locais, o Secret do ambiente tem precedência. [Secrets no GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
 
 | Secret | Valor |
 | --- | --- |
@@ -42,7 +42,7 @@ Pull requests e execuções manuais com **dry_run** ligado deixam os arquivos so
 | `KEY_ALIAS` | Alias da chave |
 | `KEY_PASSWORD` | Senha da chave |
 
-Para codificar a keystore em Linux, use `base64 -w0 caminho/da/chave.jks` em um terminal privado e copie o resultado diretamente para **New repository secret**. No PowerShell, use `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'caminho/da/chave.jks').Path))`. Mantenha o binário da keystore e o Base64 fora do Git.
+Para codificar a keystore em Linux, use `base64 -w0 caminho/da/chave.jks` em um terminal privado e copie o resultado diretamente para o campo do Secret no GitHub. No PowerShell, use `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'caminho/da/chave.jks').Path))`. Mantenha o binário da keystore e o Base64 fora do Git.
 
 O job Android exige os quatro Secrets em todas as execuções e lista os nomes ausentes no erro. Pull requests de forks e do Dependabot normalmente recebem os Secrets vazios. Nesses casos, o job Android falha e os jobs de desktop continuam produzindo seus artefatos. [Disponibilidade de Secrets no GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
 
@@ -55,7 +55,7 @@ O job Android exige os quatro Secrets em todas as execuções e lista os nomes a
 Se algum job falhar, confira:
 
 - **Settings → Actions → General → Workflow permissions** em **Read and write** e permissão da organização para `contents: write`.
-- Os quatro **Repository secrets** e a correspondência entre keystore, alias e senhas.
+- Os quatro Secrets de assinatura no ambiente `TouEmu` ou no repositório, as regras de acesso ao ambiente e a correspondência entre keystore, alias e senhas.
 - **Settings → Rules → Rulesets** e regras sobre criação de tags `v*` pelo token do workflow.
 - Disponibilidade dos runners e o passo **Configurar WiX Toolset 3** no Windows. O `jpackage` do JDK 21 precisa de `candle.exe` e `light.exe`.
 

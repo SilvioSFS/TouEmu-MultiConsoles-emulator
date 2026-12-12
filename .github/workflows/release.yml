@@ -160,6 +160,7 @@ jobs:
   android:
     name: Gerar APK
     needs: prepare
+    environment: TouEmu
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -207,7 +208,7 @@ jobs:
             if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
           done
           if (( ${#missing[@]} )); then
-            echo "::error::Secrets de repositório ausentes para assinar o APK: ${missing[*]}."
+            echo "::error::Secrets de assinatura indisponíveis para o job Android: ${missing[*]}. Confira o ambiente TouEmu e as permissões desta execução."
             exit 1
           fi
 
