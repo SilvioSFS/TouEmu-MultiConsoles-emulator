@@ -10,6 +10,8 @@ O workflow da raiz gera os três instaladores a cada push em `main` e em pull re
 
 Todos os arquivos usam a versão do `pom.xml` raiz. Use uma tag correspondente, como `v0.1.0`, para identificar a publicação. Os builds pedem `contents: read`. O job de Release pede `contents: write` no YAML e usa o token do workflow. [Permissões do GITHUB_TOKEN](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)
 
+O job Android chama o `sdkmanager` pelo caminho dentro do SDK do runner e exporta esse mesmo caminho para o Gradle e o `apksigner`. [Configuração do SDK nas imagens do GitHub Actions](https://github.com/actions/runner-images/blob/main/images/ubuntu/scripts/build/install-android-sdk.sh)
+
 ## Configurar o repositório
 
 1. Em **Settings → Actions → General**, habilite o GitHub Actions e permita as ações usadas no workflow. Em **Workflow permissions**, selecione **Read and write permissions** se a política da organização permitir. Confirme também que o job de Release pode solicitar `contents: write`. [Configurações de Actions](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)

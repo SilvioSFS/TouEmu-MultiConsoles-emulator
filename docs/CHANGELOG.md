@@ -2,6 +2,7 @@
 
 ## Etapa 8 · Instaladores e Android
 
+- Corrige as falhas da primeira execução no GitHub Actions. O job Android procura o `sdkmanager` dentro do SDK, e o CMake normaliza o caminho do JDK no Windows antes de localizar o JNI.
 - Aplicativo Android com `SurfaceView`, `AudioTrack`, seletor de ROMs e ZIPs, controles na tela e entrada do gamepad pelo sistema.
 - Gradle, Maven e CMake compartilham os fontes dos três consoles e as pontes nativas. A versão dos três instaladores vem do POM raiz.
 - Workflow na raiz gera `.deb`, `.exe` e `.apk` em pushes de `main` e em pull requests. Tags `v*` publicam uma Release com os três arquivos.

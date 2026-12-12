@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
 
+if(CMAKE_HOST_WIN32 AND JAVA_HOME)
+    # Maven passes a native Windows path. FindJNI also expands it inside CMake macros.
+    string(REPLACE "\\" "/" JAVA_HOME "${JAVA_HOME}")
+endif()
+
 if(NOT ANDROID AND JAVA_HOME AND NOT EXISTS "${JAVA_HOME}/include/jni.h")
     message(FATAL_ERROR
         "O Java usado pelo Maven (${JAVA_HOME}) não tem include/jni.h. "
@@ -15,6 +20,9 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 if(NOT ANDROID)
+    if(POLICY CMP0219)
+        cmake_policy(SET CMP0219 NEW)
+    endif()
     find_package(JNI REQUIRED COMPONENTS JVM)
 else()
     # The NDK supplies jni.h. Cartridge archives are handled by the shared Java loader.
