@@ -14,7 +14,7 @@ Para lançar uma versão, faça **Commit to main** e **Push origin** pelo GitHub
 | --- | --- |
 | Linux Mint e Ubuntu | `.deb` |
 | Windows | `.exe` |
-| Android 13 ou mais recente | `.apk` universal ou da arquitetura do aparelho (ARM64, ARMv7 ou x86-64) |
+| Android 13 ou mais recente | **`TouEmu-X.Y.Z-android-universal.apk`** (recomendado) |
 
 O runtime Java vem incluído nos instaladores desktop.
 
@@ -26,7 +26,7 @@ sudo apt install ./TouEmu-0.1.0-linux-amd64.deb
 
 **Windows.** Execute o `.exe` baixado. O assistente está configurado para oferecer a escolha da pasta de instalação e dos atalhos. Abra **TouEmu** pelo menu Iniciar ou pelo atalho na área de trabalho, se criado.
 
-**Android.** Instale o `.apk` em Android 13 ou mais recente, abra o TouEmu e use **Abrir ROM**. O aplicativo oferece controles na tela e aceita gamepads mapeados pelo Android. [Instalação e build Android](docs/ANDROID.md)
+**Android.** Baixe apenas o arquivo terminado em `-android-universal.apk` em **Assets**. Ele inclui ARM64, ARMv7 e x86-64. Instale, abra o TouEmu e toque em **Abrir ROM**. O aplicativo oferece controles na tela e aceita gamepads mapeados pelo Android. [Ajuda se o APK não instalar](docs/ANDROID.md#se-o-apk-não-instalar)
 
 ## Consoles
 
@@ -35,6 +35,10 @@ sudo apt install ./TouEmu-0.1.0-linux-amd64.deb
 | Game Boy Advance | `.gba` | Executa com BIOS ou inicialização direta |
 | Game Boy / Game Boy Color | `.gb`, `.gbc` | Executa com boot ROM ou inicialização direta |
 | NES | `.nes` com cabeçalho iNES ou NES 2.0 | Executa cartuchos aceitos pelo binjnes. A cobertura de mapeadores ainda é parcial |
+| Nintendo DS | `.nds` | Prévia experimental com duas telas e toque por mouse no desktop ou pelo dedo no Android |
+| Nintendo 64 | `.z64`, `.n64`, `.v64` | Prévia experimental com analógico e botões C e Z, inclusive virtuais no Android |
+
+As prévias de DS e N64 entram na biblioteca do desktop e foram testadas com cartuchos sintéticos. A compatibilidade com jogos comerciais e o desempenho em celulares ainda precisam de validação. [Controles e limites no Android](docs/ANDROID.md#nintendo-ds-e-nintendo-64-no-celular)
 
 ![Tela inicial do TouEmu com o logo e os consoles disponíveis](docs/tela-inicial.png)
 
@@ -81,7 +85,7 @@ Em **Emulação → Códigos de trapaça…**, edite a lista do jogo. Use Game G
 
 ## Temas por console
 
-Em **Preferências → Temas por console…**, escolha o visual de GBA, GB/GBC e NES. O TouEmu aplica a escolha de acordo com a ROM aberta. Edite as cores ou importe um JSON com paleta, moldura, fonte, logo e ícone. **Retrô (padrão)** recupera o tema original. [Formato JSON e como personalizar](docs/TEMAS.md)
+Em **Preferências → Temas por console…**, escolha o visual de GBA, GB/GBC, NES, DS ou N64. O desktop aplica a escolha ao abrir a ROM. As prévias experimentais usam **DS · Polar** e **N64 · Grafite** por padrão. Edite as cores, importe um JSON com paleta, fonte, logo e ícone ou selecione **Retrô** para recuperar o visual original. [Formato JSON e como personalizar](docs/TEMAS.md)
 
 ## Áudio
 

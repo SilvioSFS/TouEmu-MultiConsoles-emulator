@@ -1,6 +1,7 @@
 package org.example.touemu.nds;
 
 import java.util.Arrays;
+import java.util.Locale;
 
 /** Interpreter for the ARM and Thumb instructions used by the CPU smoke tests. */
 final class ArmCpu {
@@ -166,6 +167,7 @@ final class ArmCpu {
     }
 
     private UnsupportedOperationException unsupported(int instruction, int pc) {
-        return new UnsupportedOperationException("ARM%d: instrução %08x em %08x".formatted(core == 0 ? 9 : 7, instruction, pc));
+        return new UnsupportedOperationException(String.format(Locale.ROOT,
+                "ARM%d: instrução %08x em %08x", core == 0 ? 9 : 7, instruction, pc));
     }
 }

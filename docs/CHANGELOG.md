@@ -1,5 +1,18 @@
 # Histórico do projeto
 
+## Parte 3 · Fase 7 · Biblioteca, instaladores e Android para DS e N64
+
+- Inclui as prévias de DS e N64 na busca, nos favoritos e nos recentes do desktop. Reabre a entrada escolhida no ZIP e registra o tempo em execução ao fechar a prévia. Guarda a conexão e o acessório de cada porta do N64.
+- Integra os dois núcleos Java ao Android. O DS acompanha a rotação e recebe toque na tela inferior. O N64 ganha analógico virtual, botões C e Z. O app salva os dados de bateria por cartucho na pasta privada.
+- Confere a presença dos dois módulos no JAR destinado ao DEB e ao EXE e inclui os testes do Android no workflow. Passaram 64 testes Maven e quatro testes Android. A validação local usou o DEB e o APK universal em Android 13 virtual. [Como testar e o que falta validar](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-7)
+
+## Parte 3 · Fase 6 · Temas de DS e N64
+
+- Adiciona **DS · Polar** e **N64 · Grafite** em JSON, com paletas, logos e ícones próprios. O seletor permite editar cores, importar, exportar e associar temas aos cinco consoles.
+- Aplica o tema às prévias experimentais e restaura os menus do jogo anterior. O DS ganha uma moldura de portátil com dobradiça fora da área de toque, e o N64 ganha uma moldura cinza com quatro portas coloridas.
+- Destaca o APK universal e documenta o diagnóstico de instalação. As assinaturas dos quatro APKs da v0.2.0 foram verificadas. A instalação limpa do universal passou no Android 13 virtual x86-64. A falha relatada no Motorola segue **não verificada**. [Resultado dos testes](ESTADO-DO-PROJETO.md#instalação-do-apk-v020)
+- O build Linux passou com 63 testes. [Como validar a fase 6](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-6)
+
 ## Parte 3 · Fase 5 · Controles, saves e multiplayer de DS e N64
 
 - Liga D-pad, botões e toque do DS aos registradores do cartucho. Adiciona quatro portas Joybus ao N64 com analógico, botões C, Z, Controller Pak e Rumble Pak experimentais.

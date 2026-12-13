@@ -5,6 +5,7 @@ import org.example.touemu.core.RomLoader;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.nds.NdsConsole;
 
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -35,10 +36,13 @@ import java.util.Locale;
 import java.util.List;
 import java.nio.charset.StandardCharsets;
 
+import static org.example.touemu.ui.RetroTheme.Role.*;
+
 final class ExperimentalVideoDialog extends JDialog {
     private static final int STEPS_PER_UPDATE = 256;
     private static final int PREVIEW_INTERVAL = 33;
     private final ExperimentalConsole console;
+    private final RetroTheme theme;
     private final DisplayPanel display = new DisplayPanel(() -> {});
     private final JPanel displays = new JPanel(new GridLayout(1, 0, 8, 0));
     private final JMenuItem disconnectDs = new JMenuItem("Desconectar segundo DS");
@@ -54,6 +58,8 @@ final class ExperimentalVideoDialog extends JDialog {
     private AudioOutput.Playback playback;
     private long audioTime;
     private long audioFraction;
+    private long startedAt;
+    private long playedNanos;
     private final int preferredScale;
     private final ExperimentalControls controls;
     private final JMenuItem recordVideo = new JMenuItem("Gravar vídeo…");
@@ -70,6 +76,8 @@ final class ExperimentalVideoDialog extends JDialog {
                             RetroTheme theme, String inspection, InputController input, GameFiles gameFiles) {
         super(owner, UiText.text("Console experimental"), true);
         this.console = console;
+        this.theme = theme;
+        setIconImage(theme.icon());
         cheatsPath = gameFiles.cheats(console.rom());
         audioOutput = new AudioOutput(this::audioError);
         audioMenu = new AudioMenu(audioOutput, this::changeSampleRate,
@@ -83,8 +91,9 @@ final class ExperimentalVideoDialog extends JDialog {
         menuBar.add(audioMenu);
         setJMenuBar(menuBar);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        controls = new ExperimentalControls(this, console, input, this::shortcut, timer::isRunning);
+        controls = new ExperimentalControls(this, console, input, this::shortcut, timer::isRunning, settings);
         addMenus(menuBar);
+        theme.applyMenus(menuBar);
         preferredScale = settings.number("display.scale", 2, 1, 6);
         display.setFilter(settings.option("display.filter", DisplayPanel.Filter.PIXEL));
         display.setAspect(settings.option("display.aspect", DisplayPanel.Aspect.NATIVE));
@@ -95,9 +104,14 @@ final class ExperimentalVideoDialog extends JDialog {
         details.setEditable(false);
         details.setLineWrap(true);
         details.setWrapStyleWord(true);
+        details.setFont(theme.font(16));
         details.setColumns(48);
-        details.setOpaque(false);
+        details.setBackground(theme.color(DESK));
+        details.setForeground(theme.text(INK, DESK));
+        details.setBorder(BorderFactory.createEmptyBorder(10, 14, 10, 14));
         add(details, BorderLayout.NORTH);
+        displays.setBackground(theme.color(DESK));
+        displays.setBorder(BorderFactory.createEmptyBorder(0, 12, 12, 12));
         displays.add(display);
         add(displays, BorderLayout.CENTER);
 
@@ -109,11 +123,19 @@ final class ExperimentalVideoDialog extends JDialog {
         });
         JButton reset = new JButton("Reiniciar");
         reset.addActionListener(event -> reset());
+        controls.setBackground(theme.color(PANEL));
+        theme.button(play);
+        theme.button(step);
+        theme.button(reset);
         controls.add(play);
         controls.add(step);
         controls.add(reset);
         if (console instanceof NdsConsole ds) addDsControls(controls, ds, settings);
         JPanel footer = new JPanel(new BorderLayout());
+        footer.setBackground(theme.color(PANEL));
+        status.setForeground(theme.text(MUTED, PANEL));
+        status.setFont(theme.font(16));
+        status.setBorder(BorderFactory.createEmptyBorder(0, 14, 6, 14));
         footer.add(controls, BorderLayout.NORTH);
         footer.add(status, BorderLayout.SOUTH);
         add(footer, BorderLayout.SOUTH);
@@ -172,6 +194,7 @@ final class ExperimentalVideoDialog extends JDialog {
             peer = ds.openLocalPeer(image);
             peer.audio().setSampleRate(console.audio().sampleRate());
             peerDisplay = new DisplayPanel(() -> {});
+            peerDisplay.setTheme(theme);
             peerDisplay.setIntegerScale(false);
             peerDisplay.showVideo(ConsoleType.NDS, peer.video());
             var touch = new MouseAdapter() {
@@ -223,6 +246,7 @@ final class ExperimentalVideoDialog extends JDialog {
         if (timer.isRunning()) stop();
         else if (play.isEnabled()) {
             startAudio();
+            startedAt = System.nanoTime();
             timer.start();
             play.setText("Pausar");
         }
@@ -331,6 +355,10 @@ final class ExperimentalVideoDialog extends JDialog {
         layout.getAccessibleContext().setAccessibleName("Layout das telas");
         layout.setSelectedIndex(settings.option("nds.layout", NdsConsole.Layout.VERTICAL).ordinal());
         JCheckBox swap = new JCheckBox("Inverter telas", settings.flag("nds.swapScreens", false));
+        swap.setOpaque(false);
+        swap.setFont(theme.font(16));
+        swap.setForeground(theme.text(INK, PANEL));
+        layout.setFont(theme.font(16));
         Runnable update = () -> {
             finishRecording();
             NdsConsole.Layout mode = NdsConsole.Layout.values()[layout.getSelectedIndex()];
@@ -373,7 +401,7 @@ final class ExperimentalVideoDialog extends JDialog {
         display.addMouseMotionListener(touch);
     }
 
-    void showPreview() {
+    long showPreview() {
         reset();
         loadBattery();
         try {
@@ -384,6 +412,7 @@ final class ExperimentalVideoDialog extends JDialog {
         packToScreen();
         setLocationRelativeTo(getOwner());
         setVisible(true);
+        return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(playedNanos);
     }
 
     private void packToScreen() {
@@ -480,6 +509,7 @@ final class ExperimentalVideoDialog extends JDialog {
     }
 
     private void stop() {
+        if (timer.isRunning()) playedNanos += System.nanoTime() - startedAt;
         timer.stop();
         audioOutput.stop();
         playback = null;

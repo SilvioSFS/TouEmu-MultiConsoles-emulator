@@ -223,6 +223,6 @@ final class N64Memory {
     }
 
     private static UnsupportedOperationException unmapped(int address) {
-        return new UnsupportedOperationException("Endereço N64 ainda indisponível: %08x".formatted(address));
+        return new UnsupportedOperationException(String.format("Endereço N64 ainda indisponível: %08x", address));
     }
 }

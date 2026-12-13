@@ -69,7 +69,7 @@ final class Rdp {
                 case 0x36 -> fill(first, second);
                 case 0x37 -> color = second;
                 case 0x3f -> setColorImage(first, second);
-                default -> throw new UnsupportedOperationException("Comando RDP ainda indisponível: %02x".formatted((first >>> 24) & 63));
+                default -> throw new UnsupportedOperationException(String.format("Comando RDP ainda indisponível: %02x", (first >>> 24) & 63));
             }
             current += 8;
         }

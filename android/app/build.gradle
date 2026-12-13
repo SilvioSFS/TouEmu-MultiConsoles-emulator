@@ -4,6 +4,10 @@ plugins {
     id 'com.android.application' version '9.4.0'
 }
 
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
 def pom = new XmlSlurper(false, false).parse(rootProject.file('../pom.xml'))
 def touemuVersion = providers.gradleProperty('touemuVersion').getOrElse(pom.version.text())
 def parts = touemuVersion =~ /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:[-+][\w.+-]+)?$/
@@ -61,7 +65,7 @@ android {
 
     sourceSets {
         main {
-            java.srcDirs += ['core', 'gba', 'gbc', 'nes']
+            java.srcDirs += ['core', 'gba', 'gbc', 'nes', 'nds', 'n64']
                     .collect { rootProject.file("../${it}/src/main/java") }
         }
     }

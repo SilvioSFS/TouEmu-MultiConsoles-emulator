@@ -16,6 +16,7 @@ import java.awt.FontFormatException;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -62,6 +63,7 @@ final class ThemeFiles {
     record Entry(String id, Theme theme) { }
 
     static final Entry BUILTIN = new Entry("retro", new Theme("Retrô", Map.of(), Assets.BUILTIN));
+    private static final List<String> BUNDLED = List.of("nds", "n64");
     private final Path directory;
 
     ThemeFiles(Path directory) {
@@ -72,15 +74,34 @@ final class ThemeFiles {
         if (console == null) {
             return BUILTIN.theme();
         }
-        String id = settings.text(key(console), BUILTIN.id());
-        if (!id.equals(BUILTIN.id()) && FILE_NAME.matcher(id + ".json").matches()) {
-            try {
-                return read(directory.resolve(id + ".json"));
-            } catch (IOException e) {
-                warning.accept(e.getMessage());
+        String id = selectedId(console, settings);
+        try {
+            if (BUNDLED.contains(id)) {
+                return bundled(id).theme();
             }
+            if (FILE_NAME.matcher(id + ".json").matches()) {
+                return read(directory.resolve(id + ".json"));
+            }
+        } catch (IOException e) {
+            warning.accept(e.getMessage());
         }
         return BUILTIN.theme();
+    }
+
+    static String selectedId(ConsoleType console, DesktopSettings settings) {
+        String fallback = switch (console) {
+            case NDS -> "nds";
+            case N64 -> "n64";
+            default -> BUILTIN.id();
+        };
+        return settings.text(key(console), fallback);
+    }
+
+    private static Entry bundled(String id) throws IOException {
+        try (var input = ThemeFiles.class.getResourceAsStream("themes/" + id + ".json")) {
+            if (input == null) throw new IOException("Tema indisponível: " + id);
+            return new Entry(id, read(input));
+        }
     }
 
     static String key(ConsoleType console) {
@@ -89,6 +110,15 @@ final class ThemeFiles {
 
     List<Entry> entries(Consumer<String> warning) {
         List<Entry> themes = new ArrayList<>();
+        themes.add(BUILTIN);
+        for (String id : BUNDLED) {
+            try {
+                themes.add(bundled(id));
+            } catch (IOException e) {
+                warning.accept(e.getMessage());
+            }
+        }
+        int customStart = themes.size();
         try (var files = Files.list(directory)) {
             for (Path path : files.filter(Files::isRegularFile).toList()) {
                 String file = path.getFileName().toString();
@@ -105,9 +135,9 @@ final class ThemeFiles {
         } catch (IOException e) {
             warning.accept(e.getMessage());
         }
-        themes.sort(Comparator.comparing((Entry entry) -> entry.theme().name(), String.CASE_INSENSITIVE_ORDER)
+        themes.subList(customStart, themes.size()).sort(Comparator
+                .comparing((Entry entry) -> entry.theme().name(), String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(Entry::id));
-        themes.add(0, BUILTIN);
         return themes;
     }
 
@@ -119,15 +149,19 @@ final class ThemeFiles {
 
     static Theme read(Path path) throws IOException {
         try (var input = Files.newInputStream(path)) {
-            byte[] data = input.readNBytes(FILE_LIMIT + 1);
-            if (data.length > FILE_LIMIT) {
-                throw new IOException("O arquivo de tema excede 5 MiB.");
-            }
-            try (var json = JSON.createParser(data)) {
-                return readTheme(json);
-            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                throw new IOException("O arquivo de tema contém JSON inválido.", e);
-            }
+            return read(input);
+        }
+    }
+
+    private static Theme read(InputStream input) throws IOException {
+        byte[] data = input.readNBytes(FILE_LIMIT + 1);
+        if (data.length > FILE_LIMIT) {
+            throw new IOException("O arquivo de tema excede 5 MiB.");
+        }
+        try (var json = JSON.createParser(data)) {
+            return readTheme(json);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IOException("O arquivo de tema contém JSON inválido.", e);
         }
     }
 

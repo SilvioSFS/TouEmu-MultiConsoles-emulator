@@ -1,12 +1,14 @@
 package org.example.touemu.core;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
-import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Optional;
 
 /** Shared presentation and state contracts while the experimental hardware is being implemented. */
@@ -41,7 +43,11 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
 
     @Override
     public final Optional<byte[]> load() throws IOException {
-        try (var file = Files.newInputStream(batteryPath())) {
+        return load(defaultSaveDirectory());
+    }
+
+    public final Optional<byte[]> load(Path directory) throws IOException {
+        try (var file = Files.newInputStream(batteryPath(directory))) {
             byte[] data = file.readNBytes(batterySize() + 1);
             checkBatterySize(data);
             return Optional.of(data);
@@ -52,8 +58,12 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
 
     @Override
     public final void store(byte[] data) throws IOException {
+        store(defaultSaveDirectory(), data);
+    }
+
+    public final void store(Path directory, byte[] data) throws IOException {
         checkBatterySize(data);
-        Path destination = batteryPath();
+        Path destination = batteryPath(directory);
         Files.createDirectories(destination.getParent());
         Path temporary = Files.createTempFile(destination.getParent(), ".touemu-", ".tmp");
         try {
@@ -68,9 +78,13 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
         }
     }
 
-    private Path batteryPath() {
-        String hash = HexFormat.of().formatHex(rom.sha256());
-        return Path.of(System.getProperty("user.home"), ".emulador", "saves", type().name(), hash + ".sav");
+    private static Path defaultSaveDirectory() {
+        return Paths.get(System.getProperty("user.home"), ".emulador", "saves");
+    }
+
+    private Path batteryPath(Path directory) {
+        String hash = String.format(Locale.ROOT, "%064x", new BigInteger(1, rom.sha256()));
+        return directory.resolve(type().name()).resolve(hash + ".sav");
     }
 
     private void checkBatterySize(byte[] data) throws IOException {

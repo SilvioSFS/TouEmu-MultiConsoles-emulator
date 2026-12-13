@@ -1,6 +1,13 @@
 # Temas por console
 
-Abra **Preferências → Temas por console…**. Escolha **GBA**, **GB/GBC** ou **NES**, selecione um tema e clique em **Aplicar**. Ao carregar uma ROM, o TouEmu usa o tema do console detectado. A tela inicial usa o tema do último console aberto ou selecionado antes de abrir um jogo. **Retrô (padrão)** recupera o visual original, com a moldura própria de cada console.
+No desktop, abra **Preferências → Temas por console…**. Escolha **GBA**, **GB/GBC**, **NES**, **DS** ou **N64**, selecione um tema e clique em **Aplicar**. Ao carregar uma ROM, o TouEmu usa o tema do console detectado. A tela inicial usa o tema do último console aberto ou selecionado antes de abrir um jogo. **Retrô** recupera o visual original e continua como padrão no GBA, GB/GBC e NES.
+
+As prévias experimentais têm dois temas incluídos no JAR, com logos e ícones próprios.
+
+- [DS · Polar](../ui/src/main/resources/org/example/touemu/ui/themes/nds.json) usa uma moldura clara de portátil com uma dobradiça entre as telas. A separação acompanha os layouts vertical e horizontal, desaparece em tela única e fica fora da área de toque. O segundo DS local usa o mesmo tema.
+- [N64 · Grafite](../ui/src/main/resources/org/example/touemu/ui/themes/n64.json) usa cinza e quatro portas decorativas em verde, azul, vermelho e amarelo. As cores das portas seguem `frame_accent`, `accent`, `button_edge` e `warning`, respectivamente.
+
+O formato da moldura acompanha o console. A captura do jogo mantém a imagem original sem a moldura. Se já houver outro jogo aberto, fechar a prévia restaura os menus desse jogo.
 
 **Editar cores…** cria uma cópia do tema selecionado. Escolha um nome, clique nas cores que deseja ajustar e salve a cópia. Use **Aplicar** para associá-la ao console. **Importar JSON…** adiciona um tema ao seletor. **Exportar JSON…** grava o tema selecionado em um arquivo que pode ser importado em outra instalação.
 

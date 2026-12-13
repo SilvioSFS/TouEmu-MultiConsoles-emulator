@@ -30,8 +30,7 @@ import java.util.Locale;
 import java.util.function.Consumer;
 
 final class ThemeDialog extends JDialog {
-    private final JComboBox<ConsoleType> consoles = new JComboBox<>(
-            new ConsoleType[]{ConsoleType.GBA, ConsoleType.GBC, ConsoleType.NES});
+    private final JComboBox<ConsoleType> consoles = new JComboBox<>(ConsoleType.values());
     private final JComboBox<ThemeFiles.Entry> choices = new JComboBox<>();
     private final ThemeFiles files;
     private final DesktopSettings settings;
@@ -47,8 +46,8 @@ final class ThemeDialog extends JDialog {
             @Override
             public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                                                           boolean selected, boolean focus) {
-                return super.getListCellRendererComponent(list, value == ConsoleType.GBC ? "GB/GBC" : value,
-                        index, selected, focus);
+                Object label = value == ConsoleType.GBC ? "GB/GBC" : value == ConsoleType.NDS ? "DS" : value;
+                return super.getListCellRendererComponent(list, label, index, selected, focus);
             }
         });
         choices.setRenderer(new DefaultListCellRenderer() {
@@ -92,7 +91,7 @@ final class ThemeDialog extends JDialog {
     }
 
     private void selectAssigned() {
-        String id = settings.text(ThemeFiles.key(selectedConsole()), ThemeFiles.BUILTIN.id());
+        String id = ThemeFiles.selectedId(selectedConsole(), settings);
         for (int i = 0; i < choices.getItemCount(); i++) {
             if (choices.getItemAt(i).id().equals(id)) {
                 choices.setSelectedIndex(i);
@@ -193,8 +192,9 @@ final class ThemeDialog extends JDialog {
                 JOptionPane.ERROR_MESSAGE);
     }
 
-    private static String displayName(ThemeFiles.Entry entry) {
-        return entry.equals(ThemeFiles.BUILTIN) ? UiText.text("Retrô (padrão)") : entry.theme().name();
+    private String displayName(ThemeFiles.Entry entry) {
+        if (!entry.equals(ThemeFiles.BUILTIN)) return entry.theme().name();
+        return UiText.text(selectedConsole().experimental() ? "Retrô" : "Retrô (padrão)");
     }
 
     private static JFileChooser chooser(String title) {

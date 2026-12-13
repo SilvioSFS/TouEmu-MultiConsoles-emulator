@@ -44,7 +44,7 @@ final class Eeprom {
         if (command == 5) return writeEnabled ? 0xf2 : 0xf0;
         if (command == 4 || command == 6) return 0xff;
         if (command != 2 && command != 3 && command != 10 && command != 11) {
-            throw new UnsupportedOperationException("Comando EEPROM DS ainda indisponível: %02x".formatted(command));
+            throw new UnsupportedOperationException(String.format("Comando EEPROM DS ainda indisponível: %02x", command));
         }
         if (phase == 1) {
             address = ((command & 8) << 5) | value;

@@ -69,7 +69,7 @@ final class DsMemory {
                     && size <= target.length - (address & (target.length - 1))) {
                 System.arraycopy(rom, offset, target, address & (target.length - 1), size);
             } else {
-                throw new UnsupportedOperationException("Destino de boot DS ainda indisponível: %08x".formatted(address));
+                throw new UnsupportedOperationException(String.format("Destino de boot DS ainda indisponível: %08x", address));
             }
         }
         return entry;
@@ -330,7 +330,7 @@ final class DsMemory {
         if (control >= 0) return;
         int command = registers[0x1a8] & 255;
         if (command != 0 && command != 0xb7) {
-            throw new UnsupportedOperationException("Comando do cartão DS ainda indisponível: %02x".formatted(command));
+            throw new UnsupportedOperationException(String.format("Comando do cartão DS ainda indisponível: %02x", command));
         }
         cardOffset[core] = command == 0 ? 0 : Integer.reverseBytes(get(registers, 0x1a9, 4));
         int block = (control >>> 24) & 7;
@@ -390,6 +390,6 @@ final class DsMemory {
     }
 
     private static UnsupportedOperationException unmapped(int address) {
-        return new UnsupportedOperationException("Endereço DS ainda indisponível: %08x".formatted(address));
+        return new UnsupportedOperationException(String.format("Endereço DS ainda indisponível: %08x", address));
     }
 }

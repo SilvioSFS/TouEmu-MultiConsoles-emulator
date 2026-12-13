@@ -39,6 +39,7 @@ final class ExperimentalControls implements AutoCloseable {
     private final InputController controls;
     private final Consumer<ControlAction> shortcuts;
     private final BooleanSupplier running;
+    private final DesktopSettings preferences;
     private final List<Port> ports = new ArrayList<>();
     private final Set<Integer> keys = new HashSet<>();
     private final KeyEventDispatcher dispatcher = this::dispatch;
@@ -53,16 +54,21 @@ final class ExperimentalControls implements AutoCloseable {
     private boolean fast;
 
     ExperimentalControls(Window window, ExperimentalConsole console, InputController controls,
-                         Consumer<ControlAction> shortcuts, BooleanSupplier running) {
+                         Consumer<ControlAction> shortcuts, BooleanSupplier running, DesktopSettings preferences) {
         this.window = window;
         this.console = console;
         this.controls = controls;
         this.shortcuts = shortcuts;
         this.running = running;
+        this.preferences = preferences;
         ControlSettings settings = controls.settings();
         if (console instanceof N64Console n64) {
             for (int player = 1; player <= 4; player++) {
-                ports.add(new Port(player, n64.port(player), settings));
+                N64Controller pad = n64.port(player);
+                String prefix = "n64.port." + player + ".";
+                pad.setConnected(preferences.flag(prefix + "connected", player == 1));
+                pad.setAccessory(preferences.option(prefix + "accessory", N64Controller.Accessory.NONE));
+                ports.add(new Port(player, pad, settings));
             }
         } else ports.add(new Port(1, console.input(), settings));
         window.addWindowFocusListener(focus);
@@ -133,6 +139,9 @@ final class ExperimentalControls implements AutoCloseable {
             if (port.input instanceof N64Controller n64) {
                 n64.setAccessory((N64Controller.Accessory) accessories.get(index).getSelectedItem());
                 n64.setConnected(connected.get(index).isSelected());
+                String prefix = "n64.port." + port.number + ".";
+                preferences.set(prefix + "connected", n64.connected());
+                preferences.set(prefix + "accessory", n64.accessory());
             }
         }
         update();

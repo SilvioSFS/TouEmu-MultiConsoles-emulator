@@ -58,6 +58,37 @@ class ExperimentalConsoleTest {
     }
 
     @Test
+    void libraryFindsBothPreviewsAndPreservesZipSelectionAcrossReloads() throws IOException {
+        Path archive = directory.resolve("cartuchos.zip");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            write(zip, "test/one.nds", ndsImage(false));
+            write(zip, "test/two.v64", swapped(n64Image(), 1));
+        }
+        var file = directory.resolve("library.properties");
+        var library = new GameLibrary(file);
+        for (String entry : RomLoader.listZipEntries(archive)) {
+            var rom = RomLoader.loadZipEntry(archive, entry);
+            library.opened(rom);
+            library.played(GameFiles.identifier(rom), 1200);
+        }
+        var games = new GameLibrary(file).recent();
+        assertEquals(2, games.size());
+        for (var game : games) {
+            assertEquals(1200, game.playedMillis());
+            assertEquals(archive, game.path());
+            assertEquals(game.console(), RomLoader.loadZipEntry(game.path(), game.zipEntry()).type());
+            assertTrue(game.matches(game.console().name()));
+            assertTrue(game.matches(game.console() == ConsoleType.NDS ? "nintendo ds" : "Nintendo 64"));
+        }
+        var n64 = games.stream().filter(game -> game.matches("N64")).findFirst().orElseThrow();
+        library.favorite(n64, true);
+        library.opened(RomLoader.load(Files.write(directory.resolve("copy.z64"), n64Image())));
+        var updated = new GameLibrary(file).recent();
+        assertEquals(2, updated.size());
+        assertTrue(updated.stream().anyMatch(entry -> entry.favorite() && entry.name().equals("copy.z64")));
+    }
+
+    @Test
     void validatesDsFirmwareAndAcceptsTheProvidedArchiveNames() throws IOException {
         var rom = RomLoader.load(Files.write(directory.resolve("cart.nds"), ndsImage(false)));
         Files.write(directory.resolve("biosnds7.rom"), new byte[16384]);

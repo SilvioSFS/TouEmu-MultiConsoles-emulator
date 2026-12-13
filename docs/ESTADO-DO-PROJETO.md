@@ -1,13 +1,42 @@
 # Estado do projeto
 
+Atualizado em 13 de dezembro de 2026, na Parte 3, fase 7.
+
+## Como validar a Parte 3, fase 7
+
+1. No Linux ou Windows, execute `mvn -Pinstaller clean verify` com o JDK 21. Instale o pacote de `ui/target/installers/` e abra um cartucho de teste de DS e um de N64. Inclua um ZIP com vários jogos.
+2. Na prévia de cada console, clique em **Executar**, aguarde alguns segundos, pause e feche. Em **Arquivo → Biblioteca…**, busque por `DS` ou `N64`, confira o tempo em execução e marque um favorito. Use **Arquivo → Recentes** para reabrir a mesma entrada do ZIP.
+3. Altere a disposição das telas no DS. No N64, abra **Sessão → Atribuir controles…**, conecte a segunda porta e escolha um acessório. Feche e reabra as prévias para conferir as escolhas. A identificação temporária do gamepad não é salva.
+4. Em `android/`, execute `./gradlew :app:testDebugUnitTest :app:assembleDebug`. Em um dispositivo de teste com Android 13 ou superior, instale o APK e use **Abrir ROM**. No DS, teste o toque embaixo e, após girar, à direita. No N64, teste analógico, direcional, A, B, Z e botões C. Com um cartucho que grave dados, pause o app, volte e reabra a ROM para conferir o save. [Instalação e limites no Android](ANDROID.md#nintendo-ds-e-nintendo-64-no-celular)
+
+**Verificado no Linux.** O Maven com JDK 21 passou nos 64 testes, sem falhas ou testes ignorados. Os testes cobriram favoritos, identificação da entrada de ZIP e tempo de jogo. O JAR extraído do `.deb` amd64 é idêntico ao entregue ao jpackage e contém os dois módulos e os dois temas. Em Xvfb, as prévias com cartuchos sintéticos apareceram na biblioteca e contabilizaram apenas o tempo em execução. Ao reabrir o N64, a segunda porta continuou conectada com o Controller Pak selecionado.
+
+**Verificado no Android.** Os quatro testes de unidade passaram. O lint registrou quatro avisos e nenhum erro. A compilação com R8 incluiu ambos os núcleos. O APK universal e os três APKs por arquitetura passaram no `apksigner` com chave de teste e no `zipalign` de 16 KiB. Em Android 13 virtual x86-64, o universal instalou e abriu cartuchos sintéticos soltos e em ZIP. O DS respondeu ao toque e à soltura, com as duas telas lado a lado ao girar. O N64 respondeu ao analógico e ao botão A.
+
+**Parcial e não verificado.** Os dois consoles seguem experimentais. Os testes usam programas sintéticos e não demonstram compatibilidade comercial nem velocidade real. Faltam validar o novo workflow no GitHub, o `.exe` em Windows, aparelhos ARM, gamepads físicos, áudio e desempenho no celular. A biblioteca e os temas ficam no desktop. No Android a sessão é individual e o suporte a saves segue os tipos da fase 5.
+
+## Como validar a Parte 3, fase 6
+
+1. Execute `mvn clean verify` com um JDK completo e abra o JAR com dependências em `ui/target`.
+2. Em **Preferências → Temas por console…**, aplique **DS · Polar** ao DS e **N64 · Grafite** ao N64. Sem um jogo aberto, confira logo, ícone, menus e moldura. Edite uma cor, salve uma cópia, aplique e reabra o aplicativo. Confira a associação por console e teste exportar e importar o JSON.
+3. Abra um cartucho de teste de cada console. Confira as quatro portas coloridas do N64. No DS, alterne vertical, horizontal, tela única e inversão. O toque deve seguir a tela inferior física e ignorar a dobradiça. Se um jogo de NES já estiver em andamento, confira se os menus recuperam as cores anteriores ao fechar a prévia.
+
+**Verificado no Linux.** O Maven com JDK 21 passou em 63 testes, sem falhas ou testes ignorados. Os testes cobriram os temas incluídos no JAR, cópias editadas, exportação e reimportação com imagens, persistência, volta ao retrô, os cinco filtros, os limites do toque e as dimensões do quadro capturado. Em Xvfb, com cartuchos sintéticos, foram conferidos o seletor, a troca automática, as duas telas iniciais, os três layouts do DS e a restauração dos menus ao retornar ao NES.
+
+**Não verificado.** Aparência no Windows e interação com jogos comerciais. Os temas são do desktop. DS e N64 permanecem experimentais, com as limitações das fases anteriores. [Temas por console](TEMAS.md)
+
+## Instalação do APK v0.2.0
+
+- **Verificado em 13/12/2026.** Os quatro APKs da [Release v0.2.0](https://github.com/SilvioSFS/TouEmu-MultiConsoles-emulator/releases/tag/v0.2.0) conferem com `SHA256SUMS.txt`. O `apksigner` validou a assinatura v2 com o mesmo certificado nos quatro. O `zipalign -c -P 16 4` passou em todos. O `aapt2` confirmou versão 0.2.0, código 2001, mínimo 33 (Android 13) e alvo 37. O universal contém as duas bibliotecas nativas para ARM64, ARMv7 e x86-64.
+- **Verificado em Android virtual.** Em um dispositivo Android 13 x86-64 limpo, `adb install` do APK universal retornou `Success`. A atividade principal abriu e exibiu a tela inicial. A instalação via ADB não exercita as permissões do navegador para abrir APKs.
+- **Não verificado no Motorola.** Foi relatada falha na primeira instalação. Sem o modelo, a versão do Android, o arquivo exato e o erro do instalador, a causa permanece indeterminada. O teste não cobre celulares ARM nem execução de jogos. O APK e o nível mínimo de Android foram mantidos. [Diagnóstico de instalação](ANDROID.md#se-o-apk-não-instalar)
+
 ## Release automática a partir de main
 
 - **Verificado localmente.** O script calculou `v0.1.0` para a primeira publicação elegível. A partir de `v0.1.0`, `fix:` calculou `v0.1.1`, `feat:` calculou `v0.2.0`, e um commit com `!` calculou `v1.0.0`. Também foram exercitados `BREAKING CHANGE:`, a combinação de commits, `[skip release]`, commits sem incremento e versões fora do histórico do commit em execução.
 - **Verificado localmente.** O Maven com JDK 21 passou em 51 testes e produziu um `.deb` amd64 com versão `2.3.4-1` e metadados da aplicação `2.3.4`. O Gradle compilou o APK universal e os três APKs por ABI com `versionName=2.3.4` e `versionCode=2003005`. O `apksigner` verificou os quatro com chave descartável, e o conteúdo nativo correspondeu a cada ABI.
 - **Verificado localmente.** A simulação do job de Release conferiu os seis instaladores e o manifesto, rejeitou checksums divergentes e exercitou a criação, retomada e proteção de Releases já publicadas. O passo Android falhou com os nomes dos Secrets ausentes. O `actionlint` 1.7.12 aprovou o restante do YAML ao ignorar apenas o diagnóstico de `queue: max`, chave presente na documentação oficial do GitHub e ainda ausente do schema dessa versão do linter. [Fila de concorrência do Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-queueing-multiple-pending-runs)
-- **Parcial.** A execução remota chegou à assinatura e encontrou os quatro Secrets vazios. Eles estavam cadastrados no ambiente `TouEmu`, que o novo job Android deixou de referenciar. O vínculo foi restaurado localmente. Uma nova execução precisa confirmar o acesso aos Secrets, a assinatura, a criação da tag e a publicação marcada como **Latest**. [Checklist do primeiro push](GITHUB-ACTIONS.md#conferir-o-primeiro-push)
-
-Atualizado em 12 de dezembro de 2026, na Parte 3, fase 5. A coluna de evidência distingue os testes locais da leitura de código. Compatibilidade com outros títulos e sistemas depende de testes adicionais.
+- **Verificado no GitHub.** Após restaurar o vínculo com o ambiente `TouEmu`, a consulta à última Release retornou `v0.2.0` no commit `0bca20c` com os quatro APKs assinados, o DEB, o EXE e o manifesto de hashes. [Checklist do primeiro push](GITHUB-ACTIONS.md#conferir-o-primeiro-push)
 
 ## Como validar a Parte 3, fase 5
 
@@ -132,8 +161,8 @@ java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar
 | Build Maven e bibliotecas nativas no Linux x86-64 | Funcionando | `clean verify` gerou as classes, `libtouemu_mgba.so`, `libtouemu_nes.so` e o JAR com dependências |
 | Pacote `.deb` | Funcionando | `dpkg-deb` confirmou pacote `touemu`, versão `0.1.0-1` e arquitetura `amd64`. O lançador do pacote extraído respondeu a `--help` |
 | Pacote `.exe`, assistente e atalhos | Parcial | A primeira execução do GitHub Actions falhou no `FindJNI` do CMake 4.5 ao ler as barras invertidas do caminho do JDK. A configuração normaliza o caminho e ativa `CMP0219` onde disponível. A geração e a instalação no Windows seguem **não verificadas** |
-| APK Android e assinatura | Parcial | Na Parte 2, o Gradle gerou release para ARM64, ARMv7, x86-64 e universal com versão `0.1.0` e código `1001`. O `apksigner` validou os quatro com chave de teste. A execução em aparelhos Android e os controles físicos estão **não verificados** |
-| Publicação automática pelo GitHub | Parcial | A primeira execução em `main` gerou o `.deb` como artefato. O job Android falhou porque o `sdkmanager` estava fora do `PATH`. O workflow agora chama a ferramenta pelo caminho do SDK. A nova execução, a publicação por tag e os Secrets estão **não verificados** |
+| APK Android e assinatura | Parcial | O universal da v0.2.0 abriu em Android 13 virtual x86-64. Aparelhos ARM e controles físicos estão **não verificados** |
+| Publicação automática pelo GitHub | Verificada na v0.2.0 | A Release pública contém os seis instaladores e o manifesto de hashes |
 | Exclusão de arquivos locais e de build no Git | Parcial | O `.gitignore` agora fica na raiz. O levantamento inicial encontrou quatro arquivos de BIOS e 3.065 entradas rastreadas em `target/`, incluindo 157 ROMs de teste dos fontes extraídos do mGBA |
 
 Para validar o áudio em hardware, abra um jogo próprio de cada console com música e efeitos. Alterne volume, mudo, canais e taxa em **Áudio**. Pause, retome e resete durante a reprodução. Observe se o som acompanha as ações e se surgem estalos ou interrupções durante alguns minutos de jogo. Para compilar com os fontes já baixados, use as opções locais descritas em [Instaladores](INSTALADORES.md#build-com-código-fonte-local).

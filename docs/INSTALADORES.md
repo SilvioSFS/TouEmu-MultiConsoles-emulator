@@ -16,6 +16,8 @@ Gere cada pacote no sistema de destino, na pasta que contém o [POM principal](.
 
 [Perfis do POM de UI](../ui/pom.xml) · [Manual do jpackage para JDK 21](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jpackage.html).
 
+O JAR usado nos dois sistemas inclui os módulos experimentais `nds` e `n64` e os temas do desktop. O workflow confere a presença de `NdsConsole.class` e `N64Console.class` em `jpackage-input`. No Android, o Gradle compila os mesmos núcleos Java no APK universal e nas variantes por arquitetura. [Validação dos pacotes com DS e N64](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-7)
+
 ## Linux Mint ou Ubuntu
 
 Instale o CMake e o compilador, o Maven e um JDK completo. Para o `.deb`, instale também `fakeroot` e `dpkg-dev`.

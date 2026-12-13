@@ -534,7 +534,7 @@ final class EmulatorWindow extends JFrame {
     private void updateRecent() {
         recent.removeAll();
         for (GameLibrary.Entry entry : library.recent().stream().limit(8).toList()) {
-            var item = new JMenuItem(entry.name());
+            var item = new JMenuItem(entry.name() + (entry.console().experimental() ? " · " + entry.consoleLabel() : ""));
             item.putClientProperty("html.disable", true);
             item.addActionListener(event -> openLibraryEntry(entry));
             recent.add(item);
@@ -736,6 +736,8 @@ final class EmulatorWindow extends JFrame {
                     } else if (result.inspection() != null) {
                         inspection = result.inspection();
                         preview = (ExperimentalConsole) result.console();
+                        rememberThemeConsole(preview.type());
+                        if (console == null) applyTheme();
                     } else {
                         emulation.clearHistory();
                         speedMenu.clearModes();
@@ -780,8 +782,18 @@ final class EmulatorWindow extends JFrame {
                     if (inspection != null) {
                         stopEmulation();
                         try (ExperimentalConsole experimental = preview) {
-                            new ExperimentalVideoDialog(EmulatorWindow.this, experimental, settings, theme, inspection, controls, gameFiles).showPreview();
+                            registerGame(experimental.rom());
+                            RetroTheme previewTheme = console == null ? theme
+                                    : themes.selected(experimental.type(), settings, EmulatorWindow.this::backgroundWarning)
+                                            .appearance(experimental.type());
+                            long played = new ExperimentalVideoDialog(EmulatorWindow.this, experimental, settings, previewTheme,
+                                    inspection, controls, gameFiles).showPreview();
+                            library.played(GameFiles.identifier(experimental.rom()), played);
+                        } catch (IOException e) {
+                            backgroundWarning(e.getMessage());
                         } finally {
+                            // Swing shares menu defaults between the preview and the paused game.
+                            if (console != null) theme.applyMenus(getJMenuBar());
                             restartEmulation();
                         }
                     }
@@ -1059,13 +1071,17 @@ final class EmulatorWindow extends JFrame {
         }
     }
 
-    private void prepareLocalGame(boolean restoreAutomatic) {
+    private void registerGame(RomImage rom) {
         try {
-            library.opened(console.rom());
+            library.opened(rom);
             updateRecent();
         } catch (IOException e) {
             backgroundWarning(e.getMessage());
         }
+    }
+
+    private void prepareLocalGame(boolean restoreAutomatic) {
+        registerGame(console.rom());
         if (!console.supportsSnapshots()) {
             return;
         }

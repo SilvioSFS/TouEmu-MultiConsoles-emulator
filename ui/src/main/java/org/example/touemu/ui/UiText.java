@@ -26,6 +26,7 @@ final class UiText {
             Temas por console|Console themes
             Tema|Theme
             Retrô (padrão)|Retro (default)
+            Retrô|Retro
             Nome do tema|Theme name
             Editar cores…|Edit colors…
             Editar cores do tema|Edit theme colors

@@ -140,6 +140,13 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
+          jar tf ui/target/jpackage-input/*-jar-with-dependencies.jar | tr -d '\r' > "$RUNNER_TEMP/touemu-classes.txt"
+          for item in nds/NdsConsole n64/N64Console; do
+            if ! grep -Fxq "org/example/touemu/$item.class" "$RUNNER_TEMP/touemu-classes.txt"; then
+              echo "::error::Módulo ausente no JAR do instalador: $item"
+              exit 1
+            fi
+          done
           packages=(ui/target/installers/*."$EXTENSION")
           if (( ${#packages[@]} != 1 )) || [[ ! -s "${packages[0]}" ]]; then
             printf 'Era esperado exatamente um instalador .%s em ui/target/installers/.\n' "$EXTENSION" >&2
@@ -218,7 +225,7 @@ jobs:
           trap 'rm -f -- "$KEYSTORE_PATH"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           unset KEYSTORE_BASE64
-          bash ./gradlew --no-daemon :app:assembleRelease "-PtouemuVersion=$VERSION" -PtouemuAbiSplits=true
+          bash ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease "-PtouemuVersion=$VERSION" -PtouemuAbiSplits=true
 
           output=app/build/outputs/apk/release
           metadata="$output/output-metadata.json"

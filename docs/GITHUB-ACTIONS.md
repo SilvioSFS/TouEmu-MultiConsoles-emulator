@@ -27,6 +27,8 @@ Pushes com alterações apenas em Markdown, `docs/`, `LICENSE` ou `.gitignore` s
 
 O Maven recebe `-Dtouemu.appVersion=X.Y.Z`. O Gradle recebe `-PtouemuVersion=X.Y.Z` e calcula o `versionCode` pela versão numérica. Os builds locais mantêm os valores padrão do POM. O workflow usa cache para Maven e Gradle.
 
+Antes de enviar os artefatos, os jobs Linux e Windows verificam se o JAR usado pelo jpackage contém as classes do DS e do N64. O job Android executa `:app:testDebugUnitTest` junto com `:app:assembleRelease` para testar a integração dos dois consoles. Todos os APKs de distribuição continuam assinados em modo release.
+
 Pull requests e execuções manuais com **dry_run** ligado deixam os arquivos somente em **Actions → Artifacts**. Para executar, abra **Actions → Instaladores do TouEmu → Run workflow**. Desmarcar **dry_run** em `main` permite a publicação, caso existam commits elegíveis.
 
 ## Configurar o repositório

@@ -11,16 +11,21 @@ import android.provider.OpenableColumns;
 import android.util.Log;
 
 import org.example.touemu.core.Console;
+import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.Input;
 import org.example.touemu.core.RomImage;
 import org.example.touemu.core.RomLoader;
 import org.example.touemu.gba.GbaConsole;
 import org.example.touemu.gbc.GbcConsole;
 import org.example.touemu.nes.NesConsole;
+import org.example.touemu.n64.N64Console;
+import org.example.touemu.nds.NdsConsole;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -30,8 +35,9 @@ import java.util.concurrent.TimeUnit;
 final class GameSession {
     interface Listener {
         void chooseEntry(List<String> entries);
-        void opened(String title);
+        void opened(String title, ConsoleType type);
         void failed(String error);
+        void saveFailed(String error);
         void audioUnavailable();
     }
 
@@ -41,12 +47,16 @@ final class GameSession {
     private final GameSurface surface;
     private final ContentResolver resolver;
     private final Path cache;
+    private final Path files;
     private final Listener listener;
     private final Rect destination = new Rect();
     private final short[] pcm = new short[4096];
     private final short[] queuedPcm = new short[8192];
     private int queuedSamples;
     private volatile int buttons;
+    private volatile Preview.Point stick = Preview.Point.CENTER;
+    private Preview preview;
+    private byte[] lastBattery;
     private volatile boolean resumed;
     private Console console;
     private Path pendingFile;
@@ -58,10 +68,11 @@ final class GameSession {
     private long deadline;
     private ScheduledFuture<?> scheduledFrame;
 
-    GameSession(GameSurface surface, ContentResolver resolver, Path cache, Listener listener) {
+    GameSession(GameSurface surface, ContentResolver resolver, Path cache, Path files, Listener listener) {
         this.surface = surface;
         this.resolver = resolver;
         this.cache = cache;
+        this.files = files;
         this.listener = listener;
         worker.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         worker.setRemoveOnCancelPolicy(true);
@@ -71,11 +82,16 @@ final class GameSession {
         buttons = mask;
     }
 
+    void stick(Preview.Point position) {
+        stick = position;
+    }
+
     void playing(boolean active) {
         resumed = active;
         worker.execute(() -> {
-            if (!resumed) {
+            if (!active) {
                 cancelFrame();
+                trySaveBattery();
                 if (audio != null) {
                     audio.pause();
                     audio.flush();
@@ -92,8 +108,8 @@ final class GameSession {
             try {
                 title = documentName(uri);
                 String extension = extension(title);
-                if (!List.of(".gba", ".gb", ".gbc", ".nes", ".zip").contains(extension)) {
-                    throw new IOException("Escolha um arquivo .gba, .gb, .gbc, .nes ou .zip.");
+                if (!List.of(".gba", ".gb", ".gbc", ".nes", ".nds", ".z64", ".n64", ".v64", ".zip").contains(extension)) {
+                    throw new IOException("Escolha um arquivo .gba, .gb, .gbc, .nes, .nds, .z64, .n64, .v64 ou .zip.");
                 }
 
                 pendingFile = Files.createTempFile(cache, "rom-", extension);
@@ -132,21 +148,37 @@ final class GameSession {
     private void load(String entry) throws IOException {
         try {
             RomImage rom = entry == null ? RomLoader.load(pendingFile) : RomLoader.loadZipEntry(pendingFile, entry);
+            // The experimental memory buses keep a second copy of the cartridge.
+            if (rom.type().experimental() && 2L * rom.size() + (8L << 20) > Runtime.getRuntime().maxMemory()) {
+                throw new IOException("Memória insuficiente para a prévia deste cartucho.");
+            }
+            // Persist the active cart before loading another copy of the same ROM.
+            saveBattery();
             Console next = switch (rom.type()) {
                 case GBA -> new GbaConsole(rom, null);
                 case GBC -> new GbcConsole(rom, null);
                 case NES -> new NesConsole(rom);
-                case NDS, N64 -> throw new IOException("Este console experimental está disponível apenas para inspeção no desktop.");
+                case NDS -> new NdsConsole(rom, files.resolve("bios/nds"));
+                case N64 -> new N64Console(rom, files.resolve("bios/n64"));
             };
+            byte[] battery = null;
+            if (next instanceof ExperimentalConsole experimental) {
+                try {
+                    experimental.reset();
+                    experimental.load(files.resolve("saves")).ifPresent(experimental::restoreBatteryData);
+                    battery = experimental.batteryData();
+                } catch (IOException | RuntimeException | LinkageError error) {
+                    next.close();
+                    throw error;
+                }
+            }
             closeGame();
             console = next;
-            int width = console.video().width();
-            int height = console.video().height();
-            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-            pixels = new int[width * height];
+            lastBattery = battery;
+            preview = next instanceof ExperimentalConsole ? new Preview() : null;
             audioFailed = false;
             deadline = 0;
-            listener.opened(entry == null ? title : rom.fileName());
+            listener.opened(entry == null ? title : rom.fileName(), rom.type());
             scheduleFrame(0);
         } finally {
             discardFile();
@@ -174,17 +206,28 @@ final class GameSession {
             for (Input.Button button : BUTTONS) {
                 console.input().setPressed(button, (mask & (1 << button.ordinal())) != 0);
             }
-            console.runFrame();
+            if (console instanceof ExperimentalConsole experimental) {
+                preview.advance(experimental, surface.stylus(), stick, surface.horizontal());
+            } else {
+                console.runFrame();
+            }
             playAudio();
+            int width = console.video().width();
+            int height = console.video().height();
+            if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
+                bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                pixels = new int[width * height];
+            }
             console.video().copyArgbTo(pixels);
             bitmap.setPixels(pixels, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
-            surface.drawFrame(bitmap, destination);
+            surface.drawFrame(bitmap, destination, console instanceof NdsConsole);
 
-            long period = Math.round(1_000_000_000 / console.frameRate());
+            long period = Math.round(1_000_000_000.0 / (preview == null ? console.frameRate() : Preview.RATE));
             long now = System.nanoTime();
             deadline = deadline == 0 || now - deadline > 2 * period ? now + period : deadline + period;
             scheduleFrame(Math.max(0, deadline - now));
         } catch (RuntimeException | LinkageError e) {
+            trySaveBattery();
             closeGame();
             listener.failed(errorMessage(e));
         }
@@ -284,12 +327,31 @@ final class GameSession {
         }
     }
 
+    private void saveBattery() throws IOException {
+        if (!(console instanceof ExperimentalConsole experimental)) return;
+        byte[] current = experimental.batteryData();
+        if (!Arrays.equals(lastBattery, current)) {
+            experimental.store(files.resolve("saves"), current);
+            lastBattery = current;
+        }
+    }
+
+    private void trySaveBattery() {
+        try {
+            saveBattery();
+        } catch (IOException e) {
+            listener.saveFailed(errorMessage(e));
+        }
+    }
+
     private void closeGame() {
         cancelFrame();
         releaseAudio();
         if (console != null) {
             console.close();
             console = null;
+            preview = null;
+            lastBattery = null;
             bitmap = null;
             pixels = null;
         }
@@ -303,6 +365,7 @@ final class GameSession {
     void close() {
         resumed = false;
         worker.execute(() -> {
+            trySaveBattery();
             closeGame();
             discardFile();
             worker.shutdown();

@@ -57,7 +57,7 @@ final class MipsCpu {
             if ((low & required) != required) break;
             return (((low & 0x3fffffc0) << 6) & ~offsetMask) | (address & offsetMask);
         }
-        throw new UnsupportedOperationException("N64: falha de tradução no TLB para %08x".formatted(address));
+        throw new UnsupportedOperationException(String.format("N64: falha de tradução no TLB para %08x", address));
     }
 
     private void execute(int instruction, int address) {
@@ -153,12 +153,12 @@ final class MipsCpu {
 
     private static void checkAlignment(int address, int size) {
         if ((address & (size - 1)) != 0) {
-            throw new UnsupportedOperationException("N64: acesso desalinhado em %08x".formatted(address));
+            throw new UnsupportedOperationException(String.format("N64: acesso desalinhado em %08x", address));
         }
     }
 
     private static UnsupportedOperationException unsupported(int instruction, int address) {
-        return new UnsupportedOperationException("VR4300: instrução %08x em %08x".formatted(instruction, address));
+        return new UnsupportedOperationException(String.format("VR4300: instrução %08x em %08x", instruction, address));
     }
 
     private record TlbEntry(int mask, int high, int low0, int low1) {}

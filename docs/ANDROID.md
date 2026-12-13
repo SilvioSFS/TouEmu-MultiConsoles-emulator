@@ -1,6 +1,21 @@
 # TouEmu para Android
 
-O aplicativo nativo roda GBA, GB/GBC e NES em aparelhos Android 13 ou mais recentes. O APK universal inclui as bibliotecas nativas de `arm64-v8a`, `armeabi-v7a` e `x86_64`. As Releases também oferecem um APK para cada arquitetura. A interface usa `SurfaceView`, `AudioTrack` e o seletor de arquivos do Android. [Entrada de controles no Android](https://developer.android.com/games/sdk/game-controller/controller-input)
+O aplicativo nativo roda GBA, GB/GBC e NES em aparelhos Android 13 ou mais recentes e inclui prévias **experimentais** do Nintendo DS e do Nintendo 64. O APK universal inclui as bibliotecas nativas de `arm64-v8a`, `armeabi-v7a` e `x86_64`. As Releases também oferecem um APK para cada arquitetura. A interface usa `SurfaceView`, `AudioTrack` e o seletor de arquivos do Android. [Entrada de controles no Android](https://developer.android.com/games/sdk/game-controller/controller-input)
+
+## Se o APK não instalar
+
+1. Confira a versão em **Configurações → Sobre o telefone → Versão do Android**. O pacote exige Android 13 (API 33) ou mais recente. Em versões anteriores, o sistema bloqueia a instalação. [Versão mínima no Android](https://developer.android.com/guide/topics/manifest/uses-sdk-element#min)
+2. Em [Releases → Assets](https://github.com/SilvioSFS/TouEmu-MultiConsoles-emulator/releases/latest), baixe **somente** o arquivo terminado em `-android-universal.apk`. Os outros três APKs são alternativas para arquiteturas específicas. O universal evita escolher uma variante incompatível. [Arquiteturas do Android](https://developer.android.com/ndk/guides/abis)
+3. Abra o download concluído. Se o Android pedir autorização para a instalação, confira a origem do arquivo e a permissão do navegador ou gerenciador de arquivos que o abriu. Mantenha o Play Protect ativo.
+4. Se falhar, registre o modelo, a versão do Android, o nome completo do arquivo, a mensagem exata e se era uma instalação nova ou atualização. Para conferir o download, compare o SHA-256 com o `SHA256SUMS.txt` da mesma Release.
+
+Com o aparelho conectado para depuração, também é possível registrar o motivo da falha com o [ADB](https://developer.android.com/tools/adb#move). Para uma primeira instalação, substitua o nome do APK pelo arquivo baixado.
+
+```bash
+adb shell getprop ro.build.version.sdk
+adb shell getprop ro.product.cpu.abilist
+adb install TouEmu-X.Y.Z-android-universal.apk
+```
 
 ## Compilar
 
@@ -9,7 +24,7 @@ Use um JDK 21 completo, o Android SDK e o wrapper do repositório. O app compila
 ```bash
 sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;28.2.13676358' 'cmake;3.31.6'
 cd android
-./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
 Defina `ANDROID_HOME` ou adicione `sdk.dir` em `android/local.properties`. Em Windows, execute `gradlew.bat`. O APK universal de debug, assinado pela chave de desenvolvimento, fica em `android/app/build/outputs/apk/debug/app-debug.apk`.
@@ -27,16 +42,22 @@ Defina localmente `KEYSTORE_PATH` com o caminho absoluto, `KEY_ALIAS` com o alia
 
 ## Compartilhamento com o Maven
 
-O Gradle compila os diretórios Java de `core`, `gba`, `gbc` e `nes` diretamente. O Maven compila os mesmos fontes no desktop. Esses módulos dependem de `java.base` e dos outros módulos compartilhados. O CMake usa o NDK no Android e o JNI do JDK no desktop. O `versionName` usa `-PtouemuVersion=X.Y.Z` no CI e a versão do POM raiz no build local padrão. O `versionCode` é calculado como `major × 1.000.000 + minor × 1.000 + patch + 1` e sobe automaticamente com o aumento da versão numérica. Os APKs da mesma versão numérica compartilham o código para distribuição direta. A Release automática calcula a versão pelos commits e tags, sem precisar alterar o POM.
+O Gradle compila os diretórios Java de `core`, `gba`, `gbc`, `nes`, `nds` e `n64` diretamente. O Maven compila os mesmos fontes no desktop. Esses módulos dependem de `java.base` e dos outros módulos compartilhados. O CMake usa o NDK no Android e o JNI do JDK no desktop. O `versionName` usa `-PtouemuVersion=X.Y.Z` no CI e a versão do POM raiz no build local padrão. O `versionCode` é calculado como `major × 1.000.000 + minor × 1.000 + patch + 1` e sobe automaticamente com o aumento da versão numérica. Os APKs da mesma versão numérica compartilham o código para distribuição direta. A Release automática calcula a versão pelos commits e tags, sem precisar alterar o POM.
 
 Os dois builds reutilizam as revisões nativas fixadas e conferem o SHA-256. Para usar cópias locais, passe `-PmgbaArchive=/caminho/mgba-0.10.5.tar.gz` e `-PbinjnesSource=/caminho/binjnes`. As licenças dos núcleos são MPL 2.0 para mGBA e MIT para binjnes. [Fontes do mGBA](https://github.com/mgba-emu/mgba/tree/0.10.5) · [Fontes do binjnes](https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd)
 
 ## Como usar
 
-1. Instale o APK, abra o TouEmu e toque em **Abrir ROM**. Selecione um cartucho próprio `.gba`, `.gb`, `.gbc`, `.nes` ou um ZIP. Se o ZIP tiver várias ROMs, escolha uma na lista. A cópia temporária fica no cache privado e é removida depois da leitura. O limite de entrada é 128 MiB.
+1. Instale o APK, abra o TouEmu e toque em **Abrir ROM**. Selecione um cartucho próprio `.gba`, `.gb`, `.gbc`, `.nes`, `.nds`, `.z64`, `.n64`, `.v64` ou um ZIP. Se o ZIP tiver várias ROMs, escolha uma na lista. A cópia temporária fica no cache privado e é removida depois da leitura. O limite é de 128 MiB para o arquivo selecionado e de 64 MiB para a ROM descompactada de um ZIP.
 2. Teste o direcional e os botões A, B, L, R, Start e Select na tela. Para usar um controle, pareie-o nas configurações do Android e teste o direcional, o analógico esquerdo e os botões padrão do sistema. O controle alimenta a primeira porta do console.
 3. Gire o aparelho durante o jogo. Abra outro aplicativo e volte ao TouEmu para conferir a pausa e a retomada. Troque de console e confirme a imagem e o áudio.
 
-O aplicativo usa o boot direto e oferece emulação individual. A interface desktop concentra a configuração de BIOS, os estados salvos, as trapaças, a biblioteca, os temas e o multiplayer.
+O aplicativo oferece emulação individual. A interface desktop concentra a configuração de BIOS, os estados salvos, as trapaças, a biblioteca, os temas e o multiplayer.
 
-A compilação, o conteúdo e a assinatura dos APKs foram verificados localmente. A execução em Android ainda requer validação em um aparelho ou emulador funcional. [Estado do projeto](ESTADO-DO-PROJETO.md#build-executado)
+## Nintendo DS e Nintendo 64 no celular
+
+- **DS** usa inicialização direta. Com as telas empilhadas, toque ou arraste o dedo na tela inferior. Ao girar o aparelho e deixar a área de vídeo mais larga que alta, a tela sensível ao toque fica à direita. A tela superior e as faixas pretas ignoram o toque. Os botões virtuais incluem X e Y.
+- **N64** usa inicialização HLE. Arraste o analógico à esquerda e solte para centralizar. Há direcional, A, B, L, R, Z, Start e quatro botões C. Em um controle físico compatível, o analógico esquerdo movimenta o jogador, o direito aciona os botões C e o gatilho esquerdo aciona Z.
+- **Saves de bateria** ficam na pasta privada do aplicativo, em `files/saves/NDS` ou `files/saves/N64`, por hash da ROM. O app grava alterações ao pausar, trocar de jogo ou fechar a sessão e recupera o save ao abrir o mesmo cartucho.
+
+**Desempenho e compatibilidade são experimentais.** A prévia executa lotes de 256 passos com meta de 30 atualizações por segundo. Essa frequência não representa a velocidade do console original. A CPU e a renderização por software podem causar lentidão e falhas no áudio. Cartuchos grandes podem exceder a memória do aplicativo mesmo abaixo do limite de arquivo. Os testes usaram cartuchos sintéticos em Android 13 virtual x86-64. Desempenho em aparelhos ARM, controles físicos e compatibilidade com jogos comerciais ainda precisam de validação. [Testes da fase 7](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-7)

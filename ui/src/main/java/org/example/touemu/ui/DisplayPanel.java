@@ -14,6 +14,7 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Point;
 import java.awt.RadialGradientPaint;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
@@ -40,6 +41,8 @@ final class DisplayPanel extends JPanel {
         }
     }
     private static final int SIDE = 20;
+    private static final int DS_SIDE = 40;
+    private static final int HINGE = 24;
     private static final int TOP = 17;
     private static final int BOTTOM = 28;
     private static final int WELCOME_WIDTH = 520;
@@ -61,7 +64,7 @@ final class DisplayPanel extends JPanel {
     DisplayPanel(Runnable openRom) {
         super(new GridBagLayout());
         setOpaque(false);
-        getAccessibleContext().setAccessibleName("TouEmu · GBA · GBC · NES");
+        getAccessibleContext().setAccessibleName("TouEmu · GBA · GBC · NES · DS · N64");
         theme.button(openButton);
         openButton.addActionListener(event -> openRom.run());
 
@@ -132,12 +135,50 @@ final class DisplayPanel extends JPanel {
     Point videoPoint(Point point) {
         if (image == null) return null;
         Dimension frame = fittedFrame();
-        int width = frame.width - SIDE * 2;
-        int height = frame.height - TOP - BOTTOM;
-        int x = point.x - ((getWidth() - frame.width) / 2 + SIDE);
-        int y = point.y - ((getHeight() - frame.height) / 2 + TOP);
-        if (x < 0 || x >= width || y < 0 || y >= height) return null;
-        return new Point(x * image.getWidth() / width, y * image.getHeight() / height);
+        for (int i = 0; i < columns() * rows(); i++) {
+            Rectangle screen = screenBounds(frame, i);
+            if (screen.contains(point)) {
+                int width = image.getWidth() / columns();
+                int height = image.getHeight() / rows();
+                return new Point(i % columns() * width + (point.x - screen.x) * width / screen.width,
+                        i / columns() * height + (point.y - screen.y) * height / screen.height);
+            }
+        }
+        return null;
+    }
+
+    private int columns() {
+        return consoleType == ConsoleType.NDS && image.getWidth() == 512 ? 2 : 1;
+    }
+
+    private int rows() {
+        return consoleType == ConsoleType.NDS && image.getHeight() == 384 ? 2 : 1;
+    }
+
+    private int side() {
+        return consoleType == ConsoleType.NDS ? DS_SIDE : SIDE;
+    }
+
+    private int horizontalTrim() {
+        return 2 * side() + (columns() - 1) * HINGE;
+    }
+
+    private int verticalTrim() {
+        return TOP + BOTTOM + (rows() - 1) * HINGE;
+    }
+
+    // The hinge belongs only to the bezel. Rendering and touch share the same screen rectangles.
+    private Rectangle screenBounds(Dimension frame, int index) {
+        int width = Math.max(1, (frame.width - horizontalTrim()) / columns());
+        int height = Math.max(1, (frame.height - verticalTrim()) / rows());
+        return new Rectangle((getWidth() - frame.width) / 2 + side() + index % columns() * (width + HINGE),
+                (getHeight() - frame.height) / 2 + TOP + index / columns() * (height + HINGE), width, height);
+    }
+
+    private double baseWidth() {
+        // Each DS screen already has a 4:3 aspect ratio.
+        return aspect == Aspect.FOUR_THREE && consoleType != ConsoleType.NDS
+                ? image.getHeight() * 4.0 / 3 : image.getWidth();
     }
 
     private void updatePalette() {
@@ -167,8 +208,8 @@ final class DisplayPanel extends JPanel {
         if (image == null) {
             return new Dimension(WELCOME_WIDTH, WELCOME_HEIGHT);
         }
-        double baseWidth = aspect == Aspect.FOUR_THREE ? image.getHeight() * 4.0 / 3 : image.getWidth();
-        return new Dimension((int) Math.round(baseWidth * scale) + SIDE * 2, image.getHeight() * scale + TOP + BOTTOM);
+        return new Dimension((int) Math.round(baseWidth() * scale) + horizontalTrim(),
+                image.getHeight() * scale + verticalTrim());
     }
 
     private Dimension fittedFrame() {
@@ -176,18 +217,18 @@ final class DisplayPanel extends JPanel {
         if (image == null || (!fullscreen && integerScale)) {
             return frame;
         }
-        int availableWidth = Math.max(1, getWidth() - SIDE * 2);
-        int availableHeight = Math.max(1, getHeight() - TOP - BOTTOM);
+        int availableWidth = Math.max(1, getWidth() - horizontalTrim());
+        int availableHeight = Math.max(1, getHeight() - verticalTrim());
         if (aspect == Aspect.STRETCH && !integerScale) {
-            return new Dimension(availableWidth + SIDE * 2, availableHeight + TOP + BOTTOM);
+            return new Dimension(availableWidth + horizontalTrim(), availableHeight + verticalTrim());
         }
-        double baseWidth = aspect == Aspect.FOUR_THREE ? image.getHeight() * 4.0 / 3 : image.getWidth();
+        double baseWidth = baseWidth();
         double factor = Math.min(availableWidth / baseWidth, (double) availableHeight / image.getHeight());
         if (integerScale && factor >= 1) {
             factor = Math.floor(factor);
         }
-        return new Dimension(Math.max(1, (int) Math.round(baseWidth * factor)) + SIDE * 2,
-                Math.max(1, (int) Math.round(image.getHeight() * factor)) + TOP + BOTTOM);
+        return new Dimension(Math.max(1, (int) Math.round(baseWidth * factor)) + horizontalTrim(),
+                Math.max(1, (int) Math.round(image.getHeight() * factor)) + verticalTrim());
     }
 
     @Override
@@ -202,7 +243,20 @@ final class DisplayPanel extends JPanel {
             if (image == null) {
                 paintWelcome(surface, x, y, frame.width, frame.height);
             } else {
-                paintVideo(surface, x + SIDE, y + TOP, frame.width - SIDE * 2, frame.height - TOP - BOTTOM);
+                int count = columns() * rows();
+                if (consoleType == ConsoleType.NDS) {
+                    Rectangle first = screenBounds(frame, 0);
+                    paintHandheld(surface, first, count == 2 ? screenBounds(frame, 1) : first);
+                }
+                for (int i = 0; i < count; i++) {
+                    Rectangle screen = screenBounds(frame, i);
+                    BufferedImage source = paletteImage != null ? paletteImage : image;
+                    if (count == 2) {
+                        int w = image.getWidth() / columns(), h = image.getHeight() / rows();
+                        source = image.getSubimage(i % columns() * w, i / columns() * h, w, h);
+                    }
+                    paintVideo(surface, source, screen.x, screen.y, screen.width, screen.height);
+                }
             }
         } finally {
             surface.dispose();
@@ -220,16 +274,89 @@ final class DisplayPanel extends JPanel {
         surface.fillRect(x + 2, y + height - 2, width - 4, 2);
         surface.fillRect(x + width - 2, y + 2, 2, height - 4);
 
+        if (consoleType == ConsoleType.NDS) return;
         surface.setColor(theme.color(RECESS));
         surface.fillRect(x + SIDE - 4, y + TOP - 4, width - 2 * SIDE + 8, height - TOP - BOTTOM + 8);
 
         int bottom = y + height - 14;
+        if (consoleType == ConsoleType.N64) {
+            paintConsolePorts(surface, x, y, width, bottom);
+            return;
+        }
         surface.setColor(theme.color(FRAME_ACCENT));
         surface.fillRect(x + SIDE, bottom, 6, 4);
         surface.fillRect(x + SIDE + 10, bottom + 1, 20, 2);
         surface.setColor(theme.color(RECESS));
         for (int slot = 0; slot < 4; slot++) {
             surface.fillRect(x + width - SIDE - 4 - slot * 7, bottom - 1, 4, 6);
+        }
+    }
+
+    private void paintHandheld(Graphics2D g, Rectangle first, Rectangle last) {
+        g.setColor(theme.color(RECESS));
+        g.fillRect(first.x - 5, first.y - 5, first.width + 10, first.height + 10);
+        if (columns() == 2 || rows() == 2) {
+            g.fillRect(last.x - 5, last.y - 5, last.width + 10, last.height + 10);
+            Graphics2D hinge = (Graphics2D) g.create();
+            try {
+                boolean stacked = rows() == 2;
+                int length = stacked ? first.width + DS_SIDE * 2 : first.height + TOP + BOTTOM;
+                if (stacked) {
+                    hinge.translate(first.x - DS_SIDE, last.y - HINGE / 2);
+                } else {
+                    hinge.translate(last.x - HINGE / 2, first.y - TOP);
+                    hinge.rotate(Math.PI / 2);
+                }
+                hinge.fillRect(0, -1, length, 3);
+                for (int at : new int[]{12, length - 54}) {
+                    hinge.setColor(theme.color(EDGE));
+                    hinge.fillRect(at, -6, 42, 13);
+                    hinge.setColor(theme.color(FRAME));
+                    hinge.fillRect(at + 2, -5, 38, 10);
+                    hinge.setColor(theme.color(FRAME_LIGHT));
+                    hinge.fillRect(at + 2, -4, 38, 3);
+                }
+            } finally {
+                hinge.dispose();
+            }
+        }
+        int left = first.x - DS_SIDE / 2;
+        int right = last.x + last.width + DS_SIDE / 2;
+        int center = last.y + last.height / 2;
+        if (rows() == 2) {
+            for (int x : new int[]{left, right}) {
+                for (int offset = -10; offset <= 10; offset += 5) {
+                    g.fillRect(x - 6, first.y + first.height / 2 + offset, 12, 2);
+                }
+            }
+        }
+        g.fillRect(left - 12, center - 4, 24, 8);
+        g.fillRect(left - 4, center - 12, 8, 24);
+        for (int i = -1; i <= 1; i += 2) {
+            g.fillOval(right + 8 * i - 4, center - 4, 8, 8);
+            g.fillOval(right - 4, center + 8 * i - 4, 8, 8);
+        }
+        g.setColor(theme.color(FRAME_ACCENT));
+        g.fillRect(last.x + last.width - 12, last.y + last.height + 12, 12, 4);
+    }
+
+    private void paintConsolePorts(Graphics2D g, int x, int y, int width, int bottom) {
+        int center = x + width / 2;
+        g.setColor(theme.color(EDGE));
+        g.fillRoundRect(center - width / 5, y + 5, width * 2 / 5, 5, 4, 4);
+        for (int i = 0; i < 4; i++) {
+            int port = center - 54 + i * 36;
+            g.setColor(theme.color(FRAME_LIGHT));
+            g.fillOval(port - 8, bottom - 7, 16, 16);
+            g.setColor(theme.color(RECESS));
+            g.fillOval(port - 8, bottom - 8, 16, 16);
+            g.setColor(theme.color(switch (i) {
+                case 0 -> FRAME_ACCENT;
+                case 1 -> ACCENT;
+                case 2 -> BUTTON_EDGE;
+                default -> WARNING;
+            }));
+            g.fillRect(port - 4, bottom - 2, 8, 4);
         }
     }
 
@@ -254,26 +381,26 @@ final class DisplayPanel extends JPanel {
         }
         surface.setFont(theme.font(21));
         surface.setColor(theme.text(MUTED, WELCOME));
-        drawCentered(surface, "GBA  ·  GBC  ·  NES", centerX, centerY + 14);
+        drawCentered(surface, "GBA  ·  GBC  ·  NES  ·  DS  ·  N64", centerX, centerY + 14);
     }
 
-    private void paintVideo(Graphics2D surface, int x, int y, int width, int height) {
+    private void paintVideo(Graphics2D surface, BufferedImage source, int x, int y, int width, int height) {
         surface.setColor(Color.BLACK);
         surface.fillRect(x, y, width, height);
         surface.setRenderingHint(RenderingHints.KEY_INTERPOLATION, filter == Filter.SMOOTH || filter == Filter.CRT
                 ? RenderingHints.VALUE_INTERPOLATION_BILINEAR
                 : RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-        surface.drawImage(paletteImage != null ? paletteImage : image, x, y, width, height, null);
-        if ((filter == Filter.SCANLINES || filter == Filter.LCD || filter == Filter.CRT) && height >= 2 * image.getHeight()) {
+        surface.drawImage(source, x, y, width, height, null);
+        if ((filter == Filter.SCANLINES || filter == Filter.LCD || filter == Filter.CRT) && height >= 2 * source.getHeight()) {
             surface.setColor(SCANLINE);
-            for (int row = 1; row <= image.getHeight(); row++) {
-                surface.fillRect(x, y + row * height / image.getHeight() - 1, width, 1);
+            for (int row = 1; row <= source.getHeight(); row++) {
+                surface.fillRect(x, y + row * height / source.getHeight() - 1, width, 1);
             }
         }
-        if (filter == Filter.LCD && width >= 2 * image.getWidth()) {
+        if (filter == Filter.LCD && width >= 2 * source.getWidth()) {
             surface.setColor(SCANLINE);
-            for (int column = 1; column <= image.getWidth(); column++) {
-                surface.fillRect(x + column * width / image.getWidth() - 1, y, 1, height);
+            for (int column = 1; column <= source.getWidth(); column++) {
+                surface.fillRect(x + column * width / source.getWidth() - 1, y, 1, height);
             }
         }
         if (filter == Filter.CRT) {

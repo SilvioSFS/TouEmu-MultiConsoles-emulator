@@ -3,6 +3,7 @@ package org.example.touemu.android;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
@@ -14,7 +15,9 @@ import android.view.MotionEvent;
 import android.view.WindowInsets;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.Input.Button;
 
 import java.util.List;
@@ -26,6 +29,12 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private int touch;
     private int accessible;
     private GameSession game;
+    private GameSurface surface;
+    private LinearLayout controls;
+    private ConsoleType type;
+    private VirtualStick analog;
+    private Preview.Point physicalStick = Preview.Point.CENTER;
+    private int stickDevice = -1;
     private InputManager inputManager;
     private android.widget.Button open;
     private TextView status;
@@ -72,17 +81,47 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         toolbar.addView(about);
         root.addView(toolbar);
 
-        var surface = new GameSurface(this);
+        surface = new GameSurface(this);
         root.addView(surface, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(row(new String[]{"L", "▲", "R", "Start", "Select"},
-                Button.L, Button.UP, Button.R, Button.START, Button.SELECT));
-        root.addView(row(new String[]{"◀", "▼", "▶", "B", "A"},
-                Button.LEFT, Button.DOWN, Button.RIGHT, Button.B, Button.A));
+        controls = new LinearLayout(this);
+        root.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+        configureControls();
         setContentView(root);
 
         inputManager = getSystemService(InputManager.class);
         inputManager.registerInputDeviceListener(this, null);
-        game = new GameSession(surface, getContentResolver(), getCacheDir().toPath(), this);
+        game = new GameSession(surface, getContentResolver(), getCacheDir().toPath(), getFilesDir().toPath(), this);
+    }
+
+    private void configureControls() {
+        controls.removeAllViews();
+        controls.setMotionEventSplittingEnabled(true);
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.VERTICAL);
+        buttons.setMotionEventSplittingEnabled(true);
+        analog = null;
+        if (type == ConsoleType.N64) {
+            analog = new VirtualStick(this);
+            analog.setOnChange(this::publishStick);
+            controls.addView(analog, new LinearLayout.LayoutParams(dp(96), dp(144)));
+            buttons.addView(row(new String[]{"L", "▲", "R", "Start", "Z"},
+                    Button.L, Button.UP, Button.R, Button.START, Button.Z));
+            buttons.addView(row(new String[]{"◀", "▼", "▶", "B", "A"},
+                    Button.LEFT, Button.DOWN, Button.RIGHT, Button.B, Button.A));
+            buttons.addView(row(new String[]{"C◀", "C▲", "C▼", "C▶"},
+                    Button.C_LEFT, Button.C_UP, Button.C_DOWN, Button.C_RIGHT));
+        } else if (type == ConsoleType.NDS) {
+            buttons.addView(row(new String[]{"L", "▲", "R", "Start", "Select", "X"},
+                    Button.L, Button.UP, Button.R, Button.START, Button.SELECT, Button.X));
+            buttons.addView(row(new String[]{"◀", "▼", "▶", "B", "A", "Y"},
+                    Button.LEFT, Button.DOWN, Button.RIGHT, Button.B, Button.A, Button.Y));
+        } else {
+            buttons.addView(row(new String[]{"L", "▲", "R", "Start", "Select"},
+                    Button.L, Button.UP, Button.R, Button.START, Button.SELECT));
+            buttons.addView(row(new String[]{"◀", "▼", "▶", "B", "A"},
+                    Button.LEFT, Button.DOWN, Button.RIGHT, Button.B, Button.A));
+        }
+        controls.addView(buttons, new LinearLayout.LayoutParams(0, -2, 1));
     }
 
     private LinearLayout row(String[] names, Button... actions) {
@@ -91,6 +130,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         for (int i = 0; i < actions.length; i++) {
             var button = new TouchButton(bit(actions[i]));
             button.setText(names[i]);
+            if (type != null && type.experimental()) button.setTextSize(13);
             button.setContentDescription(switch (actions[i]) {
                 case UP -> "Cima";
                 case DOWN -> "Baixo";
@@ -150,6 +190,12 @@ public final class MainActivity extends Activity implements InputManager.InputDe
 
     private int dp(int value) {
         return Math.round(getResources().getDisplayMetrics().density * value);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        clearInputs();
     }
 
     @Override
@@ -225,12 +271,19 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     @Override
-    public void opened(String title) {
+    public void opened(String title, ConsoleType console) {
         runOnUiThread(() -> {
             if (closing) return;
             clearInputs();
+            type = console;
+            configureControls();
             open.setEnabled(true);
-            status.setText(title);
+            status.setTextSize(type.experimental() ? 12 : 14);
+            status.setText(switch (type) {
+                case NDS -> getString(R.string.ds_title, title);
+                case N64 -> getString(R.string.n64_title, title);
+                default -> title;
+            });
         });
     }
 
@@ -242,6 +295,12 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             new AlertDialog.Builder(this).setTitle("Falha na emulação")
                     .setMessage(error).setPositiveButton("Fechar", null).show();
         });
+    }
+
+    @Override
+    public void saveFailed(String error) {
+        runOnUiThread(() -> Toast.makeText(getApplicationContext(),
+                getString(R.string.save_failed, error), Toast.LENGTH_LONG).show());
     }
 
     @Override
@@ -260,6 +319,9 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             case KeyEvent.KEYCODE_DPAD_RIGHT -> Button.RIGHT;
             case KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_1 -> Button.A;
             case KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_2 -> Button.B;
+            case KeyEvent.KEYCODE_BUTTON_X -> type == ConsoleType.NDS ? Button.X : null;
+            case KeyEvent.KEYCODE_BUTTON_Y -> type == ConsoleType.NDS ? Button.Y : null;
+            case KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_Z -> type == ConsoleType.N64 ? Button.Z : null;
             case KeyEvent.KEYCODE_BUTTON_L1 -> Button.L;
             case KeyEvent.KEYCODE_BUTTON_R1 -> Button.R;
             case KeyEvent.KEYCODE_BUTTON_START -> Button.START;
@@ -285,9 +347,19 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         if (!choosingEntry && game != null && event.isFromSource(InputDevice.SOURCE_JOYSTICK)
                 && event.getAction() == MotionEvent.ACTION_MOVE) {
             int mask = direction(event.getAxisValue(MotionEvent.AXIS_HAT_X), Button.LEFT, Button.RIGHT)
-                    | direction(event.getAxisValue(MotionEvent.AXIS_HAT_Y), Button.UP, Button.DOWN)
-                    | direction(event.getAxisValue(MotionEvent.AXIS_X), Button.LEFT, Button.RIGHT)
-                    | direction(event.getAxisValue(MotionEvent.AXIS_Y), Button.UP, Button.DOWN);
+                    | direction(event.getAxisValue(MotionEvent.AXIS_HAT_Y), Button.UP, Button.DOWN);
+            float x = event.getAxisValue(MotionEvent.AXIS_X);
+            float y = event.getAxisValue(MotionEvent.AXIS_Y);
+            if (type == ConsoleType.N64) {
+                stickDevice = event.getDeviceId();
+                physicalStick = Math.hypot(x, y) < 0.15 ? Preview.Point.CENTER : Preview.Point.stick(x, y);
+                publishStick();
+                mask |= direction(event.getAxisValue(MotionEvent.AXIS_Z), Button.C_LEFT, Button.C_RIGHT)
+                        | direction(event.getAxisValue(MotionEvent.AXIS_RZ), Button.C_UP, Button.C_DOWN);
+                if (event.getAxisValue(MotionEvent.AXIS_LTRIGGER) > 0.5f) mask |= bit(Button.Z);
+            } else {
+                mask |= direction(x, Button.LEFT, Button.RIGHT) | direction(y, Button.UP, Button.DOWN);
+            }
             axes.put(event.getDeviceId(), mask);
             publishButtons();
             return true;
@@ -312,11 +384,20 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         game.buttons(mask);
     }
 
+    private void publishStick() {
+        game.stick(analog != null && analog.isPressed() ? analog.position() : physicalStick);
+    }
+
     private void clearInputs() {
         touch = 0;
         accessible = 0;
         keys.clear();
         axes.clear();
+        surface.clearTouch();
+        stickDevice = -1;
+        physicalStick = Preview.Point.CENTER;
+        if (analog != null) analog.release();
+        publishStick();
         publishButtons();
     }
 
@@ -325,6 +406,11 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     @Override public void onInputDeviceRemoved(int id) {
         keys.delete(id);
         axes.delete(id);
+        if (id == stickDevice) {
+            physicalStick = Preview.Point.CENTER;
+            stickDevice = -1;
+            publishStick();
+        }
         publishButtons();
     }
 }

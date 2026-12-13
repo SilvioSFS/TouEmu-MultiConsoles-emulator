@@ -94,6 +94,6 @@ final class Rsp {
     }
 
     private static UnsupportedOperationException unsupported(int instruction, int pc) {
-        return new UnsupportedOperationException("RSP: instrução %08x em %03x".formatted(instruction, pc));
+        return new UnsupportedOperationException(String.format("RSP: instrução %08x em %03x", instruction, pc));
     }
 }

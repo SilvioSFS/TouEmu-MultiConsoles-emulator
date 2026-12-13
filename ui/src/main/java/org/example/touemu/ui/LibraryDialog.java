@@ -20,7 +20,6 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.io.IOException;
-import java.util.Locale;
 import java.util.function.Consumer;
 
 final class LibraryDialog extends JDialog {
@@ -42,7 +41,7 @@ final class LibraryDialog extends JDialog {
                                                           boolean selected, boolean focus) {
                 var game = (GameLibrary.Entry) value;
                 String name = game == null ? "" : (game.favorite() ? "★  " : "") + game.name() + "  ·  "
-                        + game.console() + "  ·  " + playedTime(game.playedMillis());
+                        + game.consoleLabel() + "  ·  " + playedTime(game.playedMillis());
                 JLabel label = (JLabel) super.getListCellRendererComponent(list, name, index, selected, focus);
                 label.putClientProperty("html.disable", true);
                 return label;
@@ -111,11 +110,10 @@ final class LibraryDialog extends JDialog {
 
     private void refresh() {
         GameLibrary.Entry selected = games.getSelectedValue();
-        var term = search.getText().strip().toLowerCase(Locale.ROOT);
+        var term = search.getText();
         model.clear();
         for (GameLibrary.Entry entry : library.recent()) {
-            if ((!favorites.isSelected() || entry.favorite())
-                    && (entry.name() + " " + entry.console()).toLowerCase(Locale.ROOT).contains(term)) {
+            if ((!favorites.isSelected() || entry.favorite()) && entry.matches(term)) {
                 model.addElement(entry);
                 if (selected != null && selected.id().equals(entry.id())) {
                     games.setSelectedIndex(model.size() - 1);

@@ -9,12 +9,26 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.function.Consumer;
 
 final class GameLibrary {
     record Entry(String id, ConsoleType console, String name, Path path, String zipEntry,
-                 boolean favorite, long playedMillis, Instant opened) { }
+                 boolean favorite, long playedMillis, Instant opened) {
+        String consoleLabel() {
+            return switch (console) {
+                case NDS -> "Nintendo DS · experimental";
+                case N64 -> "Nintendo 64 · experimental";
+                default -> console.name();
+            };
+        }
+
+        boolean matches(String query) {
+            return (name + " " + console + " " + consoleLabel()).toLowerCase(Locale.ROOT)
+                    .contains(query.strip().toLowerCase(Locale.ROOT));
+        }
+    }
 
     private final Path file;
     private Properties entries;

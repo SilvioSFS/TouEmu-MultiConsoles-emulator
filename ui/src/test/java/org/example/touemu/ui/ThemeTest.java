@@ -1,6 +1,7 @@
 package org.example.touemu.ui;
 
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.Video;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -13,6 +14,7 @@ import javax.swing.JSlider;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import java.awt.Color;
+import java.awt.Point;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -65,7 +67,7 @@ class ThemeTest {
         assertEquals(new Color(0x344D4B), gbc.color(FRAME));
         assertEquals(new Color(0x494951), nes.color(FRAME));
         assertEquals(Color.WHITE, nes.color(PANEL));
-        assertEquals(3, catalog.entries(ThemeTest::failWarning).size());
+        assertEquals(5, catalog.entries(ThemeTest::failWarning).size());
     }
 
     @Test
@@ -82,7 +84,119 @@ class ThemeTest {
         settings.set(ThemeFiles.key(ConsoleType.GBA), "00000000-0000-0000-0000-000000000000");
         var fallback = catalog.selected(ConsoleType.GBA, settings, message -> assertNotNull(message));
         assertEquals(new Color(0x50436E), fallback.appearance(ConsoleType.GBA).color(FRAME));
-        assertEquals(1, catalog.entries(ThemeTest::failWarning).size());
+        assertEquals(3, catalog.entries(ThemeTest::failWarning).size());
+    }
+
+    @Test
+    void bundledThemesKeepTheirArtWhenEditedExportedAndReopened() throws IOException {
+        var catalog = new ThemeFiles(temp.resolve("themes"));
+        Path preferences = temp.resolve("desktop.properties");
+        var settings = new DesktopSettings(preferences, ThemeTest::failWarning);
+        assertSame(ThemeFiles.BUILTIN.theme(), catalog.selected(null, settings, ThemeTest::failWarning));
+        for (ConsoleType type : new ConsoleType[]{ConsoleType.NDS, ConsoleType.N64}) {
+            var theme = catalog.selected(type, settings, ThemeTest::failWarning);
+            assertEquals(type == ConsoleType.NDS ? "DS · Polar" : "N64 · Grafite", theme.name());
+            var original = theme.appearance(type);
+            assertNotSame(RetroTheme.DEFAULT.logo(), original.logo());
+            assertNotSame(RetroTheme.DEFAULT.icon(), original.icon());
+            var edited = theme.withColors("Teste", Map.of(FRAME, Color.ORANGE));
+            Path json = temp.resolve(type + ".json");
+            ThemeFiles.write(json, edited);
+            var copy = catalog.add(ThemeFiles.read(json));
+            settings.set(ThemeFiles.key(type), copy.id());
+            var reopened = new DesktopSettings(preferences, ThemeTest::failWarning);
+            var appearance = catalog.selected(type, reopened, ThemeTest::failWarning).appearance(type);
+            assertEquals(Color.ORANGE, appearance.color(FRAME));
+            assertEquals(original.logo().getRGB(16, 8), appearance.logo().getRGB(16, 8));
+            assertEquals(original.icon().getRGB(64, 32), appearance.icon().getRGB(64, 32));
+            settings.set(ThemeFiles.key(type), ThemeFiles.BUILTIN.id());
+            assertSame(ThemeFiles.BUILTIN.theme(), catalog.selected(type, settings, ThemeTest::failWarning));
+        }
+    }
+
+    @Test
+    void dsHingeSeparatesScreensWithoutStealingPixelsOrTouchCoordinates() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new DisplayPanel(() -> {});
+            panel.setScale(1);
+            panel.setAspect(DisplayPanel.Aspect.FOUR_THREE);
+            for (var video : new TestFrame[]{new TestFrame(256, 384), new TestFrame(512, 192), new TestFrame(256, 192)}) {
+                panel.showVideo(ConsoleType.NDS, video);
+                panel.setSize(panel.getPreferredSize());
+                BufferedImage output = paint(panel);
+                var origin = new Point(40, 17);
+                assertEquals(new Point(0, 0), panel.videoPoint(origin));
+                assertEquals(new Point(255, 191), panel.videoPoint(new Point(origin.x + 255, origin.y + 191)));
+                assertEquals(Color.BLUE.getRGB(), output.getRGB(origin.x, origin.y));
+                assertEquals(video.width(), panel.copyFrame().getWidth());
+                assertEquals(video.height(), panel.copyFrame().getHeight());
+                if (video.width() == 256 && video.height() == 192) continue;
+                boolean stacked = video.height() == 384;
+                int dx = stacked ? 0 : 256, dy = stacked ? 192 : 0;
+                assertNull(panel.videoPoint(new Point(origin.x + dx, origin.y + dy)));
+                int x = origin.x + dx + (stacked ? 0 : 24), y = origin.y + dy + (stacked ? 24 : 0);
+                assertEquals(new Point(dx, dy), panel.videoPoint(new Point(x, y)));
+                assertEquals(Color.GREEN.getRGB(), output.getRGB(x, y));
+                assertEquals(new Point(video.width() - 1, video.height() - 1),
+                        panel.videoPoint(new Point(x + 255, y + 191)));
+            }
+        });
+    }
+
+    @Test
+    void scalingAndFiltersPreserveTheHingeAndTheN64PortsStayOutsideTheFrame() throws Exception {
+        var catalog = new ThemeFiles(temp.resolve("themes"));
+        var settings = new DesktopSettings(null, ThemeTest::failWarning);
+        var graphite = catalog.selected(ConsoleType.N64, settings, ThemeTest::failWarning).appearance(ConsoleType.N64);
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new DisplayPanel(() -> {});
+            panel.showVideo(ConsoleType.NDS, new TestFrame(256, 384));
+            panel.setIntegerScale(false);
+            panel.setAspect(DisplayPanel.Aspect.STRETCH);
+            panel.setSize(701, 901);
+            for (var filter : DisplayPanel.Filter.values()) {
+                panel.setFilter(filter);
+                BufferedImage output = paint(panel);
+                assertEquals(new Point(128, 96), panel.videoPoint(new Point(351, 225)));
+                assertNull(panel.videoPoint(new Point(351, 445)));
+                assertEquals(new Point(128, 288), panel.videoPoint(new Point(351, 665)));
+                assertEquals(0, output.getRGB(351, 225) & 0xFFFF00);
+                assertEquals(0, output.getRGB(351, 665) & 0xFF00FF);
+            }
+            panel.setTheme(graphite);
+            panel.setIntegerScale(true);
+            panel.setFilter(DisplayPanel.Filter.PIXEL);
+            panel.showVideo(ConsoleType.N64, new TestFrame(320, 240));
+            panel.setSize(panel.getPreferredSize());
+            BufferedImage output = paint(panel);
+            var ports = java.util.List.of(FRAME_ACCENT, ACCENT, BUTTON_EDGE, WARNING);
+            for (int i = 0; i < ports.size(); i++) {
+                int x = panel.getWidth() / 2 - 54 + i * 36, y = panel.getHeight() - 14;
+                assertEquals(graphite.color(ports.get(i)).getRGB(), output.getRGB(x, y));
+                assertNull(panel.videoPoint(new Point(x, y)));
+            }
+            assertEquals(320, panel.copyFrame().getWidth());
+            assertEquals(240, panel.copyFrame().getHeight());
+        });
+    }
+
+    private static BufferedImage paint(DisplayPanel panel) {
+        var output = new BufferedImage(panel.getWidth(), panel.getHeight(), BufferedImage.TYPE_INT_RGB);
+        var graphics = output.createGraphics();
+        try {
+            panel.paint(graphics);
+        } finally {
+            graphics.dispose();
+        }
+        return output;
+    }
+
+    private record TestFrame(int width, int height) implements Video {
+        @Override public void copyArgbTo(int[] pixels) {
+            for (int i = 0; i < pixels.length; i++) {
+                pixels[i] = (i % width >= 256 || i / width >= 192 ? Color.GREEN : Color.BLUE).getRGB();
+            }
+        }
     }
 
     @Test
