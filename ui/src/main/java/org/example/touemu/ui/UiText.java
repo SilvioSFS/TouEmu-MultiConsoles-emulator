@@ -70,6 +70,21 @@ final class UiText {
             Abrir jogo|Open game
             Adicionar jogo…|Add game…
             Pausar|Pause
+            Executar|Run
+            Em execução|Running
+            Telas do DS|DS screens
+            Modo desenvolvedor do DS|DS developer mode
+            Modo desenvolvedor do N64|N64 developer mode
+            Memória de novos cartuchos do N64|New N64 cartridge save type
+            Resolução interna|Internal resolution
+            640 × 480 (mais exigente)|640 × 480 (more demanding)
+            Tela larga 16:9|Widescreen 16:9
+            PIF inválida. O N64 usará a inicialização interna.|Invalid PIF ROM. The N64 will use internal boot.
+            Disposição|Layout
+            Inverter telas|Swap screens
+            Verificar BIOS do DS…|Check DS BIOS…
+            Memória de novos cartuchos do DS|New DS cartridge save type
+            Confira os arquivos do DS em Arquivo → BIOS.|Check DS files under File → BIOS.
             Pausar ao perder o foco|Pause when unfocused
             Resetar|Reset
             Salvar estado rápido|Quick save state

@@ -40,6 +40,7 @@ final class ExperimentalControls implements AutoCloseable {
     private final Consumer<ControlAction> shortcuts;
     private final BooleanSupplier running;
     private final DesktopSettings preferences;
+    private final InputController.SpeedShortcuts speed;
     private final List<Port> ports = new ArrayList<>();
     private final Set<Integer> keys = new HashSet<>();
     private final KeyEventDispatcher dispatcher = this::dispatch;
@@ -55,6 +56,13 @@ final class ExperimentalControls implements AutoCloseable {
 
     ExperimentalControls(Window window, ExperimentalConsole console, InputController controls,
                          Consumer<ControlAction> shortcuts, BooleanSupplier running, DesktopSettings preferences) {
+        this(window, console, controls, shortcuts, running, preferences, null);
+    }
+
+    ExperimentalControls(Window window, ExperimentalConsole console, InputController controls,
+                         Consumer<ControlAction> shortcuts, BooleanSupplier running, DesktopSettings preferences,
+                         InputController.SpeedShortcuts speed) {
+        this.speed = speed;
         this.window = window;
         this.console = console;
         this.controls = controls;
@@ -74,6 +82,17 @@ final class ExperimentalControls implements AutoCloseable {
         window.addWindowFocusListener(focus);
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher);
         timer.start();
+    }
+
+    void reloadProfiles() {
+        keys.clear();
+        var settings = controls.settings();
+        for (Port port : ports) {
+            port.settings = settings;
+            port.keyboard = settings.bindings(console.type(), port.number, null);
+            port.profiles.clear();
+        }
+        update();
     }
 
     void setDsPeer(Input peer) {
@@ -166,14 +185,14 @@ final class ExperimentalControls implements AutoCloseable {
         if (!active) keys.clear();
         List<GamepadBackend.Gamepad> pads = controls.gamepads();
         Set<Integer> reserved = new HashSet<>();
-        for (Port port : ports) if (port.assignment >= 0) reserved.add(port.assignment);
+        for (Port port : ports) if (port.connected() && port.assignment >= 0) reserved.add(port.assignment);
         long now = System.nanoTime();
         for (Port port : ports) {
             GamepadBackend.Gamepad pad = null;
-            if (port.assignment == AUTO) {
+            if (port.connected() && port.assignment == AUTO) {
                 pad = pads.stream().filter(device -> !reserved.contains(device.id())).findFirst().orElse(null);
                 if (pad != null) reserved.add(pad.id());
-            } else if (port.assignment >= 0) {
+            } else if (port.connected() && port.assignment >= 0) {
                 pad = pads.stream().filter(device -> device.id() == port.assignment).findFirst().orElse(null);
             }
             var actions = port.update(active, pad, now);
@@ -183,6 +202,12 @@ final class ExperimentalControls implements AutoCloseable {
                 var held = previousShortcuts;
                 previousShortcuts = actions.clone();
                 actions.removeAll(held);
+                if (speed != null) {
+                    boolean playing = running.getAsBoolean();
+                    speed.update(playing && fast, playing && actions.contains(FAST), false);
+                    actions.remove(FAST);
+                    actions.remove(REWIND);
+                }
                 for (ControlAction shortcut : actions) {
                     javax.swing.SwingUtilities.invokeLater(() -> {
                         if (active()) shortcuts.accept(shortcut);
@@ -203,8 +228,8 @@ final class ExperimentalControls implements AutoCloseable {
     private final class Port {
         final int number;
         final Input input;
-        final ControlSettings settings;
-        final InputBindings keyboard;
+        ControlSettings settings;
+        InputBindings keyboard;
         final TurboButtons turbo = new TurboButtons();
         final Map<String, InputBindings> profiles = new HashMap<>();
         final EnumSet<Input.Button> previous = EnumSet.noneOf(Input.Button.class);
@@ -217,6 +242,10 @@ final class ExperimentalControls implements AutoCloseable {
             this.input = input;
             this.settings = settings;
             keyboard = settings.bindings(console.type(), number, null);
+        }
+
+        boolean connected() {
+            return !(input instanceof N64Controller pad) || pad.connected();
         }
 
         EnumSet<ControlAction> update(boolean active, GamepadBackend.Gamepad pad, long now) {
@@ -232,6 +261,10 @@ final class ExperimentalControls implements AutoCloseable {
                     axes = pad.axes();
                     deadZone = profile.deadZone();
                 }
+            }
+            if (!connected() || speed != null && !running.getAsBoolean()) {
+                actions.retainAll(SHORTCUTS);
+                axes = null;
             }
             var buttons = turbo.buttons(actions, now);
             for (Input.Button button : Input.Button.values()) {

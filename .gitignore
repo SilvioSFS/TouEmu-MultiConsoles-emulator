@@ -16,6 +16,13 @@ android/local.properties
 *.z64
 *.n64
 *.v64
+*.u64
+*.agb
+*.cgb
+*.dmg
+*.sgb
+*.ines
+*.srl
 *.sav
 *.state
 

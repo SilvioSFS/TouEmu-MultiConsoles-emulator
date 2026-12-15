@@ -2,21 +2,29 @@ package org.example.touemu.nds;
 
 import java.util.Arrays;
 
-/** 4-Kbit cartridge EEPROM with a one-byte address and a command-selected bank. */
+/** Cartridge SPI backup device. A transaction ends after the last byte without chip select hold. */
 final class Eeprom {
-    static final int SIZE = 512;
-    private final byte[] data = new byte[SIZE];
-    private int command, address, phase;
+    static final int MAX_SIZE = 1 << 20;
+    private byte[] data;
+    private int command, address, phase, protection;
     private boolean writeEnabled, wroteData;
 
-    Eeprom() {
+    Eeprom(int capacity) {
+        if (!supported(capacity)) throw new IllegalArgumentException("Capacidade de save inválida para o DS.");
+        data = new byte[capacity];
         Arrays.fill(data, (byte) 0xff);
+    }
+
+    static boolean supported(int capacity) {
+        return switch (capacity) {
+            case 512, 8192, 32768, 65536, 262144, 524288, MAX_SIZE -> true;
+            default -> false;
+        };
     }
 
     void reset() {
         phase = 0;
-        writeEnabled = false;
-        wroteData = false;
+        writeEnabled = wroteData = false;
     }
 
     void endTransfer() {
@@ -28,39 +36,74 @@ final class Eeprom {
     byte[] contents() { return data.clone(); }
 
     void restore(byte[] saved) {
-        if (saved.length != SIZE) throw new IllegalArgumentException("Tamanho inválido para EEPROM do DS.");
-        System.arraycopy(saved, 0, data, 0, SIZE);
+        if (!supported(saved.length)) throw new IllegalArgumentException("Tamanho inválido para o save do DS.");
+        data = saved.clone();
         reset();
     }
 
     int transfer(int value) {
+        boolean flash = data.length > 65536;
         if (phase == 0) {
             command = value;
             phase = 1;
+            address = data.length == 512 ? (command & 8) << 5 : 0;
             if (command == 6) writeEnabled = true;
             if (command == 4) writeEnabled = false;
-            return 0xff;
+            if (flash && writeEnabled && command == 0xc7) {
+                Arrays.fill(data, (byte) 255);
+                wroteData = true;
+            }
+            return 255;
         }
-        if (command == 5) return writeEnabled ? 0xf2 : 0xf0;
-        if (command == 4 || command == 6) return 0xff;
-        if (command != 2 && command != 3 && command != 10 && command != 11) {
-            throw new UnsupportedOperationException(String.format("Comando EEPROM DS ainda indisponível: %02x", command));
+        if (command == 5) return (data.length == 512 ? 0xf0 : 0) | protection | (writeEnabled ? 2 : 0);
+        if (command == 1 && writeEnabled) {
+            protection = value & 12;
+            wroteData = true;
+            return 255;
         }
-        if (phase == 1) {
-            address = ((command & 8) << 5) | value;
-            phase = 2;
-            return 0xff;
+        if (flash && command == 0x9f) {
+            return switch (phase++) {
+                case 1 -> 0x20;
+                case 2 -> 0x40;
+                case 3 -> Integer.numberOfTrailingZeros(data.length);
+                default -> 255;
+            };
         }
-        if ((command & 1) != 0) {
-            int result = data[address] & 0xff;
-            address = (address + 1) & 0x1ff;
+        int addressBytes = flash ? 3 : data.length == 512 ? 1 : 2;
+        if (phase <= addressBytes) {
+            address = ((addressBytes == 1 ? address : address << 8) | value) & (data.length - 1);
+            if (phase++ == addressBytes && flash && writeEnabled && (command == 0xd8 || command == 0x20)) {
+                int size = command == 0xd8 ? 65536 : 4096;
+                int base = address & -size;
+                Arrays.fill(data, base, base + size, (byte) 255);
+                wroteData = true;
+            }
+            return 255;
+        }
+        if (command == 3 || command == 11) {
+            if (flash && command == 11 && phase++ == 4) return 255;
+            int result = data[address] & 255;
+            address = (address + 1) & (data.length - 1);
             return result;
         }
-        if (writeEnabled) {
-            data[address] = (byte) value;
-            address = (address & ~15) | ((address + 1) & 15);
+        if (writeEnabled && (command == 2 || command == 10)) {
+            int page = flash ? 256 : data.length == 512 ? 16 : data.length == 8192 ? 32 : 128;
+            int protectedSize = switch (protection) {
+                case 4 -> data.length / 4;
+                case 8 -> data.length / 2;
+                case 12 -> data.length;
+                default -> 0;
+            };
+            if (address < data.length - protectedSize) {
+                if (flash && command == 10 && !wroteData) {
+                    int base = address & -page;
+                    Arrays.fill(data, base, base + page, (byte) 255);
+                }
+                data[address] = (byte) (flash ? data[address] & value : value);
+            }
+            address = (address & -page) | ((address + 1) & (page - 1));
             wroteData = true;
         }
-        return 0xff;
+        return 255;
     }
 }

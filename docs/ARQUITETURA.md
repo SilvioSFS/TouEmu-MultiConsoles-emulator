@@ -1,6 +1,6 @@
 # Arquitetura do TouEmu
 
-O [POM raiz](../pom.xml) agrega cinco módulos Maven. GBA, GBC e NES dependem de `core`. A interface depende dos quatro módulos.
+O [POM raiz](../pom.xml) agrega sete módulos Maven. Os cinco módulos de consoles dependem de `core`. A interface Swing em `ui` depende dos seis. O [aplicativo Android](../android/app/build.gradle) usa Gradle e compartilha os fontes de `core` e dos consoles.
 
 | Módulo | Responsabilidade | Tipos principais |
 | --- | --- | --- |
@@ -8,11 +8,13 @@ O [POM raiz](../pom.xml) agrega cinco módulos Maven. GBA, GBC e NES dependem de
 | [gba](../gba) | Associa ROM de GBA ao mGBA, com a configuração de BIOS de 16.384 bytes | `GbaConsole` |
 | [gbc](../gbc) | Associa ROM de GB/GBC ao mGBA, com a configuração de boot ROM de 2.304 bytes | `GbcConsole` |
 | [nes](../nes) | Associa a ROM de NES ao binjnes, com CPU, PPU, APU e entrada | `NesConsole` |
+| [nds](../nds) | Núcleo experimental Java com duas CPUs, telas, toque e comunicação local | `NdsConsole`, `ArmCpu`, `DsMemory`, `DsVideo`, `DsGeometry`, `DsAudio`, `DsWireless`, `Eeprom` |
+| [n64](../n64) | Núcleo experimental Java com CPU MIPS, coprocessadores e quatro portas de controle | `N64Console`, `MipsCpu`, `N64Memory`, `Rsp`, `Rdp`, `N64Video`, `N64Audio`, `Pif`, `N64Controller` |
 | [ui](../ui) | Inicialização, menus Swing, desenho Java2D, loop de emulação, áudio desktop e entrada | `Main`, `EmulatorWindow`, `DisplayPanel`, `EmulationLoop`, `AudioMenu`, `AudioOutput`, `InputController` |
 
-`Cpu` define reset e avanço por ciclos. `Memory` define leitura e escrita de bytes. `Audio` expõe PCM16, taxa de amostragem e controle dos geradores de som. As implementações de `Console` delegam a emulação aos núcleos em C. `SaveStorage` oferece um contrato e funções de caminho, sem serviço de persistência ligado à sessão.
+`Console` conecta a ROM a `Video`, `Audio` e `Input`. O mGBA e o binjnes executam quadros em C via JNI. [ExperimentalConsole](../core/src/main/java/org/example/touemu/core/ExperimentalConsole.java) implementa os contratos de console, CPU, memória, vídeo, entrada e armazenamento para DS e N64. Expõe `step()` para avançar a CPU, acesso por byte e saves de bateria. Os dois núcleos usam `ExperimentalAudio` para produzir PCM16. DS e N64 implementam `runFrame()` no desktop. A captura e a restauração do estado completo estão pendentes nos dois núcleos.
 
-O diretório `src/main/resources/archetype-resources/` contém arquivos de modelo do Maven. A aplicação é compilada pelos cinco módulos indicados no POM raiz.
+O diretório `src/main/resources/archetype-resources/` contém arquivos de modelo do Maven e fica fora dos módulos da aplicação.
 
 ## Da ROM à tela
 
@@ -23,6 +25,11 @@ flowchart LR
     C --> D["RomImage · tipo, origem e bytes"]
     D --> E["GbaConsole ou GbcConsole · BIOS e mGBA"]
     D --> F["NesConsole · binjnes"]
+    D --> K["NdsConsole ou N64Console · Java"]
+    K -->|DS ou N64| G
+    K -->|Modo desenvolvedor| L["ExperimentalVideoDialog · lotes de instruções"]
+    L --> H
+    L --> J
     E --> G["EmulationLoop · avanço de quadros"]
     F --> G
     G --> H["DisplayPanel · BufferedImage"]
@@ -33,8 +40,8 @@ flowchart LR
 1. `Main` interpreta `--bios-dir`, `--help` e um caminho opcional de ROM. Abre a janela na thread de eventos do Swing. Pelo menu ou pela linha de comando, `EmulatorWindow` inicia o carregamento em um `SwingWorker`.
 2. `RomLoader` usa a extensão para escolher a validação do cabeçalho. Para ZIPs com várias candidatas, a janela apresenta a lista na thread de eventos e inicia a leitura em segundo plano após a escolha. `RomImage` conserva o caminho externo e, quando aplicável, o caminho interno da entrada.
 3. A janela instancia a classe do console. `BiosSettings` e `BootRom` resolvem o firmware do GBA ou GB/GBC, e `MgbaConsole` entrega ROM e BIOS ao JNI. `NesConsole` entrega os bytes do cartucho à ponte do binjnes. [Ponte mGBA](../core/src/main/native/mgba_bridge.c) · [Ponte binjnes](../core/src/main/native/nes_bridge.c)
-4. `EmulationLoop` executa quadros em uma thread dedicada, usando a taxa do console. A cada quadro drena o PCM e publica a imagem mais recente na thread Swing. A pausa, o reset e a troca de cartucho interrompem o loop antes de alterar o núcleo.
-5. `DisplayPanel` copia os pixels para uma `BufferedImage` e solicita a repintura. Java2D usa a escala, o filtro e as scanlines escolhidos. O rodapé mede os quadros executados.
+4. Na janela principal, `EmulationLoop` executa quadros em uma thread dedicada, usando a taxa do console. A cada quadro drena o PCM e publica a imagem mais recente na thread Swing. A pausa, o reset e a troca de cartucho interrompem o loop antes de alterar o núcleo.
+5. `DisplayPanel` copia os pixels para uma `BufferedImage` e solicita a repintura. Java2D usa a escala, o filtro e as scanlines escolhidos. A janela principal exibe os FPS. As prévias de DS e N64 mostram o número de passos executados.
 
 `AudioOutput` consome PCM16 em outra thread por uma `SourceDataLine` de Java Sound. O consumidor inicia com uma fila curta e ajusta o ganho gradualmente. O loop corrige pequenas diferenças de relógio do dispositivo pela ocupação da fila. O NES produz PCM mono, duplicado na saída estéreo do desktop.
 
@@ -42,12 +49,41 @@ flowchart LR
 
 `LinkedConsole` agrupa duas instâncias do mGBA no mesmo loop de emulação e compõe os dois quadros lado a lado. A ponte nativa alterna o avanço dos núcleos conforme as esperas e os eventos do subsistema serial do mGBA.
 
+## Execução experimental de DS e N64
+
+O [carregador](../core/src/main/java/org/example/touemu/core/RomLoader.java) valida as seções do DS ou normaliza a ordem dos bytes do N64 antes de construir `RomImage`. O hash dessa imagem identifica o cartucho na biblioteca e no armazenamento. Os arquivos de [firmware](BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64) são inspecionados na criação do console. O reset usa os dados do cartucho.
+
+| Componente | [Nintendo DS](../nds/src/main/java/org/example/touemu/nds/NdsConsole.java) | [Nintendo 64](../n64/src/main/java/org/example/touemu/n64/N64Console.java) |
+| --- | --- | --- |
+| Inicialização e CPU | `DsFirmware` identifica os arquivos locais. `DsSecureArea` usa a BIOS ARM7 quando necessário e prepara a cópia privada do cartucho. O reset copia as seções ARM9 e ARM7 para a RAM. Há dois ciclos do ARM9 por ciclo do ARM7. Os dois interpretam ARM e Thumb com cobertura parcial. O ARM9 tem CP15, TCM e caches de instruções e dados para a RAM principal | Boot HLE. O VR4300 interpreta instruções inteiras, desvios com atraso, operações parciais de ponto flutuante, LL/SC, acessos desalinhados por pares de instruções e exceções de TLB |
+| Memória e periféricos | RAM principal de 4 MiB, memória compartilhada, FIFO, DMA, temporizadores, interrupções e leitura do cartão. `DsSerial` atende SPI, toque, energia, leitura do firmware e relógio do sistema hospedeiro | RDRAM de 4 MiB, DMA por PI, SI e SP, interrupções MI/VI e contador do CP0. O RSP executa parte das instruções escalares e vetoriais. `Pif` processa comandos Joybus das quatro portas e da EEPROM do cartucho. A PI acessa SRAM ou FlashRAM |
+| Vídeo por software | Motores A e B, fundos, sprites, matrizes, polígonos com profundidade e texturas. `DsVideo` combina as duas telas de 256 × 192 conforme a disposição escolhida | O RDP rasteriza retângulos e triângulos com suporte parcial a texturas, cores interpoladas, profundidade e mistura. A VI lê RGBA5551 ou RGBA8888 da RDRAM e produz 320 × 240 ou 640 × 480 pixels |
+| Áudio | Mixer de 16 canais com PCM8, PCM16, IMA-ADPCM e síntese básica | A interface de áudio (AI) consome PCM16 estéreo de duas entradas DMA. A execução do microcódigo de áudio do RSP ainda é parcial |
+
+No N64, `N64Memory` copia 4 KiB para a DMEM do RSP e identifica o [IPL3 pelo CRC32](https://fileformats.org/code/firmware/n64/cic/) dos bytes `0x40–0xFFF`. Para as variantes 6101, 6102, 6103, 6105, 6106 e 7102, valida o destino, copia 1 MiB a partir de `0x1000` para a RDRAM e transfere o controle ao programa. Os demais cartuchos começam em `0xA4000040` com o registrador `t3` apontando para o início do código. A PIF ROM permanece opcional.
+
+No desktop, `N64Console.runFrame()` divide o relógio aproximado do contador do CP0 (46.875.000 Hz) em 60 campos por segundo ou 50 em PAL. A AI avança em lotes de até 4.096 ticks com saldo fracionário. Quando o computador atrasa, a reprodução ao vivo pode alongar o som em até 2× por interpolação. Isso muda o tom e preserva as amostras originais na gravação. Um desvio da CPU para si mesma seguido de NOP permite adiantar pares de instruções enquanto o RSP continua trabalhando. A espera termina antes de uma linha da VI ou do alarme do CP0, ou ao surgir uma interrupção.
+
+O RDP lê comandos da RDRAM ou da DMEM do RSP. O modo 640 × 480 rasteriza triângulos em quatro posições por pixel e aplica filtragem de três pontos quando solicitada. A primeira amostra fica na RDRAM e as três auxiliares de cor e profundidade ocupam mais 12 MiB. O modo 320 × 240 usa amostragem pontual. O 16:9 é um ajuste da apresentação.
+
+`CartridgeSave` atende à [EEPROM via Joybus](https://libdragon.dev/ref/group__joybus__commands.html), à SRAM e a um subconjunto dos comandos da [FlashRAM](https://n64brew.dev/wiki/Flash) MX29L1100. Apagar e programar são operações síncronas. O tipo é determinado pelo tamanho do save ou pela opção para novos cartuchos.
+
+A temporização ainda é aproximada. O recíproco vetorial, as operações de ponto flutuante, a amostragem de texturas, a profundidade e a mistura de cores têm precisão limitada. Referências técnicas incluem o [manual do VR4300](https://n64dev.org/p/U10504EJ7V0UMJ1.pdf), o [guia do RSP](https://ultra64.ca/files/documentation/silicon-graphics/SGI_Nintendo_64_RSP_Programmers_Guide.pdf) e os [comandos do RDP](https://ultra64.ca/files/documentation/silicon-graphics/SGI_RDP_Command_Summary.pdf).
+
+No fluxo normal do DS, `NdsConsole.runFrame()` avança 263 linhas de 2.130 ciclos de barramento e calcula o PCM por linha com o saldo fracionário do quadro anterior. A thread de emulação compõe as imagens dos motores A e B. O Swing monta a disposição escolhida e `DsTouch` usa os mesmos retângulos para converter o mouse. A temporização dos caches e o processamento imediato da fila 3D são aproximações. Referência de hardware para [registradores, SPI, cache e vídeo do DS](https://mgba-emu.github.io/gbatek/).
+
+No desktop, a prévia exige o modo desenvolvedor do DS ou do N64 em **Preferências**. `EmulatorWindow` suspende a sessão principal enquanto [ExperimentalVideoDialog](../ui/src/main/java/org/example/touemu/ui/ExperimentalVideoDialog.java) está aberto. O temporizador Swing solicita uma atualização a cada 33 ms. O DS e os cartuchos de N64 com inicialização própria avançam 256 passos. Para o N64 com entrada direta, `advancePreview` limita o lote a 1.562.500 passos e verifica o tempo a cada 4.096 passos, com meta de 12 ms. O avanço rápido dobra esses limites. O botão manual sempre executa 256 passos sem reproduzir áudio.
+
+[ExperimentalControls](../ui/src/main/java/org/example/touemu/ui/ExperimentalControls.java) combina os perfis de teclado e gamepad com a entrada de cada jogador. O segundo DS compartilha o temporizador e troca dados por `DsWireless` no mesmo processo. Somente a instância principal fornece o áudio da sessão e grava o [save de bateria](FORMATOS.md#saves-de-ds-e-n64). A falta de quadros determinísticos e estados completos limita a integração com rebobinagem e [netplay](MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64).
+
+No Android, [GameSession](../android/app/src/main/java/org/example/touemu/android/GameSession.java) agenda o trabalho em uma única thread. [Preview](../android/app/src/main/java/org/example/touemu/android/Preview.java) aplica toque ou analógico, usa os lotes da prévia do desktop e calcula a quantidade de áudio com meta de 30 atualizações por segundo. A sessão envia a imagem para `GameSurface` e o PCM para `AudioTrack`.
+
 ## Build e dependências
 
 - O POM raiz fixa `maven.compiler.release=17` e UTF-8. Gerencia Clean 3.2.0, Resources 3.4.0, Compiler 3.14.1, Surefire 3.5.4 e JAR 3.5.0.
 - O POM de `core` usa Exec Maven Plugin 3.5.0 em `generate-resources`. O CMake verifica o SHA-256 dos fontes e compila `touemu_mgba` com mGBA 0.10.5 e `touemu_nes` com os fontes de emulação do binjnes. [POM](../core/pom.xml) · [CMake](../core/src/main/native/CMakeLists.txt) · [Integração binjnes](../core/src/main/native/binjnes.cmake)
 - O POM de `ui` usa a integração SDL3 do LWJGL 3.4.3, com dependências nativas para Linux e Windows x64 e ARM64. Assembly Plugin 3.7.1 gera o JAR com dependências e define `org.example.touemu.ui.Main` como entrada. [POM](../ui/pom.xml) · [Instaladores](INSTALADORES.md)
-- O aplicativo Android compila os mesmos fontes Java de `core`, `gba`, `gbc` e `nes` com Gradle. O CMake usa o NDK para as mesmas pontes nativas. O Android fornece desenho, som, entrada e seleção de arquivos por APIs do sistema. [Módulo Android](ANDROID.md)
+- O aplicativo Android inclui `nds` e `n64` em Java em todas as variantes. O CMake usa o NDK para as pontes nativas do mGBA e binjnes. [Módulo Android](ANDROID.md)
 
 ## Como adicionar um console
 
@@ -55,3 +91,4 @@ flowchart LR
 2. Adicione o tipo a `ConsoleType`. Inclua extensões, leitura de cabeçalho e validações no `RomLoader`. O reconhecimento do ZIP reutiliza as extensões do carregador. Atualize também o filtro do seletor na janela.
 3. Implemente `Console`. Conecte o cartucho e o reset ao núcleo, forneça a taxa de quadros, implemente `runFrame()`, retorne o framebuffer por `Video` e o PCM por `Audio`, receba ações por `Input` e libere os recursos em `close()`. Para firmware externo, integre `BootRom` e `BiosSettings`.
 4. Registre o console na criação de sessões em `EmulatorWindow`, no rodapé, na moldura de `DisplayPanel` e na lista inicial. Valide um cartucho solto, um em ZIP, um cabeçalho inválido e a renderização. Verifique o boot com e sem firmware quando aplicável.
+5. Para o Android, inclua os fontes em `android/app/build.gradle` e registre o console no carregamento em `GameSession` e nos controles de `MainActivity`. Confira os testes de [integração das prévias](../android/app/src/test/java/org/example/touemu/android/PreviewTest.java).

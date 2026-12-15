@@ -22,9 +22,8 @@ final class DsMemory {
     final DsWireless wireless = new DsWireless(() -> requestInterrupt(1, 24));
     final DsVideo video = new DsVideo(this);
     final DsAudio audio = new DsAudio(this);
-    private int touchX, touchY, touchResult, touchPhase, touchResponse;
-    private boolean touched;
-    final Eeprom eeprom = new Eeprom();
+    private final DsSerial serial;
+    final Eeprom eeprom;
     private int spiResponse;
     private final byte[][] io = new byte[][] {new byte[0x2000], new byte[0x1000]};
     private final List<ArrayDeque<Integer>> fifo = List.of(new ArrayDeque<>(), new ArrayDeque<>());
@@ -35,7 +34,24 @@ final class DsMemory {
     private final int[] cardRemaining = new int[2];
     private int wramControl;
 
-    DsMemory(byte[] rom, Input input) {
+    final boolean[] pending = new boolean[2], halted = new boolean[2];
+    private final byte[][] bios;
+    private final byte[] firmware;
+    private final byte[] itcm = new byte[32768], dtcm = new byte[16384];
+    private final int[] cp = new int[4096];
+    private int dataBase, dataSize, instructionSize;
+    private int line, dot;
+    private int timers, elapsed, deadline;
+    private final Arm9Cache codeCache = new Arm9Cache(main, 8192);
+    private final Arm9Cache dataCache = new Arm9Cache(main, 4096);
+    private final byte[] attributes = new byte[4096];
+    private boolean dma;
+
+    DsMemory(byte[] rom, Input input, DsFirmware files, int capacity) {
+        eeprom = new Eeprom(capacity);
+        bios = new byte[][] {files.arm9().bytes().orElse(null), files.arm7().bytes().orElse(null)};
+        firmware = files.flash().bytes().orElse(null);
+        serial = new DsSerial(firmware);
         this.rom = rom;
         this.input = input;
     }
@@ -48,13 +64,36 @@ final class DsMemory {
         for (int[] dividers : timerDivider) Arrays.fill(dividers, 0);
         Arrays.fill(cardOffset, 0);
         Arrays.fill(cardRemaining, 0);
+        Arrays.fill(pending, false);
+        Arrays.fill(halted, false);
+        Arrays.fill(itcm, (byte) 0);
+        Arrays.fill(dtcm, (byte) 0);
+        Arrays.fill(cp, 0);
+        codeCache.clear();
+        codeCache.stalls = dataCache.stalls = 0;
+        dataCache.clear();
+        elapsed = 0;
+        deadline = Integer.MAX_VALUE;
+        cp[0] = 0x41059461;
+        cp[1] = 0x0f0d2112;
+        cp[2] = 0x00140180;
+        cp[0x910] = 0x0300000a;
+        cp[0x911] = 0x20;
+        cpWrite(0x100, 0x0005707d);
+        line = dot = timers = 0;
         wramControl = 3;
+        io[0][0x247] = 3;
+        io[0][0x304] = 1;
+        io[0][0x300] = io[1][0x300] = 1;
+        put(io[0], 0x204, 2, 0xe880);
+        put(io[1], 0x204, 2, 0xe880);
+        directBootData();
         eeprom.reset();
         Arrays.fill(keypadMatch, false);
         video.reset();
         wireless.reset();
         audio.reset();
-        touchResult = touchPhase = touchResponse = 0;
+        serial.reset();
         spiResponse = 0;
         var header = ByteBuffer.wrap(rom).order(ByteOrder.LITTLE_ENDIAN);
         int[] entry = new int[2];
@@ -75,14 +114,119 @@ final class DsMemory {
         return entry;
     }
 
+    private void directBootData() {
+        // BIOS handoff area in the last page of mirrored main RAM.
+        System.arraycopy(rom, 0, main, 0x3ffe00, Math.min(0x170, rom.length));
+        for (int base : new int[]{0x3ff800, 0x3ffc00}) {
+            put(main, base, 4, chipId());
+            put(main, base + 4, 4, chipId());
+            put(main, base + 8, 2, get(main, 0x3fff5e, 2));
+            put(main, base + 10, 2, get(main, 0x3ffe6c, 2));
+        }
+        put(main, 0x3ffc40, 2, 1);
+        if (firmware != null) {
+            int offset = get(firmware, 0x20, 2) * 8;
+            if (offset + 0x174 <= firmware.length) {
+                if ((firmware[offset + 0x170] & 127) == ((firmware[offset + 0x70] + 1) & 127)) offset += 256;
+                System.arraycopy(firmware, offset, main, 0x3ffc80, 0x70);
+            }
+        }
+        // A zero-distance calibration makes some homebrew divide by zero on first touch.
+        int touch = 0x3ffc80 + 0x58;
+        if (main[touch + 4] == main[touch + 10] || main[touch + 5] == main[touch + 11]
+                || get(main, touch, 2) == get(main, touch + 6, 2)
+                || get(main, touch + 2, 2) == get(main, touch + 8, 2)) {
+            put(main, touch, 4, 0);
+            put(main, touch + 4, 2, 0);
+            put(main, touch + 6, 2, 255 * 16);
+            put(main, touch + 8, 2, 4095);
+            put(main, touch + 10, 2, 255 | (191 << 8));
+        }
+        serial.calibrate(main, touch);
+    }
+
+    private int chipId() {
+        return 0xc2 | (Math.max(0, (rom.length - 1) >>> 20) << 8);
+    }
+
+    boolean hasBios(int core) { return bios[core] != null; }
+    int vector(int core) { return core == 0 && (cp[0x100] & 8192) != 0 ? 0xffff0000 : 0; }
+    int irqHandler(int core) {
+        return core == 0 ? get(dtcm, 0x3ffc, 4) : get(arm7, 0xfffc, 4);
+    }
+    int cpRead(int key) { return cp[key]; }
+
+    void cpWrite(int key, int value) {
+        if ((key >>> 8) == 7) {
+            if (key == 0x704 || key == 0x782) halted[0] = true;
+            else if (key >>> 4 == 0x75) codeCache.maintain(key, value);
+            else if (key >>> 4 == 0x76 || key >>> 4 == 0x7a || key >>> 4 == 0x7e) dataCache.maintain(key, value);
+            return;
+        }
+        if (key < 0x100) return;
+        cp[key] = value;
+        if (key >= 0x600 && key < 0x680) cp[key ^ 1] = value;
+        if (key == 0x100 || key == 0x200 || key == 0x201 || key == 0x300 || (key >>> 8) == 6) {
+            mapCacheRegions();
+        }
+        if (key == 0x100 || key == 0x910 || key == 0x911) {
+            dataBase = cp[0x910] & ~4095;
+            dataSize = (cp[0x100] & 0x10000) == 0 ? 0 : tcmSize(cp[0x910]);
+            instructionSize = (cp[0x100] & 0x40000) == 0 ? 0 : tcmSize(cp[0x911]);
+        }
+    }
+
+    // Highest-numbered MPU region wins. Only the 16 MiB window of mirrored main RAM is cached.
+    private void mapCacheRegions() {
+        Arrays.fill(attributes, (byte) 0);
+        for (int i = 0; i < 8; i++) {
+            int descriptor = cp[0x600 + 16 * i];
+            if ((descriptor & 1) == 0) continue;
+            long length = 2L << (descriptor >>> 1 & 31);
+            long base = Integer.toUnsignedLong(descriptor) & -length;
+            long first = Math.max(0x02000000L, base), end = Math.min(0x03000000L, base + length);
+            if (first >= end) continue;
+            int flags = (cp[0x100] & 4096) != 0 ? cp[0x201] >>> i & 1 : 0;
+            if ((cp[0x100] & 4) != 0 && (cp[0x200] & 1 << i) != 0) flags |= (cp[0x300] & 1 << i) != 0 ? 6 : 2;
+            Arrays.fill(attributes, (int) (first - 0x02000000) >>> 12, (int) (end - 0x02000000) >>> 12, (byte) flags);
+        }
+    }
+
+    private static int tcmSize(int region) {
+        return 512 << Math.min(20, (region >>> 1) & 31);
+    }
+
+    int fetch(int core, int address, int size) {
+        if ((address >>> 24) == 2) {
+            if (core == 0 && (attributes[address >>> 12 & 4095] & 1) != 0) return codeCache.read(address, size);
+            return get(main, address & 0x3fffff, size);
+        }
+        if (core == 0 && Integer.compareUnsigned(address, instructionSize) < 0) return get(itcm, address & 32767, size);
+        return read(core, address, size);
+    }
+
+    private byte[] local(int core, int address) {
+        if (core == 0 && !dma) {
+            if (Integer.compareUnsigned(address - dataBase, dataSize) < 0) return dtcm;
+            if (Integer.compareUnsigned(address, instructionSize) < 0) return itcm;
+            if (address >>> 12 == 0xffff0) return bios[0];
+        }
+        if (core == 1 && address >>> 14 == 0) return bios[1];
+        return null;
+    }
+
+    boolean masterEnabled(int core) { return (io[core][0x208] & 1) != 0; }
+
+    private void updateIrq(int core) {
+        pending[core] = (get(io[core], 0x210, 4) & get(io[core], 0x214, 4)) != 0;
+    }
+
     int videoRegister(int address, int size) {
         return get(io[0], address, size);
     }
 
     void touch(int x, int y, boolean pressed) {
-        touchX = Math.max(0, Math.min(255, x)) << 4;
-        touchY = Math.max(0, Math.min(191, y)) * 4095 / 191;
-        touched = pressed;
+        serial.touch(x, y, pressed);
     }
 
     int soundSample(int address, int size) {
@@ -104,30 +248,58 @@ final class DsMemory {
     }
 
     private int extendedKeys() {
-        int keys = touched ? 0x3f : 0x7f;
+        int keys = serial.pressed() ? 0x3f : 0x7f;
         if (input.isPressed(Button.X)) keys &= ~1;
         if (input.isPressed(Button.Y)) keys &= ~2;
         return keys;
     }
 
     int read(int core, int address, int size) {
+        // DS software probes DSi-only SCFG registers to choose the boot path.
+        if (address >= 0x04004000 && address < 0x04004020) return 0;
+        if (core == 0 && address >= 0x04000640 && address < 0x040006a4) {
+            int result = video.geometryResult((address - 0x04000640) >>> 2);
+            return (result >>> ((address & 3) * 8)) & (-1 >>> (32 - size * 8));
+        }
+        // Geometry commands are consumed synchronously. GXSTAT reports an empty FIFO.
+        if (core == 0 && address >= 0x04000600 && address < 0x04000604) {
+            int gx = (get(io[0], 0x600, 4) & 0xc0000000) | 0x06000000;
+            return (gx >>> ((address & 3) * 8)) & (-1 >>> (32 - size * 8));
+        }
+        byte[] local = local(core, address);
+        if (local != null) return get(local, address & (local.length - 1), size);
+        if (address >>> 24 == 2) {
+            if (core == 0 && !dma && (attributes[address >>> 12 & 4095] & 2) != 0) return dataCache.read(address, size);
+            return get(main, address & 0x3fffff, size);
+        }
+        if (dma && address >>> 24 < 2) return 0;
+        if (address >>> 24 == 8 || address >>> 24 == 9) return -1 >>> (32 - 8 * size);
         if (core == 1 && DsWireless.contains(address, size)) return wireless.read(address, size);
         if (address == 0x04000130 && size == 4) return keypad() | (get(io[core], 0x132, 2) << 16);
         if (address >= 0x04000130 && address <= 0x04000132 - size) {
             return address == 0x04000131 ? keypad() >>> 8 : size == 1 ? keypad() & 255 : keypad();
         }
         if (isSoundRegister(core, address, size)) return audio.read(address - 0x04000400, size);
+        if (core == 1 && address >>> 24 == 6) {
+            int data = 0;
+            for (int i = 0; i < size; i++) data |= video.arm7Read(address + i) << (i * 8);
+            return data;
+        }
         if (core == 0 && isVideoMemory(address)) {
             int value = 0;
             for (int i = 0; i < size; i++) value |= video.readByte(address + i) << (i * 8);
             return value;
         }
-        if (core == 1 && address == 0x040001c2 && size <= 2) return touchResponse;
+        if (core == 1 && address == 0x040001c2 && size <= 2) return serial.response();
+        if (core == 1 && address == 0x04000138) return serial.clockPins() & (size == 1 ? 255 : 65535);
         if (core == 1 && address == 0x04000136 && size <= 2) return extendedKeys();
         if (address == 0x040001a2 && size <= 2) return spiResponse;
         if (address == 0x04100010 && size == 4) return readCard(core);
-        if (address >= 0x04000100 && address < 0x04000110 && (address & 3) == 0 && size == 2) {
-            return timerCount[core][(address & 15) >>> 2];
+        if (address >= 0x04000100 && address < 0x04000110 && (address & 3) < 2) {
+            flushTimers();
+            int count = timerCount[core][(address & 15) >>> 2];
+            if (size == 1) return count >>> ((address & 1) * 8) & 255;
+            return size == 2 ? count : count | (get(io[core], (address & 0xfff) + 2, 2) << 16);
         }
         if (address == 0x04100000 && size == 4) {
             var queue = fifo.get(core ^ 1);
@@ -140,8 +312,9 @@ final class DsMemory {
             }
             return fifoLast[core];
         }
-        if (address == 0x04000184 && size == 2) {
-            return get(io[core], 0x184, 2) | queueFlags(fifo.get(core)) | (queueFlags(fifo.get(core ^ 1)) << 8);
+        if ((address & ~1) == 0x04000184) {
+            int status = get(io[core], 0x184, 2) | queueFlags(fifo.get(core)) | (queueFlags(fifo.get(core ^ 1)) << 8);
+            return size == 1 ? status >>> (8 * (address & 1)) & 255 : status;
         }
         if ((core == 0 && address == 0x04000247) || (core == 1 && address == 0x04000241)) return wramControl;
         byte[] bytes = ram(core, address);
@@ -152,12 +325,30 @@ final class DsMemory {
     }
 
     void write(int core, int address, int size, int value) {
+        if (dma && address >>> 24 < 2) return;
+        byte[] local = local(core, address);
+        if (local != null) {
+            if (local != bios[core]) put(local, address & (local.length - 1), size, value);
+            return;
+        }
+        if (address >>> 24 == 2) {
+            if (core == 0 && !dma) {
+                int flags = attributes[address >>> 12 & 4095];
+                if ((flags & 2) != 0 && dataCache.write(address, size, value, (flags & 4) != 0)) return;
+            }
+            put(main, address & 0x3fffff, size, value);
+            return;
+        }
         if (core == 1 && DsWireless.contains(address, size)) {
             wireless.write(address, size, value);
             return;
         }
         if (isSoundRegister(core, address, size)) {
             audio.write(address - 0x04000400, size, value);
+            return;
+        }
+        if (core == 1 && address >>> 24 == 6) {
+            for (int i = 0; i < size; i++) video.arm7Write(address + i, value >>> (i * 8));
             return;
         }
         if (core == 0 && isVideoMemory(address)) {
@@ -176,10 +367,14 @@ final class DsMemory {
             }
             return;
         }
-        if (address == 0x04000184 && size == 2) {
+        if ((address & ~1) == 0x04000184) {
+            int old = get(io[core], 0x184, 2);
+            if (size == 1) value = (address & 1) == 0 ? (old & 0x8400) | (value & 255) : (old & 4) | (value << 8);
+            boolean cleared = (value & 8) != 0 && !fifo.get(core).isEmpty();
             if ((value & 8) != 0) fifo.get(core).clear();
-            int error = get(io[core], 0x184, 2) & 0x4000 & ~value;
-            put(io[core], 0x184, 2, error | (value & 0x8404));
+            put(io[core], 0x184, 2, (old & 0x4000 & ~value) | (value & 0x8404));
+            if ((value & 4) != 0 && ((old & 4) == 0 || cleared) && fifo.get(core).isEmpty()) requestInterrupt(core, 17);
+            if ((value & ~old & 0x400) != 0 && !fifo.get(core ^ 1).isEmpty()) requestInterrupt(core, 18);
             return;
         }
         if (core == 0 && address == 0x04000247 && size == 1) {
@@ -197,43 +392,43 @@ final class DsMemory {
     }
 
     private static boolean isVideoMemory(int address) {
-        return (address >>> 24) == 5 || (address >>> 24) == 6;
-    }
-
-    private void touchSpi(int control, int data) {
-        if ((control & 0x8300) != 0x8200) return;
-        if ((data & 128) != 0) {
-            touchResult = switch ((data >>> 4) & 7) {
-                case 1 -> touched ? touchY : 4095;
-                case 5 -> touched ? touchX : 0;
-                default -> 0;
-            };
-            touchPhase = 1;
-            touchResponse = 0;
-        } else if (touchPhase == 1) {
-            touchResponse = touchResult >>> 5;
-            touchPhase = 2;
-        } else {
-            touchResponse = (touchResult << 3) & 255;
-            touchPhase = 0;
-        }
+        return address >>> 24 >= 5 && address >>> 24 <= 7;
     }
 
     private void writeIo(int core, int offset, int size, int value) {
         byte[] registers = io[core];
-        if (core == 0 && size == 4 && offset >= 0x480 && offset <= 0x540) {
+        if (core == 0 && size == 4 && offset >= 0x400 && offset <= 0x5c8) {
             video.geometryCommand(offset, value);
+            return;
+        }
+        if (core == 1 && offset == 0x138) {
+            serial.clockPins(value);
             return;
         }
         if (core == 1 && offset >= 0x1c0 && offset + size <= 0x1c4) {
             if (offset < 0x1c2) put(registers, offset, Math.min(size, 0x1c2 - offset), value);
             int control = get(registers, 0x1c0, 2);
-            if (offset <= 0x1c2 && offset + size > 0x1c2) touchSpi(control, value >>> ((0x1c2 - offset) * 8) & 255);
-            if ((control & 0x8800) != 0x8800) touchPhase = 0;
+            serial.select(control);
+            if (offset <= 0x1c2 && offset + size > 0x1c2) {
+                serial.transfer(control, value >>> ((0x1c2 - offset) * 8) & 255);
+                if ((control & 0xc000) == 0xc000) requestInterrupt(1, 23);
+            }
             return;
         }
+        if (offset == 0x180 || offset == 0x181) {
+            int bits = value << ((offset - 0x180) * 8);
+            byte[] other = io[core ^ 1];
+            registers[0x181] = (byte) ((bits >>> 8) & 0x4f);
+            other[0x180] = (byte) ((bits >>> 8) & 15);
+            if ((bits & 0x2000) != 0 && (other[0x181] & 64) != 0) requestInterrupt(core ^ 1, 16);
+            return;
+        }
+        if (core == 1 && offset <= 0x301 && offset + size > 0x301
+                && ((value >>> ((0x301 - offset) * 8)) & 192) == 128) halted[core] = true;
         if (offset >= 0x214 && offset + size <= 0x218) {
             put(registers, offset, size, get(registers, offset, size) & ~value);
+            if (core == 0 && (registers[0x603] & 0xc0) != 0) registers[0x216] |= 32;
+            updateIrq(core);
             return;
         }
         if (offset >= 0x1a0 && offset + size <= 0x1a4) {
@@ -242,54 +437,181 @@ final class DsMemory {
             if ((control & 0xa000) == 0xa000 && offset + size > 0x1a2 && offset <= 0x1a2) {
                 spiResponse = eeprom.transfer((value >>> ((0x1a2 - offset) * 8)) & 255);
             }
-            if ((control & 0xa040) != 0xa040) eeprom.endTransfer();
+            if ((control & 0xa000) != 0xa000 || (offset + size > 0x1a2 && (control & 64) == 0)) {
+                eeprom.endTransfer();
+            }
             return;
         }
         if (offset >= 0x100 && offset < 0x110) {
+            flushTimers();
             int timer = (offset - 0x100) >>> 2;
             int base = 0x100 + timer * 4;
             int previous = get(registers, base + 2, 2);
             put(registers, offset, size, value);
+            int mask = 1 << (timer + core * 4);
+            if ((get(registers, base + 2, 2) & 128) != 0) timers |= mask;
+            else timers &= ~mask;
             if ((previous & 0x80) == 0 && (get(registers, base + 2, 2) & 0x80) != 0) {
                 timerCount[core][timer] = get(registers, base, 2);
                 timerDivider[core][timer] = 0;
             }
+            scheduleTimers();
             return;
         }
         put(registers, offset, size, value);
+        if (offset <= 0x133 && offset + size > 0x132) checkKeys(core);
+        if (core == 0 && offset >= 0x280 && offset < 0x2c0) calculate(offset);
+        if (core == 0 && offset >= 0x240 && offset <= 0x249) {
+            video.mapBanks();
+            io[1][0x240] = (byte) (((registers[0x242] & 135) == 130 ? 1 : 0)
+                    | ((registers[0x243] & 135) == 130 ? 2 : 0));
+        }
+        if (core == 0 && offset == 0x304) registers[0x304] |= 1;
+        if (core == 0 && offset >= 0x600 && offset + size == 0x604 && (registers[0x603] & 0xc0) != 0) requestInterrupt(0, 21);
+        if (offset >= 0x210 && offset < 0x214) updateIrq(core);
+        if (core == 0 && offset <= 0x247 && offset + size > 0x247) wramControl = registers[0x247] & 3;
+        if (offset >= 0x204 && offset < 0x206 && core == 0) io[1][0x205] = registers[0x205];
         if (offset >= 0xb0 && offset < 0xe0) {
             int channel = (offset - 0xb0) / 12;
             int base = 0xb0 + channel * 12;
-            if (offset + size == base + 12) immediateDma(core, channel, base);
+            if (offset + size == base + 12) {
+                transferDma(core, channel, base, 0);
+                if (core == 0) transferDma(0, channel, base, 7);
+            }
         }
         if (offset >= 0x1a4 && offset + size == 0x1a8) startCard(core);
     }
 
-    void tick(int core) {
+    private long readLong(int offset) {
+        return Integer.toUnsignedLong(get(io[0], offset, 4)) | ((long) get(io[0], offset + 4, 4) << 32);
+    }
+
+    private void calculate(int offset) {
+        if (offset >= 0x2b0) {
+            long argument = readLong(0x2b8);
+            if ((io[0][0x2b0] & 1) == 0) argument &= 0xffffffffL;
+            long root = (long) Math.sqrt(argument >= 0 ? argument : (double) (argument >>> 1) * 2);
+            if (root == 0x100000000L || Long.compareUnsigned(root * root, argument) > 0) root--;
+            put(io[0], 0x2b4, 4, (int) root);
+            return;
+        }
+        int mode = io[0][0x280] & 3;
+        long a = readLong(0x290), b = readLong(0x298);
+        io[0][0x281] = (byte) (b == 0 ? 64 : 0);
+        if (mode == 0) a = (int) a;
+        if (mode < 2) b = (int) b;
+        long quotient = b == 0 ? (a < 0 ? 1 : -1) : a / b;
+        if (mode == 0 && b == 0) quotient ^= 0xffffffff00000000L;
+        long remainder = b == 0 ? a : a % b;
+        put(io[0], 0x2a0, 4, (int) quotient);
+        put(io[0], 0x2a4, 4, (int) (quotient >> 32));
+        put(io[0], 0x2a8, 4, (int) remainder);
+        put(io[0], 0x2ac, 4, (int) (remainder >> 32));
+    }
+
+    int cacheStalls() {
+        int cycles = codeCache.stalls + dataCache.stalls;
+        codeCache.stalls = dataCache.stalls = 0;
+        return cycles;
+    }
+
+    void clock() { advance(1); }
+
+    // While both cores wait for an IRQ, skip only up to the first timer or display event.
+    int idle(int remaining) {
+        int count = Math.min(remaining, (dot < 1536 ? 1536 : 2130) - dot);
+        count = Math.min(count, deadline - elapsed);
+        advance(count);
+        return count;
+    }
+
+    // Account for elapsed time lazily up to a timer access or the next overflow.
+    private void flushTimers() {
+        if (elapsed == 0) return;
+        if ((timers & 15) != 0) tick(0, elapsed);
+        if ((timers & 240) != 0) tick(1, elapsed);
+        elapsed = 0;
+        scheduleTimers();
+    }
+
+    private void scheduleTimers() {
+        deadline = Integer.MAX_VALUE;
+        for (int mask = timers; mask != 0; mask &= mask - 1) {
+            int index = Integer.numberOfTrailingZeros(mask);
+            int core = index >> 2, timer = index & 3;
+            int control = io[core][0x102 + timer * 4];
+            if (timer > 0 && (control & 4) != 0) continue;
+            int clocks = ((65536 - timerCount[core][timer]) << PRESCALE[control & 3]) - timerDivider[core][timer];
+            deadline = Math.min(deadline, Math.max(1, clocks));
+        }
+    }
+
+    private static final int[] PRESCALE = {0, 6, 8, 10};
+
+    private void advance(int clocks) {
+        if (timers != 0) {
+            elapsed += clocks;
+            if (elapsed >= deadline) flushTimers();
+        }
+        dot += clocks;
+        if (dot == 1536) {
+            for (int i = 0; i < 2; i++) {
+                io[i][4] |= 2;
+                if ((io[i][4] & 16) != 0) requestInterrupt(i, 1);
+            }
+            if (line < 192) triggerDma(0, 2);
+        } else if (dot == 2130) {
+            dot = 0;
+            line = (line + 1) % 263;
+            for (int i = 0; i < 2; i++) {
+                byte[] regs = io[i];
+                put(regs, 6, 2, line);
+                int status = get(regs, 4, 2) & ~7;
+                if (line >= 192 && line < 262) status |= 1;
+                if (line == ((status >>> 8) | ((status & 128) << 1))) status |= 4;
+                put(regs, 4, 2, status);
+                if ((status & 36) == 36) requestInterrupt(i, 2);
+                if (line == 192) {
+                    if ((status & 8) != 0) requestInterrupt(i, 0);
+                    triggerDma(i, 1);
+                }
+            }
+        }
+        if ((io[0][0x133] & 64) != 0) checkKeys(0);
+        if ((io[1][0x133] & 64) != 0) checkKeys(1);
+    }
+
+    private void checkKeys(int core) {
         int keyControl = get(io[core], 0x132, 2);
         int selected = keyControl & 0x3ff;
-        int pressed = selected & ~keypad();
+        int pressed = selected == 0 ? 0 : selected & ~keypad();
         boolean match = (keyControl & 0x4000) != 0 && selected != 0
                 && ((keyControl & 0x8000) != 0 ? pressed == selected : pressed != 0);
         if (match && !keypadMatch[core]) requestInterrupt(core, 12);
         keypadMatch[core] = match;
+    }
+
+    private void tick(int core, int clocks) {
         boolean overflow = false;
-        for (int timer = 0; timer < 4; timer++) {
+        int active = timers >>> (core * 4) & 15;
+        int previous = -1;
+        for (; active != 0; active &= active - 1) {
+            int timer = Integer.numberOfTrailingZeros(active);
             int offset = 0x100 + timer * 4;
-            int control = get(io[core], offset + 2, 2);
-            boolean chained = timer > 0 && (control & 4) != 0;
-            int divider = switch (control & 3) {
-                case 0 -> 1;
-                case 1 -> 64;
-                case 2 -> 256;
-                default -> 1024;
-            };
-            boolean increment = (control & 0x80) != 0
-                    && (chained ? overflow : ++timerDivider[core][timer] >= divider);
+            int control = io[core][offset + 2];
+            int increments;
+            if (timer > 0 && (control & 4) != 0) {
+                increments = overflow && previous + 1 == timer ? 1 : 0;
+            } else {
+                int shift = PRESCALE[control & 3];
+                int total = timerDivider[core][timer] + clocks;
+                timerDivider[core][timer] = total & ((1 << shift) - 1);
+                increments = total >>> shift;
+            }
+            previous = timer;
             overflow = false;
-            if (!increment) continue;
-            timerDivider[core][timer] = 0;
-            if (++timerCount[core][timer] == 0x10000) {
+            timerCount[core][timer] += increments;
+            if (timerCount[core][timer] >= 65536) {
                 overflow = true;
                 timerCount[core][timer] = get(io[core], offset, 2);
                 if ((control & 0x40) != 0) requestInterrupt(core, 3 + timer);
@@ -297,12 +619,15 @@ final class DsMemory {
         }
     }
 
-    private void immediateDma(int core, int channel, int base) {
+    private void triggerDma(int core, int event) {
+        for (int i = 0; i < 4; i++) transferDma(core, i, 0xb0 + 12 * i, event);
+    }
+
+    private void transferDma(int core, int channel, int base, int event) {
         byte[] registers = io[core];
         int control = get(registers, base + 8, 4);
         if (control >= 0) return;
-        int timingMask = core == 0 ? 0x38000000 : 0x30000000;
-        if ((control & timingMask) != 0) return;
+        if (dma || (core == 0 ? control >>> 27 & 7 : control >>> 28 & 3) != event) return;
         int size = (control & 0x04000000) != 0 ? 4 : 2;
         int source = get(registers, base, 4) & -size;
         int destination = get(registers, base + 4, 4) & -size;
@@ -312,10 +637,20 @@ final class DsMemory {
         put(registers, base + 8, 4, control & 0x7fffffff);
         int limit = core == 0 ? 0x200000 : channel == 3 ? 0x10000 : 0x4000;
         int count = ((control - 1) & (limit - 1)) + 1;
-        for (int i = 0; i < count; i++) {
-            write(core, destination, size, read(core, source, size));
-            source += dmaStride(sourceMode, size);
-            destination += dmaStride(destinationMode, size);
+        dma = true;
+        try {
+            for (int i = 0; i < count; i++) {
+                write(core, destination, size, read(core, source, size));
+                source += dmaStride(sourceMode, size);
+                destination += dmaStride(destinationMode, size);
+            }
+        } finally {
+            dma = false;
+        }
+        if (event != 0 && (control & 0x02000000) != 0) {
+            put(registers, base, 4, source);
+            if (destinationMode != 3) put(registers, base + 4, 4, destination);
+            put(registers, base + 8, 4, control);
         }
         if ((control & 0x40000000) != 0) requestInterrupt(core, 8 + channel);
     }
@@ -329,13 +664,14 @@ final class DsMemory {
         int control = get(registers, 0x1a4, 4);
         if (control >= 0) return;
         int command = registers[0x1a8] & 255;
-        if (command != 0 && command != 0xb7) {
+        if (command != 0 && command != 0xb7 && command != 0xb8 && command != 0x90 && command != 0x9f) {
             throw new UnsupportedOperationException(String.format("Comando do cartão DS ainda indisponível: %02x", command));
         }
         cardOffset[core] = command == 0 ? 0 : Integer.reverseBytes(get(registers, 0x1a9, 4));
         int block = (control >>> 24) & 7;
         cardRemaining[core] = block == 0 ? 0 : block == 7 ? 4 : 0x100 << block;
         put(registers, 0x1a4, 4, cardRemaining[core] == 0 ? control & 0x7f7fffff : control | 0x00800000);
+        if (cardRemaining[core] > 0) triggerDma(core, core == 0 ? 5 : 2);
     }
 
     private int readCard(int core) {
@@ -351,11 +687,16 @@ final class DsMemory {
             put(registers, 0x1a4, 4, get(registers, 0x1a4, 4) & 0x7f7fffff);
             if ((get(registers, 0x1a0, 2) & 0x4000) != 0) requestInterrupt(core, 19);
         }
-        return result;
+        return switch (registers[0x1a8] & 255) {
+            case 0xb8, 0x90 -> chipId();
+            case 0x9f -> -1;
+            default -> result;
+        };
     }
 
     private void requestInterrupt(int core, int bit) {
         put(io[core], 0x214, 4, get(io[core], 0x214, 4) | (1 << bit));
+        updateIrq(core);
     }
 
     private byte[] ram(int core, int address) {
@@ -379,13 +720,20 @@ final class DsMemory {
         put(io[core], 0x184, 2, get(io[core], 0x184, 2) | 0x4000);
     }
 
-    private static int get(byte[] bytes, int offset, int size) {
+    static int get(byte[] bytes, int offset, int size) {
+        if (offset >= 0 && offset <= bytes.length - size) {
+            int low = bytes[offset] & 255;
+            if (size == 1) return low;
+            low |= (bytes[offset + 1] & 255) << 8;
+            if (size == 2) return low;
+            if (size == 4) return low | (bytes[offset + 2] & 255) << 16 | bytes[offset + 3] << 24;
+        }
         int value = 0;
         for (int i = 0; i < size; i++) value |= (bytes[(offset + i) & (bytes.length - 1)] & 255) << (i * 8);
         return value;
     }
 
-    private static void put(byte[] bytes, int offset, int size, int value) {
+    static void put(byte[] bytes, int offset, int size, int value) {
         for (int i = 0; i < size; i++) bytes[(offset + i) & (bytes.length - 1)] = (byte) (value >>> (i * 8));
     }
 

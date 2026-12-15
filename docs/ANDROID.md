@@ -48,16 +48,26 @@ Os dois builds reutilizam as revisões nativas fixadas e conferem o SHA-256. Par
 
 ## Como usar
 
-1. Instale o APK, abra o TouEmu e toque em **Abrir ROM**. Selecione um cartucho próprio `.gba`, `.gb`, `.gbc`, `.nes`, `.nds`, `.z64`, `.n64`, `.v64` ou um ZIP. Se o ZIP tiver várias ROMs, escolha uma na lista. A cópia temporária fica no cache privado e é removida depois da leitura. O limite é de 128 MiB para o arquivo selecionado e de 64 MiB para a ROM descompactada de um ZIP.
-2. Teste o direcional e os botões A, B, L, R, Start e Select na tela. Para usar um controle, pareie-o nas configurações do Android e teste o direcional, o analógico esquerdo e os botões padrão do sistema. O controle alimenta a primeira porta do console.
+1. Instale o APK, abra o TouEmu e toque em **Abrir ROM**. Selecione um [cartucho compatível](FORMATOS.md#cartuchos-aceitos) ou um ZIP. Arquivos `.bin` e `.rom` precisam de cabeçalho reconhecido. Se o ZIP tiver várias ROMs, escolha uma na lista. A cópia temporária fica no cache privado e é removida depois da leitura. O limite é de 128 MiB para o arquivo selecionado e de 64 MiB para a ROM descompactada de um ZIP.
+2. Teste os botões na tela. Eles mudam conforme o console selecionado. Para usar um controle, pareie-o nas configurações do Android e teste o direcional, o analógico esquerdo e os botões padrão do sistema. O controle alimenta a primeira porta do console.
 3. Gire o aparelho durante o jogo. Abra outro aplicativo e volte ao TouEmu para conferir a pausa e a retomada. Troque de console e confirme a imagem e o áudio.
 
-O aplicativo oferece emulação individual. A interface desktop concentra a configuração de BIOS, os estados salvos, as trapaças, a biblioteca, os temas e o multiplayer.
+O aplicativo oferece emulação individual. A configuração de BIOS, a biblioteca, os temas, as trapaças, a captura e o multiplayer local de DS e N64 ficam no desktop. Os dois consoles ainda carecem de estados salvos, rebobinagem e netplay em todas as plataformas.
 
 ## Nintendo DS e Nintendo 64 no celular
 
+Após escolher uma ROM, a prévia inicia automaticamente. A barra superior identifica o console, o modo de inicialização e o nome do cartucho. O Android usa os mesmos [formatos de ROM e ZIP](FORMATOS.md#cartuchos-aceitos) do desktop. Não é necessário instalar um pacote de BIOS.
+
 - **DS** usa inicialização direta. Com as telas empilhadas, toque ou arraste o dedo na tela inferior. Ao girar o aparelho e deixar a área de vídeo mais larga que alta, a tela sensível ao toque fica à direita. A tela superior e as faixas pretas ignoram o toque. Os botões virtuais incluem X e Y.
 - **N64** usa inicialização HLE. Arraste o analógico à esquerda e solte para centralizar. Há direcional, A, B, L, R, Z, Start e quatro botões C. Em um controle físico compatível, o analógico esquerdo movimenta o jogador, o direito aciona os botões C e o gatilho esquerdo aciona Z.
-- **Saves de bateria** ficam na pasta privada do aplicativo, em `files/saves/NDS` ou `files/saves/N64`, por hash da ROM. O app grava alterações ao pausar, trocar de jogo ou fechar a sessão e recupera o save ao abrir o mesmo cartucho.
+- **Saves de bateria** ficam na pasta privada do aplicativo, em `files/saves/NDS` ou `files/saves/N64`, por hash da ROM. O app grava alterações ao pausar, trocar de jogo ou fechar a sessão e recupera o save ao abrir o mesmo cartucho. O formato segue o [save de bateria do desktop](FORMATOS.md#saves-de-ds-e-n64). No celular, só a primeira porta está ativa e não há seletor de acessórios do N64.
 
-**Desempenho e compatibilidade são experimentais.** A prévia executa lotes de 256 passos com meta de 30 atualizações por segundo. Essa frequência não representa a velocidade do console original. A CPU e a renderização por software podem causar lentidão e falhas no áudio. Cartuchos grandes podem exceder a memória do aplicativo mesmo abaixo do limite de arquivo. Os testes usaram cartuchos sintéticos em Android 13 virtual x86-64. Desempenho em aparelhos ARM, controles físicos e compatibilidade com jogos comerciais ainda precisam de validação. [Testes da fase 7](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-7)
+**Desempenho e compatibilidade são experimentais.** A prévia tem meta de 30 atualizações por segundo. O N64 com entrada direta na RAM usa lotes limitados por tempo. O DS e os demais cartuchos de N64 mantêm 256 passos por atualização. A CPU e a renderização por software podem causar lentidão e falhas no áudio. Cartuchos grandes podem exceder a memória do aplicativo mesmo abaixo do limite de arquivo. Os testes anteriores usaram cartuchos sintéticos em Android 13 virtual x86-64. A nova inicialização precisa de validação em aparelho real. [Testes da fase 7](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-7)
+
+### Como conferir a prévia no celular
+
+1. Com um cartucho de teste de DS que leia o toque, pressione a tela inferior e solte. Gire o aparelho, repita na tela da direita e confirme que a tela da esquerda ignora o toque.
+2. Abra um cartucho de N64 que leia a porta 1, inclusive a partir de um ZIP. Mova o analógico em diagonal, solte e confira se volta ao centro. Teste A, Z e os quatro botões C.
+3. Em um cartucho que use um tipo de save compatível, salve pelo próprio jogo, troque de aplicativo e volte. Reabra a mesma ROM e confira o progresso.
+
+Se aparecer **Memória insuficiente para a prévia deste cartucho**, tente uma ROM de teste menor. Compactar a mesma ROM não reduz a memória usada após a leitura. Se a execução parar com uma mensagem de instrução, registre a mensagem completa, o modelo do aparelho, a versão do Android, a versão do TouEmu e o formato da ROM. [Cobertura e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-8)

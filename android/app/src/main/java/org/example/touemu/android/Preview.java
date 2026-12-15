@@ -44,10 +44,11 @@ final class Preview {
             ds.setLayout(horizontal ? NdsConsole.Layout.HORIZONTAL : NdsConsole.Layout.VERTICAL, false);
             if (stylus == null) ds.setTouch(0, 0, false);
             else ds.setTouch(stylus.x(), stylus.y(), true);
+            for (int i = 0; i < STEPS; i++) ds.step();
         } else if (console instanceof N64Console n64) {
             n64.port(1).setStick(stick.x(), stick.y());
+            n64.advancePreview(false);
         }
-        for (int i = 0; i < STEPS; i++) console.step();
         audioRemainder += console.audio().sampleRate();
         console.audio().advance(audioRemainder / RATE);
         audioRemainder %= RATE;

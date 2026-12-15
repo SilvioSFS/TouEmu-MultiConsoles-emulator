@@ -22,6 +22,20 @@ class ConsoleAudioTest {
     Path temporary;
 
     @Test
+    void nativeCoresExecuteAlternativeFileNamesAfterHeaderDetection() throws IOException {
+        var gba = RomLoader.load(Files.write(temporary.resolve("audio.agb"), AudioTestCartridges.gba()));
+        var gb = RomLoader.load(Files.write(temporary.resolve("audio.rom"), AudioTestCartridges.gbc()));
+        var nes = RomLoader.load(Files.write(temporary.resolve("audio.bin"), AudioTestCartridges.nes()));
+        try (var advance = new GbaConsole(gba, temporary.resolve("missing-gba.bin"));
+             var color = new GbcConsole(gb, temporary.resolve("missing-gbc.bin"));
+             var home = new NesConsole(nes)) {
+            for (Console console : java.util.List.of(advance, color, home)) {
+                assertTrue(readFrames(console, new short[4097], 25).peak() > 16, console.type().name());
+            }
+        }
+    }
+
+    @Test
     void gbaProducesBothDirectSoundChannelsAndFourPsgChannels() throws IOException {
         Path cartridge = Files.write(temporary.resolve("audio.gba"), AudioTestCartridges.gba());
         try (Console console = new GbaConsole(RomLoader.load(cartridge), temporary.resolve("missing-gba.bin"))) {

@@ -6,9 +6,14 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DesktopFiles.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DesktopSettings.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DisplayPanel.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DsBiosArchive.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DsTouch.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/EmulationLoop.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/EmulationSpeed.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/ExperimentalCheats.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/ExperimentalControls.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/ExperimentalVideoDialog.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/GameFiles.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/GameLibrary.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/GamepadBackend.java

@@ -57,6 +57,7 @@ final class DisplayPanel extends JPanel {
     private int scale = 2;
     private boolean integerScale = true;
     private boolean fullscreen;
+    private boolean n64Widescreen;
     private Filter filter = Filter.PIXEL;
     private Aspect aspect = Aspect.NATIVE;
     private Palette palette = Palette.ORIGINAL;
@@ -175,7 +176,14 @@ final class DisplayPanel extends JPanel {
                 (getHeight() - frame.height) / 2 + TOP + index / columns() * (height + HINGE), width, height);
     }
 
+    void setN64Widescreen(boolean enabled) {
+        n64Widescreen = enabled;
+        revalidate();
+        repaint();
+    }
+
     private double baseWidth() {
+        if (consoleType == ConsoleType.N64 && n64Widescreen) return image.getHeight() * 16.0 / 9;
         // Each DS screen already has a 4:3 aspect ratio.
         return aspect == Aspect.FOUR_THREE && consoleType != ConsoleType.NDS
                 ? image.getHeight() * 4.0 / 3 : image.getWidth();
@@ -214,12 +222,14 @@ final class DisplayPanel extends JPanel {
 
     private Dimension fittedFrame() {
         Dimension frame = getPreferredSize();
-        if (image == null || (!fullscreen && integerScale)) {
+        boolean canShrink = consoleType == ConsoleType.NDS || consoleType == ConsoleType.N64;
+        boolean fits = frame.width <= getWidth() && frame.height <= getHeight();
+        if (image == null || (!fullscreen && integerScale && (!canShrink || fits))) {
             return frame;
         }
         int availableWidth = Math.max(1, getWidth() - horizontalTrim());
         int availableHeight = Math.max(1, getHeight() - verticalTrim());
-        if (aspect == Aspect.STRETCH && !integerScale) {
+        if (aspect == Aspect.STRETCH && !integerScale && !(consoleType == ConsoleType.N64 && n64Widescreen)) {
             return new Dimension(availableWidth + horizontalTrim(), availableHeight + verticalTrim());
         }
         double baseWidth = baseWidth();

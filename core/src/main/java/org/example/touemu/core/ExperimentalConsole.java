@@ -36,10 +36,11 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
     @Override public final boolean supportsSnapshots() { return false; }
     @Override public final byte[] captureState() { throw unavailable(); }
     @Override public final void restoreState(byte[] snapshot) { throw unavailable(); }
-    @Override public final void runFrame() { throw unavailable(); }
+    @Override public void runFrame() { throw unavailable(); }
     public abstract byte[] batteryData();
     public abstract void restoreBatteryData(byte[] data);
     protected abstract int batterySize();
+    protected boolean validBatterySize(int size) { return size == batterySize(); }
 
     @Override
     public final Optional<byte[]> load() throws IOException {
@@ -88,7 +89,7 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
     }
 
     private void checkBatterySize(byte[] data) throws IOException {
-        if (data.length != batterySize()) throw new IOException("Tamanho inválido para o save de " + type() + ".");
+        if (!validBatterySize(data.length)) throw new IOException("Tamanho inválido para o save de " + type() + ".");
     }
 
     private UnsupportedOperationException unavailable() {

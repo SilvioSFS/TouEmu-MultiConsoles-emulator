@@ -5,18 +5,19 @@ import org.example.touemu.core.ExperimentalAudio;
 import java.util.ArrayDeque;
 import java.util.List;
 
-/** NTSC Audio Interface with two DMA slots and stereo PCM16 from RDRAM. */
+/** Audio Interface with two DMA slots and stereo PCM16 from RDRAM. */
 final class N64Audio extends ExperimentalAudio {
-    private static final int DAC_CLOCK = 48_681_812;
+    private final int dacClock;
     private final byte[] ram;
     private final Runnable completed;
     private final ArrayDeque<Dma> queue = new ArrayDeque<>(2);
     private int address, control, rate, bitrate, position;
     private long phase;
 
-    N64Audio(byte[] ram, Runnable completed) {
+    N64Audio(byte[] ram, Runnable completed, int tv) {
         super(List.of(Track.N64_AI));
         this.ram = ram;
+        dacClock = tv == 0 ? 49_656_530 : tv == 2 ? 48_628_316 : 48_681_812;
         this.completed = completed;
     }
 
@@ -63,7 +64,7 @@ final class N64Audio extends ExperimentalAudio {
         int stereo = ((ram[offset] & 255) << 24) | ((ram[offset + 1] & 255) << 16)
                 | ((ram[offset + 2] & 255) << 8) | (ram[offset + 3] & 255);
         long divider = (long) (rate + 1) * sampleRate();
-        phase += DAC_CLOCK;
+        phase += dacClock;
         while (phase >= divider && !queue.isEmpty()) {
             phase -= divider;
             position += 4;

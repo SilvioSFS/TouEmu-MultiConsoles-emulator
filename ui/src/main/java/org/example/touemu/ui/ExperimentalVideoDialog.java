@@ -3,6 +3,7 @@ package org.example.touemu.ui;
 import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.RomLoader;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.n64.N64Console;
 import org.example.touemu.nds.NdsConsole;
 
 import javax.swing.BorderFactory;
@@ -70,7 +71,7 @@ final class ExperimentalVideoDialog extends JDialog {
     private List<ExperimentalCheats> cheats = List.of();
     private byte[] previousBattery;
     private boolean batteryReadable;
-    private int instructions;
+    private long instructions;
 
     ExperimentalVideoDialog(Frame owner, ExperimentalConsole console, DesktopSettings settings,
                             RetroTheme theme, String inspection, InputController input, GameFiles gameFiles) {
@@ -109,7 +110,16 @@ final class ExperimentalVideoDialog extends JDialog {
         details.setBackground(theme.color(DESK));
         details.setForeground(theme.text(INK, DESK));
         details.setBorder(BorderFactory.createEmptyBorder(10, 14, 10, 14));
-        add(details, BorderLayout.NORTH);
+        if (console instanceof NdsConsole) {
+            int screenHeight = owner.getGraphicsConfiguration().getBounds().height;
+            details.setRows(screenHeight <= 768 ? 4 : 6);
+            details.setCaretPosition(0);
+            var report = new JScrollPane(details);
+            report.setBorder(null);
+            add(report, BorderLayout.NORTH);
+        } else {
+            add(details, BorderLayout.NORTH);
+        }
         displays.setBackground(theme.color(DESK));
         displays.setBorder(BorderFactory.createEmptyBorder(0, 12, 12, 12));
         displays.add(display);
@@ -185,7 +195,7 @@ final class ExperimentalVideoDialog extends JDialog {
     private void connectPeer(NdsConsole ds) {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("Abrir cartucho do segundo DS");
-        chooser.setFileFilter(new FileNameExtensionFilter("Nintendo DS (.nds)", "nds"));
+        chooser.setFileFilter(new FileNameExtensionFilter("Nintendo DS (.nds, .srl, .bin, .rom)", "nds", "srl", "bin", "rom"));
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         try {
             var image = RomLoader.load(chooser.getSelectedFile().toPath());
@@ -443,11 +453,15 @@ final class ExperimentalVideoDialog extends JDialog {
     private void advance() {
         try {
             for (ExperimentalCheats cheat : cheats) cheat.apply(console);
-            int steps = timer.isRunning() && controls.fast() ? STEPS_PER_UPDATE * 2 : STEPS_PER_UPDATE;
-            for (int i = 0; i < steps; i++) {
-                console.step();
-                if (peer != null) peer.step();
-                instructions++;
+            if (timer.isRunning() && console instanceof N64Console n64) {
+                instructions += n64.advancePreview(controls.fast());
+            } else {
+                int steps = timer.isRunning() && controls.fast() ? STEPS_PER_UPDATE * 2 : STEPS_PER_UPDATE;
+                for (int i = 0; i < steps; i++) {
+                    console.step();
+                    if (peer != null) peer.step();
+                    instructions++;
+                }
             }
             if (timer.isRunning()) {
                 renderAudio();

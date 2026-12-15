@@ -1,6 +1,6 @@
 # TouEmu
 
-TouEmu é um emulador em Java para Linux, Windows e Android. A interface desktop em Swing usa um tema retrô e oferece uma moldura para cada console. As duas interfaces aceitam cartuchos soltos ou em ZIP. GBA e GB/GBC usam o núcleo nativo mGBA, e NES usa o binjnes.
+TouEmu é um emulador em Java para Linux, Windows e Android. A interface desktop em Swing usa um tema retrô e oferece uma moldura para cada console. As duas interfaces aceitam cartuchos soltos ou em ZIP. GBA e GB/GBC usam o núcleo nativo mGBA, e NES usa o binjnes. O Nintendo DS e o Nintendo 64 têm núcleos experimentais próprios em Java.
 
 ## Baixar e instalar
 
@@ -32,17 +32,30 @@ sudo apt install ./TouEmu-0.1.0-linux-amd64.deb
 
 | Console | Cartuchos aceitos, inclusive dentro de ZIP | Estado atual |
 | --- | --- | --- |
-| Game Boy Advance | `.gba` | Executa com BIOS ou inicialização direta |
-| Game Boy / Game Boy Color | `.gb`, `.gbc` | Executa com boot ROM ou inicialização direta |
-| NES | `.nes` com cabeçalho iNES ou NES 2.0 | Executa cartuchos aceitos pelo binjnes. A cobertura de mapeadores ainda é parcial |
-| Nintendo DS | `.nds` | Prévia experimental com duas telas e toque por mouse no desktop ou pelo dedo no Android |
-| Nintendo 64 | `.z64`, `.n64`, `.v64` | Prévia experimental com analógico e botões C e Z, inclusive virtuais no Android |
+| Game Boy Advance | `.gba`, `.agb` | Executa com BIOS ou inicialização direta |
+| Game Boy / Game Boy Color | `.gb`, `.gbc`, `.dmg`, `.cgb`, `.sgb` | Executa com boot ROM ou inicialização direta |
+| NES | `.nes`, `.ines` com cabeçalho iNES ou NES 2.0 | Executa cartuchos aceitos pelo binjnes. A cobertura de mapeadores ainda é parcial |
+| Nintendo DS | `.nds`, `.srl` | Execução experimental na janela principal com duas telas e mouse no desktop. Prévia por toque no Android |
+| Nintendo 64 | `.z64`, `.n64`, `.v64`, `.u64` | Execução experimental na janela principal, quatro portas e prévia com controles virtuais no Android |
 
-As prévias de DS e N64 entram na biblioteca do desktop e foram testadas com cartuchos sintéticos. A compatibilidade com jogos comerciais e o desempenho em celulares ainda precisam de validação. [Controles e limites no Android](docs/ANDROID.md#nintendo-ds-e-nintendo-64-no-celular)
+Também é possível abrir `.bin` e `.rom` com cabeçalho válido de cartucho. O TouEmu [identifica o formato e ajusta a ordem dos bytes](docs/FORMATOS.md#cartuchos-aceitos) em memória, sem alterar o arquivo original.
 
 ![Tela inicial do TouEmu com o logo e os consoles disponíveis](docs/tela-inicial.png)
 
 **Os instaladores e o JAR são gerados sem ROMs de jogos e sem arquivos de BIOS.** Use seus próprios cartuchos e BIOS. O histórico deste checkout ainda contém arquivos de BIOS rastreados pelo Git. Consulte o [estado do projeto](docs/ESTADO-DO-PROJETO.md) antes de preparar uma publicação.
+
+## Como testar DS e N64
+
+**O suporte é experimental.** Uma ROM com cabeçalho válido pode parar em uma instrução ainda sem suporte ou ficar sem imagem. No N64, a inicialização direta de cartuchos reconhecidos pode levar alguns segundos até o primeiro quadro visível. A PIF ROM é opcional. [Resultados e limites da execução](docs/ESTADO-DO-PROJETO.md#marco-3--nintendo-64-na-janela-principal)
+
+**No desktop**, abra **Arquivo → Abrir ROM…** e escolha o cartucho. DS e N64 iniciam na janela principal. Use **Emulação → Pausar** e **Executar** para retomar. Consulte **Arquivo → BIOS → Verificar BIOS do DS…** se precisar do diagnóstico. [Testes e limites do DS](docs/ESTADO-DO-PROJETO.md#marco-2--nintendo-ds-na-janela-principal)
+
+- **DS** — Use as setas, Z para A e X para B. Clique ou arraste na tela inferior. Em **Tela → Telas do DS**, escolha a disposição. No modo horizontal, o toque fica à direita. Em **Uma tela**, marque **Inverter telas** para usar o toque.
+- **N64** — Pressione Enter para Start, Z para A e X para B. Use W/A/S/D para o analógico, Shift para o gatilho Z e T/F/G/H para os botões C. Em **Tela → Nintendo 64**, comece com 320 × 240 para melhor desempenho. O modo 640 × 480 exige mais processamento. A opção 16:9 estica a imagem. [Teclas e gamepads dos dois consoles](docs/ENTRADA.md#controles-de-ds-e-n64)
+
+**No Android**, toque em **Abrir ROM**. A prévia começa automaticamente. Gire o aparelho para mudar a posição das telas do DS ou use o analógico virtual do N64. [Controles e limites no Android](docs/ANDROID.md#nintendo-ds-e-nintendo-64-no-celular)
+
+DS e N64 gravam [saves de bateria por cartucho](docs/FORMATOS.md#saves-de-ds-e-n64) automaticamente. Para usar EEPROM ou FlashRAM em vez da SRAM padrão, escolha **Preferências → Memória de novos cartuchos do N64** antes de abrir o jogo pela primeira vez. Para avançar 256 instruções por vez, ative o modo desenvolvedor do console em **Preferências** antes de abrir a ROM. Na prévia, **Sessão** oferece gravação manual, trapaças e multiplayer local. Estados salvos, rebobinagem e netplay ainda estão indisponíveis para DS e N64.
 
 ## Compilar e executar
 
@@ -63,7 +76,7 @@ Para gerar o instalador no sistema de destino, use `mvn -Pinstaller clean verify
 
 Em **Arquivo → BIOS**, use **Selecionar BIOS do GBA…** ou **Selecionar boot ROM do GBC…**. O TouEmu grava cada caminho em `~/.emulador/config.properties`. O binário de GBA deve ter 16.384 bytes e o de GBC, 2.304 bytes. Se o arquivo estiver ausente ou for inválido, o rodapé informa a causa e o console usa a inicialização direta. O NES dispensa BIOS.
 
-Consulte [BIOS](docs/BIOS.md) para nomes, ordem de busca, seleção de ZIPs e mensagens exatas.
+No desktop, DS e N64 usam por padrão uma única pasta externa `BIOS/` na raiz do projeto ou da instalação. Para trocar a pasta de um console, use **Arquivo → BIOS**. O DS aceita os três arquivos soltos ou lê diretamente `Nintendo DS Bios and Firmware.rar`. Cartuchos com área segura cifrada precisam da BIOS ARM7. O N64 inicia por software (HLE) e a PIF ROM é opcional. O pacote `Z64 BIOS.7z` é do acessório Z64. [Locais, nomes e tamanhos](docs/BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64)
 
 ## Abrir jogos e ajustar a imagem
 
@@ -73,15 +86,15 @@ Abra **Arquivo → Abrir ROM…** (`Ctrl+O`). Um ZIP com uma única ROM compatí
 java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar "/caminho/Meu jogo.zip"
 ```
 
-O rodapé mostra o console, o nome da ROM, os FPS quando há emulação em execução e o estado da BIOS. Em **Arquivo → Biblioteca…**, busque por nome ou console, marque seus favoritos e veja o tempo jogado. **Arquivo → Recentes** reabre os últimos oito jogos, inclusive entradas de ZIP.
+Em **Arquivo → Biblioteca…**, busque por nome ou console, marque seus favoritos e veja o tempo jogado. **Arquivo → Recentes** reabre os últimos oito jogos, inclusive entradas de ZIP. Ao fechar a prévia de DS ou N64, a biblioteca soma o tempo em execução do cartucho principal. [Formatos, limites e leitura de arquivos](docs/FORMATOS.md)
 
-Em **Tela**, escolha escala de 1× a 6×, proporção, escala inteira e tela cheia. Use os filtros **Pixel perfeito**, **Suavizado**, **Scanlines**, **Grade de LCD** ou **CRT**. O GB/GBC também oferece paletas de apresentação. Pelo mesmo menu, capture uma imagem PNG ou grave vídeo AVI ou áudio WAV. [Formatos de captura](docs/FORMATOS.md#captura-e-gravação)
+Na janela principal, o rodapé mostra o console, a ROM, os FPS e eventuais avisos de BIOS. Em **Tela**, escolha escala de 1× a 6×, proporção, escala inteira e tela cheia. Use os filtros **Pixel perfeito**, **Suavizado**, **Scanlines**, **Grade de LCD** ou **CRT**. O GB/GBC também oferece paletas de apresentação. As prévias de DS e N64 usam o filtro, a escala e a proporção escolhidos antes da abertura. [Formatos de captura](docs/FORMATOS.md#captura-e-gravação)
 
 ## Estados, códigos e preferências
 
-Use **Emulação → Estados salvos…** para gravar e carregar cinco slots por jogo, com miniatura e data. Em **Preferências**, ative o **Estado automático** para retomar ao reabrir a ROM. O mesmo menu oferece **Pausar ao perder o foco** e permite escolher português ou inglês. O idioma é aplicado ao reabrir o TouEmu.
+Para GBA, GB/GBC e NES no desktop, use **Emulação → Estados salvos…** para gravar e carregar cinco slots por jogo, com miniatura e data. Em **Preferências**, ative o **Estado automático** para retomar ao reabrir a ROM. O mesmo menu oferece **Pausar ao perder o foco** e permite escolher português ou inglês. O idioma é aplicado ao reabrir o TouEmu.
 
-Em **Emulação → Códigos de trapaça…**, edite a lista do jogo. Use Game Genie no NES e GameShark ou CodeBreaker no GBA e GB/GBC. [Estados e formatos de código](docs/FORMATOS.md#estados-e-save-de-bateria)
+Em **Emulação → Códigos de trapaça…**, edite a lista do jogo. Use Game Genie no NES e GameShark ou CodeBreaker no GBA e GB/GBC. O DS aceita escritas simples de Action Replay e o N64 aceita escritas simples de GameShark. Nas prévias, use **Sessão → Trapaças…**. [Códigos aceitos](docs/FORMATOS.md#códigos-de-trapaça)
 
 ## Temas por console
 
@@ -89,7 +102,7 @@ Em **Preferências → Temas por console…**, escolha o visual de GBA, GB/GBC, 
 
 ## Áudio
 
-Com um jogo aberto, use **Áudio** para ajustar volume, mudo, canais e taxa de amostragem. A taxa padrão é **48.000 Hz** e a alternativa é **44.100 Hz**. **Canais** mostra os geradores de som do console atual. Os ajustes são reaplicados ao reabrir o TouEmu.
+No desktop, use **Áudio** para ajustar volume, mudo, canais e taxa de amostragem. A taxa padrão é **48.000 Hz** e a alternativa é **44.100 Hz**. **Canais** mostra os geradores de som do console atual. No DS, há 16 canais individuais. No N64, **AI** controla a saída estéreo inteira. Os ajustes são reaplicados ao reabrir o TouEmu.
 
 ## Controles
 
@@ -97,14 +110,16 @@ Com um jogo aberto, use **Áudio** para ajustar volume, mudo, canais e taxa de a
 | --- | --- | --- |
 | Direções | Setas | Direcional |
 | A / B | Z / X | A / B |
-| L / R | A / S | Ombros esquerdo / direito |
-| Start / Select | Enter / Backspace | Start / Back |
+| L / R | A / S ou Q / E no N64 | Ombros esquerdo / direito |
+| Start / Select (quando disponível) | Enter / Backspace | Start / Back |
 
 Abra **Controles → Configurar e testar…** para remapear botões e atalhos, ajustar analógicos e testar a vibração. Escolha o console, jogador e perfil. **Salvar** atualiza `~/.emulador/controles.properties`. [Atalhos, perfis e testes](docs/ENTRADA.md)
 
 ## Multiplayer
 
-Em **Emulação → Multiplayer local**, atribua os dois controles do NES ou abra o segundo cartucho para o cabo link do GBA e GB/GBC. Para jogar pela rede, use **Netplay experimental** com os mesmos cartuchos nos dois computadores. [Configuração da sala, atraso e compatibilidade](docs/MULTIPLAYER.md)
+Em **Emulação → Multiplayer local**, atribua os dois controles do NES ou abra o segundo cartucho para o cabo link do GBA e GB/GBC. Esses consoles também oferecem **Netplay experimental** com os mesmos cartuchos nos dois computadores. [Configuração da sala](docs/MULTIPLAYER.md#criar-ou-entrar)
+
+No desktop, use **Emulação → Multiplayer local → Atribuir controles…** para configurar até quatro portas no N64. Na prévia do DS, use **Sessão → Conectar segundo DS…** para testar a comunicação entre duas instâncias. [Limitações do multiplayer local de DS e N64](docs/MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64)
 
 ## Desenvolvimento
 

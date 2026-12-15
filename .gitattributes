@@ -12,5 +12,12 @@
 *.z64 export-ignore
 *.n64 export-ignore
 *.v64 export-ignore
+*.u64 export-ignore
+*.agb export-ignore
+*.cgb export-ignore
+*.dmg export-ignore
+*.sgb export-ignore
+*.ines export-ignore
+*.srl export-ignore
 *.sav export-ignore
 *.state* export-ignore

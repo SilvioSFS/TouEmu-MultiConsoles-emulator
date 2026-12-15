@@ -2,8 +2,11 @@ package org.example.touemu.ui;
 
 import org.example.touemu.core.Audio;
 import org.example.touemu.core.Console;
+import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.ExperimentalConsole;
 
 import javax.swing.SwingUtilities;
+import java.util.List;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +29,11 @@ final class EmulationLoop implements AutoCloseable {
     private EmulationSpeed speed = EmulationSpeed.NORMAL;
     private boolean fastAudio = true;
     private MediaCapture recording;
+    private List<ExperimentalCheats> cartridgeCheats = List.of();
+
+    synchronized void cartridgeCheats(ConsoleType type, List<String> codes) {
+        cartridgeCheats = codes.stream().map(code -> ExperimentalCheats.parse(type, code)).toList();
+    }
 
     EmulationLoop(AudioOutput output, BiConsumer<Console, Integer> presentFrame, Consumer<RuntimeException> onError) {
         this.output = output;
@@ -108,6 +116,9 @@ final class EmulationLoop implements AutoCloseable {
                         return;
                     }
                 } else {
+                    if (session.console instanceof ExperimentalConsole cartridge) {
+                        for (var cheat : cartridgeCheats) cheat.apply(cartridge);
+                    }
                     session.console.runFrame();
                 }
                 if (recording != null) {
@@ -168,10 +179,15 @@ final class EmulationLoop implements AutoCloseable {
 
     private void drainAudio(Session session) {
         double rate = speed.multiplier();
-        if (speed == EmulationSpeed.UNLIMITED && session.playback != null) {
+        boolean adapt = speed == EmulationSpeed.NORMAL && session.console.type() == ConsoleType.N64;
+        if ((speed == EmulationSpeed.UNLIMITED || adapt) && session.playback != null) {
             long now = System.nanoTime();
             long elapsed = Math.max(1, now - session.lastAudioFrame);
             session.lastAudioFrame = now;
+            if (adapt) {
+                if (session.measuredPeriod == 0) session.measuredPeriod = session.framePeriod;
+                elapsed = Math.min(elapsed, 3 * session.framePeriod);
+            }
             session.measuredPeriod = session.measuredPeriod == 0 ? elapsed : session.measuredPeriod * 0.9 + elapsed * 0.1;
             rate = Math.max(1, session.framePeriod / session.measuredPeriod);
         }
@@ -182,7 +198,12 @@ final class EmulationLoop implements AutoCloseable {
                 recording.audio(session.pcm, count);
             }
             if (session.playback != null) {
-                if (speed == EmulationSpeed.NORMAL) {
+                if (adapt) {
+                    // Keep DMA and recordings on the console clock. Stretch only live audio on slow hosts.
+                    double duration = session.measuredPeriod / session.framePeriod;
+                    int converted = session.converter.adaptPlayback(session.pcm, count, duration > 1.03 ? duration : 1);
+                    session.playback.write(session.converter.output(), converted);
+                } else if (speed == EmulationSpeed.NORMAL) {
                     session.playback.write(session.pcm, count);
                 } else {
                     int converted = session.converter.convert(session.pcm, count, rate);

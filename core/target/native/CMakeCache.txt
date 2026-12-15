@@ -355,8 +355,8 @@ JAVA_OUTPUT:UNINITIALIZED=/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-Multi
 //Path to a program.
 MARKDOWN:FILEPATH=MARKDOWN-NOTFOUND
 
-//No help, variable specified on the command line.
-MGBA_ARCHIVE:UNINITIALIZED=https://codeload.github.com/mgba-emu/mgba/tar.gz/refs/tags/0.10.5
+//Pinned mGBA source archive
+MGBA_ARCHIVE:STRING=https://codeload.github.com/mgba-emu/mgba/tar.gz/refs/tags/0.10.5
 
 //Path to a program.
 OBJCOPY:FILEPATH=/usr/bin/objcopy

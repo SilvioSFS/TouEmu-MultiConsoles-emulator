@@ -7,7 +7,10 @@ final class Pif {
     private static final int CONTROL = 63;
     private final N64Controller[] ports = new N64Controller[4];
 
-    Pif() {
+    private final CartridgeSave save;
+
+    Pif(CartridgeSave save) {
+        this.save = save;
         Arrays.setAll(ports, ignored -> new N64Controller());
         ports[0].setConnected(true);
     }
@@ -15,6 +18,7 @@ final class Pif {
     N64Controller port(int index) { return ports[index]; }
 
     void reset() {
+        save.reset();
         for (N64Controller port : ports) port.stopRumble();
     }
 
@@ -40,7 +44,10 @@ final class Pif {
             int command = offset + 2;
             int reply = command + tx;
             if (reply + receive > CONTROL) break;
-            if (channel >= ports.length || !ports[channel].execute(ram, command, tx, reply, receive)) {
+            boolean answered = channel < ports.length
+                    ? ports[channel].execute(ram, command, tx, reply, receive)
+                    : channel == 4 && save.joybus(ram, command, tx, reply, receive);
+            if (!answered) {
                 ram[offset + 1] = (byte) (receive | 128);
             } else {
                 ram[offset + 1] = (byte) receive;

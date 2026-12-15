@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.zip.CRC32;
 import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
@@ -23,6 +24,17 @@ public final class RomLoader {
     private static final int GBA_HEADER_BYTES = 0xC0;
     private static final int GB_HEADER_END = 0x150;
     private static final int NES_HEADER_BYTES = 16;
+    private static final int COPIER_PREFIX = 512;
+    private static final int PROBE_BYTES = COPIER_PREFIX + 0x1000;
+    private static final Map<String, ConsoleType> TYPES = Map.ofEntries(
+            Map.entry(".gba", ConsoleType.GBA), Map.entry(".agb", ConsoleType.GBA),
+            Map.entry(".gb", ConsoleType.GBC), Map.entry(".gbc", ConsoleType.GBC),
+            Map.entry(".dmg", ConsoleType.GBC), Map.entry(".sgb", ConsoleType.GBC), Map.entry(".cgb", ConsoleType.GBC),
+            Map.entry(".nes", ConsoleType.NES), Map.entry(".ines", ConsoleType.NES),
+            Map.entry(".nds", ConsoleType.NDS), Map.entry(".srl", ConsoleType.NDS),
+            Map.entry(".z64", ConsoleType.N64), Map.entry(".n64", ConsoleType.N64),
+            Map.entry(".v64", ConsoleType.N64), Map.entry(".u64", ConsoleType.N64));
+    private static final List<String> GENERIC = List.of(".bin", ".rom");
     private static final String INVALID_ZIP = "Arquivo .zip corrompido ou protegido por senha.";
 
     private RomLoader() {
@@ -33,27 +45,24 @@ public final class RomLoader {
         if (!Files.isRegularFile(source)) {
             throw new IOException("Arquivo de ROM ausente ou inválido.");
         }
-        ConsoleType type = requireRomType(source.getFileName().toString());
-        int headerSize = headerSize(type);
+        ConsoleType expected = expectedType(source.getFileName().toString());
         long size = Files.size(source);
-        if (size < headerSize) {
-            throw new IOException("Cabeçalho de ROM truncado.");
-        }
         if (size > MAX_ROM_BYTES) {
             throw new IOException("O arquivo de ROM excede o limite de 128 MiB.");
         }
 
         try (var input = new DataInputStream(Files.newInputStream(source))) {
-            byte[] header = new byte[headerSize];
+            byte[] header = new byte[(int) Math.min(size, PROBE_BYTES)];
             input.readFully(header);
-            validateHeader(type, header, size);
+            Format format = detect(expected, header, size);
 
-            byte[] rom = Arrays.copyOf(header, (int) size);
-            input.readFully(rom, headerSize, rom.length - headerSize);
+            byte[] rom = Arrays.copyOfRange(header, format.offset(), (int) size);
+            int copied = header.length - format.offset();
+            input.readFully(rom, copied, rom.length - copied);
             if (input.read() != -1) {
                 throw new IOException("O tamanho do arquivo de ROM mudou durante a leitura.");
             }
-            return new RomImage(type, source, null, canonicalBytes(type, rom));
+            return new RomImage(format.type(), source, null, canonicalBytes(format.type(), rom));
         } catch (EOFException exception) {
             throw new IOException("O tamanho do arquivo de ROM mudou durante a leitura.", exception);
         }
@@ -72,7 +81,16 @@ public final class RomLoader {
             while (entries.hasMoreElements()) {
                 var entry = entries.nextElement();
                 String name = entry.getName();
-                if (!entry.isDirectory() && typeFromExtension(RomImage.baseName(name)) != null) {
+                if (entry.isDirectory()) continue;
+                String ext = extensionOf(RomImage.baseName(name));
+                if (GENERIC.contains(ext)) {
+                    if (entry.getSize() < NES_HEADER_BYTES || entry.getSize() > MAX_ZIP_ROM_BYTES) continue;
+                    try (var input = zip.getInputStream(entry)) {
+                        byte[] header = input.readNBytes(PROBE_BYTES);
+                        if (probeGeneric(header, entry.getSize()) == null) continue;
+                    }
+                }
+                if (TYPES.containsKey(ext) || GENERIC.contains(ext)) {
                     if (!seen.add(name)) {
                         throw new IOException("O arquivo .zip contém entradas de ROM com o mesmo caminho.");
                     }
@@ -90,7 +108,7 @@ public final class RomLoader {
 
     public static RomImage loadZipEntry(Path path, String entryName) throws IOException {
         Path source = path.toAbsolutePath();
-        ConsoleType type = requireRomType(RomImage.baseName(entryName));
+        ConsoleType expected = expectedType(RomImage.baseName(entryName));
         byte[] rom;
         try (var zip = new ZipFile(source.toFile())) {
             var entries = zip.stream().filter(entry -> entry.getName().equals(entryName)).limit(2)
@@ -126,11 +144,9 @@ public final class RomLoader {
             throw new IOException(INVALID_ZIP, e);
         }
 
-        if (rom.length < headerSize(type)) {
-            throw new IOException("Cabeçalho de ROM truncado.");
-        }
-        validateHeader(type, rom, rom.length);
-        return new RomImage(type, source, entryName, canonicalBytes(type, rom));
+        Format format = detect(expected, rom, rom.length);
+        if (format.offset() != 0) rom = Arrays.copyOfRange(rom, format.offset(), rom.length);
+        return new RomImage(format.type(), source, entryName, canonicalBytes(format.type(), rom));
     }
 
     private static String extensionOf(String name) {
@@ -138,23 +154,66 @@ public final class RomLoader {
         return separator < 0 ? "" : name.substring(separator).toLowerCase(Locale.ROOT);
     }
 
-    private static ConsoleType typeFromExtension(String name) {
-        return switch (extensionOf(name)) {
-            case ".gba" -> ConsoleType.GBA;
-            case ".gb", ".gbc" -> ConsoleType.GBC;
-            case ".nes" -> ConsoleType.NES;
-            case ".nds" -> ConsoleType.NDS;
-            case ".z64", ".n64", ".v64" -> ConsoleType.N64;
-            default -> null;
-        };
+    public static List<String> extensions() {
+        var extensions = new ArrayList<>(TYPES.keySet());
+        extensions.addAll(GENERIC);
+        extensions.add(".zip");
+        extensions.sort(String::compareTo);
+        return List.copyOf(extensions);
     }
 
-    private static ConsoleType requireRomType(String name) throws IOException {
-        ConsoleType type = typeFromExtension(name);
-        if (type == null) {
-            throw new IOException("Use uma ROM com extensão .gba, .gb, .gbc, .nes, .nds, .z64, .n64 ou .v64.");
-        }
+    private static ConsoleType expectedType(String name) throws IOException {
+        String ext = extensionOf(name);
+        if (GENERIC.contains(ext)) return null;
+        ConsoleType type = TYPES.get(ext);
+        if (type == null) throw new IOException("Extensão de ROM incompatível. Formatos aceitos " + String.join(", ", extensions()));
         return type;
+    }
+
+    private record Format(ConsoleType type, int offset) {}
+
+    private static Format detect(ConsoleType expected, byte[] header, long size) throws IOException {
+        if (expected == null) {
+            Format format = probeGeneric(header, size);
+            if (format == null) throw new IOException("Nenhum cabeçalho de cartucho reconhecido no arquivo binário.");
+            return format;
+        }
+        if (size < headerSize(expected)) throw new IOException("Cabeçalho de ROM truncado.");
+        try {
+            validateHeader(expected, header, size);
+            return new Format(expected, 0);
+        } catch (IOException original) {
+            if (size < COPIER_PREFIX + headerSize(expected)) throw original;
+            try {
+                validateHeader(expected, withoutPrefix(header), size - COPIER_PREFIX);
+                return new Format(expected, COPIER_PREFIX);
+            } catch (IOException invalidPrefix) {
+                throw original;
+            }
+        }
+    }
+
+    private static byte[] withoutPrefix(byte[] header) {
+        return Arrays.copyOfRange(header, COPIER_PREFIX, Math.min(header.length, PROBE_BYTES));
+    }
+
+    private static Format probeGeneric(byte[] header, long size) {
+        // Strong signatures first. Only consider a copier prefix if the original header fails.
+        var candidates = List.of(ConsoleType.N64, ConsoleType.NES, ConsoleType.NDS, ConsoleType.GBA, ConsoleType.GBC);
+        for (int offset : new int[]{0, COPIER_PREFIX}) {
+            if (header.length < offset + NES_HEADER_BYTES) break;
+            byte[] bytes = offset == 0 ? header : withoutPrefix(header);
+            for (ConsoleType type : candidates) {
+                if (bytes.length < headerSize(type)) continue;
+                try {
+                    validateHeader(type, bytes, size - offset);
+                    return new Format(type, offset);
+                } catch (IOException invalid) {
+                    // Try the next header without changing the original bytes.
+                }
+            }
+        }
+        return null;
     }
 
     private static int headerSize(ConsoleType type) {
@@ -207,6 +266,7 @@ public final class RomLoader {
         return switch (ByteBuffer.wrap(header).getInt()) {
             case 0x80371240 -> 0;
             case 0x37804012 -> 1;
+            case 0x12408037 -> 2;
             case 0x40123780 -> 3;
             default -> throw new IOException("Cabeçalho N64 inválido.");
         };

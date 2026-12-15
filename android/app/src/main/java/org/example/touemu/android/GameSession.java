@@ -108,8 +108,8 @@ final class GameSession {
             try {
                 title = documentName(uri);
                 String extension = extension(title);
-                if (!List.of(".gba", ".gb", ".gbc", ".nes", ".nds", ".z64", ".n64", ".v64", ".zip").contains(extension)) {
-                    throw new IOException("Escolha um arquivo .gba, .gb, .gbc, .nes, .nds, .z64, .n64, .v64 ou .zip.");
+                if (!RomLoader.extensions().contains(extension)) {
+                    throw new IOException("Escolha uma ROM ou ZIP. Extensões aceitas " + String.join(", ", RomLoader.extensions()));
                 }
 
                 pendingFile = Files.createTempFile(cache, "rom-", extension);

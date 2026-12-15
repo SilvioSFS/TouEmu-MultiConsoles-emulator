@@ -84,7 +84,16 @@ final class EmulatorWindow extends JFrame {
     private final GameLibrary library;
     private final InputController controls;
     private final DisplayPanel display = new DisplayPanel(this::chooseRom);
-    private final JPanel viewport = new JPanel(new GridBagLayout());
+    private final DsTouch dsTouch = new DsTouch(display);
+    private final JMenu dsScreens = new JMenu("Telas do DS");
+    private final JMenuItem dsReport = new JMenuItem("Verificar BIOS do DS…");
+    private final JCheckBoxMenuItem dsDeveloper = new JCheckBoxMenuItem("Modo desenvolvedor do DS");
+    private final JCheckBoxMenuItem dsSwap = new JCheckBoxMenuItem("Inverter telas", settings.flag("nds.swapScreens", false));
+    private NdsConsole.Layout dsLayout = settings.option("nds.layout", NdsConsole.Layout.VERTICAL);
+    private final JMenu n64Screen = new JMenu("Nintendo 64");
+    private final JCheckBoxMenuItem n64Developer = new JCheckBoxMenuItem("Modo desenvolvedor do N64");
+    private byte[] previousBattery;
+    private final JPanel viewport = new GameViewport();
     private final JPanel footer = new JPanel(new BorderLayout(0, 4));
     private final JLabel status = new JLabel();
     private final JLabel fps = new JLabel("— FPS");
@@ -176,8 +185,9 @@ final class EmulatorWindow extends JFrame {
         applyTheme();
 
         chooser.setDialogTitle(UiText.text("Abrir ROM"));
-        chooser.setFileFilter(new FileNameExtensionFilter("ROMs (.gba, .gb, .gbc, .nes, .nds, .z64, .n64, .v64, .zip)",
-                "gba", "gb", "gbc", "nes", "nds", "z64", "n64", "v64", "zip"));
+        var extensions = RomLoader.extensions();
+        chooser.setFileFilter(new FileNameExtensionFilter("ROMs (" + String.join(", ", extensions) + ")",
+                extensions.stream().map(ext -> ext.substring(1)).toArray(String[]::new)));
         pause.setEnabled(false);
         reset.setEnabled(false);
         setGameActionsEnabled(false);
@@ -193,6 +203,7 @@ final class EmulatorWindow extends JFrame {
         WindowAdapter sessionListener = new WindowAdapter() {
             @Override
             public void windowLostFocus(WindowEvent event) {
+                dsTouch.release();
                 for (java.awt.Window window = event.getOppositeWindow(); window != null; window = window.getOwner()) {
                     if (window == EmulatorWindow.this) {
                         return;
@@ -312,6 +323,16 @@ final class EmulatorWindow extends JFrame {
         biosMenu.add(biosMenuItem("Selecionar boot ROM do GBC…", ConsoleType.GBC));
         biosMenu.add(biosMenuItem("Selecionar pasta de firmware do DS…", ConsoleType.NDS));
         biosMenu.add(biosMenuItem("Selecionar pasta de firmware do N64…", ConsoleType.N64));
+        dsReport.addActionListener(event -> {
+            if (console instanceof NdsConsole ds) {
+                var report = new JTextArea(ds.firmwareSummary(), 10, 52);
+                report.setEditable(false);
+                report.setLineWrap(true);
+                report.setWrapStyleWord(true);
+                JOptionPane.showMessageDialog(this, new JScrollPane(report), "BIOS do DS", JOptionPane.INFORMATION_MESSAGE);
+            }
+        });
+        biosMenu.add(dsReport);
         fileMenu.add(biosMenu);
 
         JMenu emulationMenu = new JMenu("Emulação");
@@ -394,15 +415,46 @@ final class EmulatorWindow extends JFrame {
             scaleMenu.add(size);
         }
         screenMenu.add(scaleMenu);
+        dsScreens.add(optionMenu("Disposição", "nds.layout", NdsConsole.Layout.VERTICAL,
+                new String[]{"Vertical", "Horizontal", "Uma tela"}, layout -> {
+                    dsLayout = layout;
+                    changeDsScreens();
+                }));
+        dsSwap.addActionListener(event -> {
+            settings.set("nds.swapScreens", dsSwap.isSelected());
+            changeDsScreens();
+        });
+        dsScreens.add(dsSwap);
+        screenMenu.add(dsScreens);
+        n64Screen.add(optionMenu("Resolução interna", "n64.resolution", N64Console.Resolution.NATIVE,
+                new String[]{"320 × 240", "640 × 480 (mais exigente)"}, resolution -> {
+                    if (!(console instanceof N64Console n64)) return;
+                    finishRecording();
+                    synchronized (emulation) {
+                        n64.setResolution(resolution);
+                        display.showVideo(n64.type(), n64);
+                    }
+                    fitWindow();
+                }));
+        var wide = new JCheckBoxMenuItem("Tela larga 16:9", settings.flag("n64.wide", false));
+        wide.setToolTipText("Alarga a imagem sem mudar o campo de visão do jogo.");
+        display.setN64Widescreen(wide.isSelected());
+        wide.addActionListener(event -> {
+            settings.set("n64.wide", wide.isSelected());
+            display.setN64Widescreen(wide.isSelected());
+            fitWindow();
+        });
+        n64Screen.add(wide);
+        screenMenu.add(n64Screen);
 
-        screenMenu.add(videoOptions("Filtro", "display.filter", DisplayPanel.Filter.PIXEL,
+        screenMenu.add(optionMenu("Filtro", "display.filter", DisplayPanel.Filter.PIXEL,
                 new String[] {"Pixel perfeito", "Suavizado", "Scanlines", "Grade de LCD", "CRT"}, display::setFilter));
-        screenMenu.add(videoOptions("Proporção", "display.aspect", DisplayPanel.Aspect.NATIVE,
+        screenMenu.add(optionMenu("Proporção", "display.aspect", DisplayPanel.Aspect.NATIVE,
                 new String[] {"Original", "4:3", "Esticar"}, aspect -> {
                     display.setAspect(aspect);
                     fitWindow();
                 }));
-        screenMenu.add(videoOptions("Paleta GB/GBC", "display.palette", DisplayPanel.Palette.ORIGINAL,
+        screenMenu.add(optionMenu("Paleta GB/GBC", "display.palette", DisplayPanel.Palette.ORIGINAL,
                 new String[] {"Original", "Verde clássico", "Cinza", "Âmbar"}, display::setPalette));
         JCheckBoxMenuItem integer = new JCheckBoxMenuItem("Escala inteira", settings.flag("display.integer", true));
         integer.addActionListener(event -> {
@@ -423,6 +475,16 @@ final class EmulatorWindow extends JFrame {
         return menu;
     }
 
+    private void changeDsScreens() {
+        if (!(console instanceof NdsConsole ds)) return;
+        finishRecording();
+        synchronized (emulation) {
+            dsTouch.attach(ds, dsLayout, dsSwap.isSelected());
+            display.showVideo(ds.type(), ds);
+        }
+        fitWindow();
+    }
+
     private void chooseRom() {
         if (open.isEnabled() && chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             openRom(chooser.getSelectedFile().toPath());
@@ -437,6 +499,29 @@ final class EmulatorWindow extends JFrame {
         JCheckBoxMenuItem blur = new JCheckBoxMenuItem("Pausar ao perder o foco", settings.flag("pauseOnBlur", false));
         blur.addActionListener(event -> settings.set("pauseOnBlur", blur.isSelected()));
         menu.add(blur);
+        dsDeveloper.setToolTipText("Abra a próxima ROM do DS com o depurador e o avanço manual de instruções.");
+        menu.add(dsDeveloper);
+        n64Developer.setToolTipText("Abra a próxima ROM do N64 com diagnóstico e avanço manual.");
+        menu.add(n64Developer);
+        var saveType = optionMenu("Memória de novos cartuchos do N64", "n64.saveType", N64Console.SaveType.SRAM,
+                new String[]{"SRAM 32 KiB", "EEPROM 4 Kbit", "EEPROM 16 Kbit", "FlashRAM 128 KiB"}, type -> {});
+        saveType.setToolTipText("Escolha antes de abrir o jogo. Um save existente mantém o tipo original.");
+        menu.add(saveType);
+        JMenu saveSize = new JMenu("Memória de novos cartuchos do DS");
+        saveSize.setToolTipText("O tamanho de um save existente tem prioridade. A mudança vale ao abrir o próximo jogo.");
+        int[] capacities = {0, 512, 8192, 32768, 65536, 262144, 524288, 1048576};
+        String[] labels = {"Automática", "EEPROM 512 B", "EEPROM 8 KiB", "EEPROM 32 KiB", "EEPROM 64 KiB",
+                "Flash 256 KiB", "Flash 512 KiB", "Flash 1 MiB"};
+        var group = new ButtonGroup();
+        int selected = settings.number("nds.saveBytes", 0, 0, 1048576);
+        for (int i = 0; i < capacities.length; i++) {
+            int bytes = capacities[i];
+            var option = new JRadioButtonMenuItem(labels[i], bytes == selected);
+            option.addActionListener(event -> settings.set("nds.saveBytes", bytes));
+            group.add(option);
+            saveSize.add(option);
+        }
+        menu.add(saveSize);
         JMenuItem appearance = new JMenuItem("Temas por console…");
         appearance.addActionListener(event -> configureThemes());
         menu.add(appearance);
@@ -477,7 +562,7 @@ final class EmulatorWindow extends JFrame {
         settings.set("theme.lastConsole", type.name());
     }
 
-    private <T extends Enum<T>> JMenu videoOptions(String title, String key, T fallback,
+    private <T extends Enum<T>> JMenu optionMenu(String title, String key, T fallback,
                                                    String[] labels, Consumer<T> apply) {
         JMenu menu = new JMenu(title);
         ButtonGroup choices = new ButtonGroup();
@@ -632,8 +717,14 @@ final class EmulatorWindow extends JFrame {
             case GBA -> new GbaConsole(rom, biosSettings.pathFor(rom.type()));
             case GBC -> new GbcConsole(rom, biosSettings.pathFor(rom.type()));
             case NES -> new NesConsole(rom);
-            case NDS -> new NdsConsole(rom, biosSettings.firmwareDirectoryFor(rom.type()));
-            case N64 -> new N64Console(rom, biosSettings.firmwareDirectoryFor(rom.type()));
+            case NDS -> {
+                Path folder = biosSettings.firmwareDirectoryFor(rom.type());
+                try (var archive = new DsBiosArchive(folder)) {
+                    yield new NdsConsole(rom, folder, archive::read, settings.number("nds.saveBytes", 0, 0, 1048576));
+                }
+            }
+            case N64 -> new N64Console(rom, biosSettings.firmwareDirectoryFor(rom.type()),
+                    settings.option("n64.saveType", N64Console.SaveType.SRAM));
         };
     }
 
@@ -683,6 +774,8 @@ final class EmulatorWindow extends JFrame {
         status.setText(UiText.text(loadingBios ? "Carregando BIOS…" : "Carregando " + path.getFileName() + "…"));
         status.setToolTipText(path.toString());
 
+        boolean debugDs = dsDeveloper.isSelected();
+        boolean debugN64 = n64Developer.isSelected();
         new SwingWorker<RomLoad, Void>() {
             @Override
             protected RomLoad doInBackground() throws IOException {
@@ -703,6 +796,16 @@ final class EmulatorWindow extends JFrame {
                     }
                 }
                 Console loaded = linkFirst == null ? openConsole(rom) : openLink(linkFirst, rom);
+                if (loaded instanceof NdsConsole ds && !debugDs) {
+                    ds.reset();
+                    ds.load().ifPresent(ds::restoreBatteryData);
+                    return new RomLoad(ds, List.of(), null);
+                }
+                if (loaded instanceof N64Console n64 && !debugN64) {
+                    n64.load().ifPresent(n64::restoreBatteryData);
+                    n64.setResolution(settings.option("n64.resolution", N64Console.Resolution.NATIVE));
+                    return new RomLoad(n64, List.of(), null);
+                }
                 if (loaded instanceof ExperimentalConsole experimental) {
                     String report = "Cartucho " + rom.type() + " validado: " + rom.fileName()
                             + "\n" + experimental.firmwareSummary();
@@ -746,15 +849,20 @@ final class EmulatorWindow extends JFrame {
                             console.close();
                         }
                         console = result.console();
+                        var ds = console instanceof NdsConsole active ? active : null;
+                        dsTouch.attach(ds, dsLayout, dsSwap.isSelected());
+                        previousBattery = console instanceof ExperimentalConsole cart ? cart.batteryData() : null;
+                        emulation.cartridgeCheats(console.type(), List.of());
                         rememberThemeConsole(console.type());
                         applyTheme();
                         prepareLocalGame(currentRom == null);
                         audioMenu.setConsole(console);
                         display.showVideo(console.type(), console.video());
-                        if (currentRom == null) {
+                        if (currentRom == null || console instanceof ExperimentalConsole) {
                             pause.setSelected(false);
                         }
-                        controls.attach(console.type(), console.input(), console.secondInput());
+                        if (console instanceof N64Console n64) controls.attachN64(n64, settings);
+                        else controls.attach(console.type(), console.input(), console.secondInput());
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -838,7 +946,11 @@ final class EmulatorWindow extends JFrame {
         loadState.setEnabled(snapshots && quickState != null);
         screenshot.setEnabled(enabled);
         savedStates.setEnabled(snapshots);
-        cheatMenu.setEnabled(snapshots);
+        boolean ds = enabled && console instanceof NdsConsole;
+        dsScreens.setEnabled(ds);
+        dsReport.setEnabled(ds);
+        n64Screen.setEnabled(enabled && console instanceof N64Console);
+        cheatMenu.setEnabled(snapshots || enabled && console instanceof ExperimentalConsole);
         recordVideo.setEnabled(enabled && !(console instanceof NetplayConsole) && !recording);
         recordAudio.setEnabled(recordVideo.isEnabled());
         libraryMenu.setEnabled(open.isEnabled());
@@ -980,6 +1092,10 @@ final class EmulatorWindow extends JFrame {
     }
 
     private void configurePlayers() {
+        if (console instanceof N64Console) {
+            controls.assignN64();
+            return;
+        }
         JComboBox<PadChoice> first = padChoices(true, controls.firstPad());
         JComboBox<PadChoice> second = padChoices(false, controls.secondPad());
         JPanel panel = new JPanel(new GridLayout(2, 2, 8, 4));
@@ -1082,10 +1198,8 @@ final class EmulatorWindow extends JFrame {
 
     private void prepareLocalGame(boolean restoreAutomatic) {
         registerGame(console.rom());
-        if (!console.supportsSnapshots()) {
-            return;
-        }
-        if (restoreAutomatic && settings.flag("auto.state", false) && gameFiles.exists(console.rom(), 0)) {
+        if (!console.supportsSnapshots() && !(console instanceof ExperimentalConsole)) return;
+        if (console.supportsSnapshots() && restoreAutomatic && settings.flag("auto.state", false) && gameFiles.exists(console.rom(), 0)) {
             try {
                 console.restoreState(gameFiles.load(console.rom(), 0).data());
             } catch (IOException | RuntimeException e) {
@@ -1096,7 +1210,7 @@ final class EmulatorWindow extends JFrame {
         try {
             List<String> codes = activeCodes(readCheats(gameFiles.cheats(console.rom())));
             if (!codes.isEmpty()) {
-                console.setCheats(codes);
+                applyCheats(codes);
             }
         } catch (IOException | RuntimeException e) {
             backgroundWarning(e.getMessage());
@@ -1129,6 +1243,20 @@ final class EmulatorWindow extends JFrame {
     }
 
     private void saveAutomatically() {
+        if (console instanceof ExperimentalConsole cartridge && previousBattery != null) {
+            byte[] data;
+            synchronized (emulation) { data = cartridge.batteryData(); }
+            if (!java.util.Arrays.equals(previousBattery, data)) {
+                try {
+                    cartridge.store(data);
+                    previousBattery = data;
+                } catch (IOException e) {
+                    String system = cartridge instanceof N64Console ? "N64" : "DS";
+                    JOptionPane.showMessageDialog(this, e.getMessage(), "Falha ao salvar o cartucho do " + system,
+                            JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }
         if (settings.flag("auto.state", false) && console != null && console.supportsSnapshots()) {
             try {
                 savePersistentState(0);
@@ -1180,6 +1308,11 @@ final class EmulatorWindow extends JFrame {
         return text.lines().map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
     }
 
+    private void applyCheats(List<String> codes) {
+        if (console instanceof ExperimentalConsole) emulation.cartridgeCheats(console.type(), codes);
+        else console.setCheats(codes);
+    }
+
     private void editCheats() {
         try {
             String previous = readCheats(gameFiles.cheats(console.rom()));
@@ -1189,7 +1322,8 @@ final class EmulatorWindow extends JFrame {
                 case NES -> "Game Genie (6 / 8)";
                 case GBA -> "GameShark · CodeBreaker";
                 case GBC -> "GameShark · CodeBreaker (XXXXXX-XX)";
-                case NDS, N64 -> throw new IllegalStateException("Console experimental sem suporte a trapaças.");
+                case NDS -> "Action Replay (XXXXXXXX XXXXXXXX)";
+                case N64 -> "GameShark (XXXXXXXX XXXX)";
             };
             panel.add(new JLabel(format), BorderLayout.NORTH);
             panel.add(new JScrollPane(codes), BorderLayout.CENTER);
@@ -1201,12 +1335,12 @@ final class EmulatorWindow extends JFrame {
                 try {
                     List<String> active = activeCodes(updated);
                     synchronized (emulation) {
-                        console.setCheats(active);
+                        applyCheats(active);
                         try {
                             DesktopFiles.replace(gameFiles.cheats(console.rom()), output ->
                                     output.write(updated.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                         } catch (IOException e) {
-                            console.setCheats(activeCodes(previous));
+                            applyCheats(activeCodes(previous));
                             throw e;
                         }
                         emulation.clearHistory();
@@ -1428,6 +1562,23 @@ final class EmulatorWindow extends JFrame {
             return;
         }
 
+        if (console instanceof NdsConsole ds) {
+            boolean missing = ds.bios7().status() != BootRom.Status.LOADED
+                    || ds.bootRom().status() != BootRom.Status.LOADED || ds.firmware().status() != BootRom.Status.LOADED;
+            bootStatus.setForeground(theme.text(WARNING, PANEL));
+            bootStatus.setText(missing ? UiText.text("Confira os arquivos do DS em Arquivo → BIOS.") : "");
+            bootStatus.setVisible(missing);
+            bootStatus.setToolTipText(null);
+            return;
+        }
+        if (console instanceof N64Console n64) {
+            boolean invalid = n64.bootRom().status() == BootRom.Status.INVALID_SIZE;
+            bootStatus.setForeground(theme.text(WARNING, PANEL));
+            bootStatus.setText(invalid ? UiText.text("PIF inválida. O N64 usará a inicialização interna.") : "");
+            bootStatus.setToolTipText(n64.firmwareSummary());
+            bootStatus.setVisible(invalid);
+            return;
+        }
         BootRom boot = console.bootRom();
         bootStatus.setForeground(switch (boot.status()) {
             case LOADED, NOT_REQUIRED -> theme.text(MUTED, PANEL);
@@ -1447,7 +1598,25 @@ final class EmulatorWindow extends JFrame {
         bootStatus.setVisible(!bootMessage.isEmpty());
     }
 
+    // Keep both DS screens and the hinge in the visible area, even on a short desktop.
+    private final class GameViewport extends JPanel implements javax.swing.Scrollable {
+        GameViewport() { super(new GridBagLayout()); }
+
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle area, int axis, int direction) { return 24; }
+        @Override public int getScrollableBlockIncrement(Rectangle area, int axis, int direction) {
+            return axis == javax.swing.SwingConstants.VERTICAL ? area.height : area.width;
+        }
+        @Override public boolean getScrollableTracksViewportWidth() {
+            return console instanceof ExperimentalConsole || getParent() != null && getParent().getWidth() >= getPreferredSize().width;
+        }
+        @Override public boolean getScrollableTracksViewportHeight() {
+            return console instanceof ExperimentalConsole || getParent() != null && getParent().getHeight() >= getPreferredSize().height;
+        }
+    }
+
     private void updateSessionStatus() {
+        pause.setText(UiText.text(console instanceof ExperimentalConsole && pause.isSelected() ? "Executar" : "Pausar"));
         String platform = switch (console.type()) {
             case GBA -> "Game Boy Advance";
             case GBC -> "Game Boy / Game Boy Color";
@@ -1462,7 +1631,7 @@ final class EmulatorWindow extends JFrame {
         }
         EmulationSpeed mode = speedMenu.mode();
         String state = pause.isSelected() ? "Pausado" : switch (mode) {
-            case NORMAL -> "ROM carregada";
+            case NORMAL -> console instanceof ExperimentalConsole ? "Em execução" : "ROM carregada";
             case REWIND -> "Rebobinando";
             case UNLIMITED -> "Avanço sem limite";
             default -> "Velocidade " + mode.label();

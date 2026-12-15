@@ -1,0 +1,167 @@
+package org.example.touemu.n64;
+
+import java.util.Arrays;
+
+/** Linear subset of TMEM. Uploads and reads use the same logical row order. */
+final class RdpTextures {
+    private final byte[] memory = new byte[4096];
+    private final int[] palette = new int[256];
+    private final Tile[] tiles = new Tile[8];
+    private int address, width, bits;
+
+    private static final class Tile {
+        int format, bits, base, stride, flags;
+        int left, top, right, bottom;
+    }
+
+    void reset() {
+        Arrays.fill(memory, (byte) 0);
+        Arrays.fill(palette, 0);
+        for (int i = 0; i < tiles.length; i++) tiles[i] = new Tile();
+        address = width = bits = 0;
+    }
+
+    void command(int op, int a, int b, byte[] ram) {
+        Tile tile = tiles[(b >>> 24) & 7];
+        int s = (a >>> 12) & 4095, t = a & 4095;
+        int endS = (b >>> 12) & 4095, endT = b & 4095;
+        switch (op) {
+            case 0x3d -> {
+                address = b & 0x00ffffff;
+                width = (a & 1023) + 1;
+                bits = 4 << ((a >>> 19) & 3);
+            }
+            case 0x35 -> {
+                tile.format = (a >>> 21) & 7;
+                tile.bits = 4 << ((a >>> 19) & 3);
+                tile.base = (a & 511) * 8;
+                tile.stride = ((a >>> 9) & 511) * 8;
+                if (tile.bits == 32) tile.stride *= 2; // RG and BA use separate banks on hardware.
+                tile.flags = b;
+            }
+            case 0x30 -> {
+                int start = address + ((t >> 2) * width + (s >> 2)) * 2;
+                int count = (endS >> 2) - (s >> 2) + 1;
+                int first = (tile.base >> 3) & 255;
+                if (count <= 0 || count > palette.length - first || start > ram.length - count * 2) {
+                    throw new UnsupportedOperationException("RDP: paleta fora da memória.");
+                }
+                for (int i = 0; i < count; i++) {
+                    palette[first + i] = ((ram[start + i * 2] & 255) << 8) | (ram[start + i * 2 + 1] & 255);
+                }
+            }
+            case 0x33 -> {
+                int start = address + ((t * width + s) * bits / 8);
+                copy(ram, start, tile.base, ((endS + 1) * bits + 7) / 8);
+            }
+            case 0x32, 0x34 -> {
+                tile.left = s >> 2;
+                tile.top = t >> 2;
+                tile.right = endS >> 2;
+                tile.bottom = endT >> 2;
+                if (op == 0x34) {
+                    int count = ((tile.right - tile.left + 1) * bits + 7) / 8;
+                    for (int y = tile.top; y <= tile.bottom; y++) {
+                        int start = address + ((y * width + tile.left) * bits / 8);
+                        copy(ram, start, tile.base + (y - tile.top) * tile.stride, count);
+                    }
+                }
+            }
+            default -> throw new IllegalArgumentException();
+        }
+    }
+
+    private void copy(byte[] ram, int source, int target, int count) {
+        if (count <= 0 || count > ram.length - source || count > memory.length - target) {
+            throw new UnsupportedOperationException("RDP: transferência de textura fora da memória.");
+        }
+        System.arraycopy(ram, source, memory, target, count);
+    }
+
+    private static int coordinate(int value, int start, int end, int flags) {
+        int mask = (flags >>> 4) & 15;
+        int local = value - start;
+        if (mask == 0 || (flags & 512) != 0) local = Math.max(0, Math.min(end - start, local));
+        if (mask == 0) return local;
+        if ((flags & 256) != 0 && ((local >> mask) & 1) != 0) local = ~local;
+        return local & ((1 << mask) - 1);
+    }
+
+    int sample(int index, int s, int t, int modes) {
+        Tile tile = tiles[index];
+        return texel(tile, shifted(s, tile.flags), shifted(t, tile.flags >>> 10), modes);
+    }
+
+    private static int shifted(int coordinate, int flags) {
+        int shift = flags & 15;
+        return shift <= 10 ? coordinate >> shift : coordinate << (16 - shift);
+    }
+
+    /** Interpolate the three corners of the texel triangle containing (s,t), in 10.5 units. */
+    int filtered(int index, int s, int t, int modes) {
+        Tile tile = tiles[index];
+        int u = shifted(s, tile.flags), v = shifted(t, tile.flags >>> 10);
+        int x = u >> 5, y = v >> 5;
+        int fx = u & 31, fy = v & 31;
+        int step = 1;
+        if (fx + fy > 32) {
+            x++;
+            y++;
+            fx = 32 - fx;
+            fy = 32 - fy;
+            step = -1;
+        }
+        int a = texel(tile, x, y, modes);
+        if ((fx | fy) == 0) return a;
+        int b = texel(tile, x + step, y, modes);
+        int c = texel(tile, x, y + step, modes);
+        int result = 0;
+        for (int shift = 0; shift <= 24; shift += 8) {
+            int value = ((a >>> shift) & 255) * (32 - fx - fy)
+                    + ((b >>> shift) & 255) * fx + ((c >>> shift) & 255) * fy;
+            result |= ((value + 16) >> 5) << shift;
+        }
+        return result;
+    }
+
+    private int texel(Tile tile, int s, int t, int modes) {
+        int x = coordinate(s, tile.left, tile.right, tile.flags);
+        int y = coordinate(t, tile.top, tile.bottom, tile.flags >>> 10);
+        int offset = tile.base + y * tile.stride + x * tile.bits / 8;
+        int value = memory[offset & 4095] & 255;
+        if (tile.bits == 4) value = (value >> ((x & 1) == 0 ? 4 : 0)) & 15;
+        if (tile.bits >= 16) value = (value << 8) | (memory[(offset + 1) & 4095] & 255);
+        if (tile.format == 0 && tile.bits == 32) {
+            return (value << 16) | ((memory[(offset + 2) & 4095] & 255) << 8) | (memory[(offset + 3) & 4095] & 255);
+        }
+        boolean indexed = tile.format == 2 && (tile.bits == 4 || tile.bits == 8);
+        if (indexed) {
+            if (tile.bits == 4) value |= (tile.flags >>> 16) & 0xf0;
+            value = palette[value];
+            if ((modes & 0x4000) != 0) return (value >>> 8) * 0x01010100 | (value & 255);
+        }
+        if (indexed || (tile.format == 0 && tile.bits == 16)) {
+            return (expand(value >> 11) << 24) | (expand(value >> 6) << 16)
+                    | (expand(value >> 1) << 8) | ((value & 1) * 255);
+        }
+        if (tile.format == 4 && tile.bits <= 8) return (tile.bits == 4 ? value * 17 : value) * 0x01010101;
+        if (tile.format == 3 && tile.bits <= 16) {
+            int intensity = switch (tile.bits) {
+                case 4 -> (value >> 1) * 255 / 7;
+                case 8 -> (value >> 4) * 17;
+                default -> value >> 8;
+            };
+            int alpha = switch (tile.bits) {
+                case 4 -> (value & 1) * 255;
+                case 8 -> (value & 15) * 17;
+                default -> value & 255;
+            };
+            return (intensity * 0x01010100) | alpha;
+        }
+        throw new UnsupportedOperationException("RDP: textura ainda indisponível (" + tile.format + ", " + tile.bits + " bits).");
+    }
+
+    private static int expand(int value) {
+        return (value & 31) * 255 / 31;
+    }
+}

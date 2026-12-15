@@ -65,6 +65,17 @@ class PcmAudioTest {
     }
 
     @Test
+    void adaptiveN64AudioCarriesFractionalFramesAndBoundsStalls() {
+        var converter = new PcmSpeed(2, 4);
+        assertEquals(2, converter.adaptPlayback(new short[] {30, -30}, 2, 1.5));
+        int count = converter.adaptPlayback(new short[] {60, -60}, 2, 1.5);
+        assertArrayEquals(new short[] {40, -40, 60, -60}, Arrays.copyOf(converter.output(), count));
+        assertEquals(8, converter.adaptPlayback(new short[4], 4, 12));
+        converter.reset();
+        assertEquals(4, converter.adaptPlayback(new short[4], 4, 0.8));
+    }
+
+    @Test
     void halfSpeedInterpolatesBetweenBlocks() {
         var converter = new PcmSpeed(1, 2);
         int count = converter.convert(new short[] {10, 20}, 2, 0.5);

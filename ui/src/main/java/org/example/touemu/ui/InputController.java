@@ -3,6 +3,7 @@ package org.example.touemu.ui;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.Input;
 import org.example.touemu.core.Input.Button;
+import org.example.touemu.n64.N64Console;
 
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
@@ -72,6 +73,7 @@ final class InputController implements AutoCloseable {
     private Input secondTarget;
     private Integer firstPad;
     private int secondPad;
+    private ExperimentalControls n64Ports;
     private boolean paused;
     private boolean gameRumble;
     private long rumbleRenewal;
@@ -119,12 +121,24 @@ final class InputController implements AutoCloseable {
         updated.save(settingsPath);
         settings = updated.copy();
         settingsError = null;
+        if (n64Ports != null) n64Ports.reloadProfiles();
         keys.clear();
         reloadProfiles();
         refreshTarget();
     }
 
+    void attachN64(N64Console console, DesktopSettings preferences) {
+        attach(ConsoleType.N64, null, null);
+        n64Ports = new ExperimentalControls(window, console, this, commands, () -> !paused, preferences, speedShortcuts);
+    }
+
+    void assignN64() { n64Ports.assign(); }
+
     void attach(ConsoleType consoleType, Input input, Input secondInput) {
+        if (n64Ports != null) {
+            n64Ports.close();
+            n64Ports = null;
+        }
         applyButtons(target, sent, Set.of());
         applyButtons(secondTarget, secondSent, Set.of());
         target = input;
@@ -178,6 +192,7 @@ final class InputController implements AutoCloseable {
     }
 
     private boolean dispatchKey(KeyEvent event) {
+        if (n64Ports != null) return false;
         int code = event.getKeyCode();
         if (event.getID() == KeyEvent.KEY_RELEASED) {
             if (keys.remove(code)) {
@@ -215,6 +230,7 @@ final class InputController implements AutoCloseable {
     }
 
     private void refreshTarget() {
+        if (n64Ports != null) return;
         EnumSet<ControlAction> actions = EnumSet.noneOf(ControlAction.class);
         EnumSet<ControlAction> secondActions = EnumSet.noneOf(ControlAction.class);
         keyboard.collectKeys(keys, actions);

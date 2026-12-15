@@ -58,6 +58,45 @@ class ExperimentalConsoleTest {
     }
 
     @Test
+    void recognizesAlternativeNamesAndStripsCopierPrefixWithoutModifyingFiles() throws IOException {
+        for (String name : List.of("cart.agb", "cart.SGB", "cart.dmg", "cart.cgb", "cart.iNES", "cart.srl", "cart.u64")) {
+            byte[] source = switch (name) {
+                case "cart.agb" -> AudioTestCartridges.gba();
+                case "cart.iNES" -> AudioTestCartridges.nes();
+                case "cart.srl" -> ndsImage(false);
+                case "cart.u64" -> n64Image();
+                default -> AudioTestCartridges.gbc();
+            };
+            var cart = RomLoader.load(Files.write(directory.resolve(name), source));
+            byte[] payload = cart.type() == ConsoleType.N64 ? swapped(source, 2) : source;
+            byte[] prefixed = ByteBuffer.allocate(payload.length + 512).position(512).put(payload).array();
+            for (String file : List.of(name, "raw.BIN", "raw.rom")) {
+                Path path = Files.write(directory.resolve(file), prefixed);
+                var normalized = RomLoader.load(path);
+                assertEquals(cart.type(), normalized.type());
+                assertArrayEquals(cart.sha256(), normalized.sha256());
+                assertArrayEquals(prefixed, Files.readAllBytes(path));
+            }
+        }
+        assertThrows(IOException.class, () -> RomLoader.load(Files.write(directory.resolve("bad.rom"), new byte[32768])));
+        assertThrows(IOException.class, () -> RomLoader.load(Files.write(directory.resolve("bad.agb"), n64Image())));
+    }
+
+    @Test
+    void zipSkipsUnrelatedBinaryFilesAndCanonicalizesN64Halfwords() throws IOException {
+        Path path = directory.resolve("dump.zip");
+        byte[] bytes = swapped(n64Image(), 2);
+        try (var zip = new ZipOutputStream(Files.newOutputStream(path))) {
+            write(zip, "firmware.bin", new byte[0x4000]);
+            write(zip, "pif.rom", new byte[1984]);
+            write(zip, "cart.BIN", ByteBuffer.allocate(512 + bytes.length).position(512).put(bytes).array());
+        }
+        assertEquals(List.of("cart.BIN"), RomLoader.listZipEntries(path));
+        assertArrayEquals(n64Image(), RomLoader.loadZipEntry(path, "cart.BIN").bytes());
+        assertThrows(IOException.class, () -> RomLoader.loadZipEntry(path, "firmware.bin"));
+    }
+
+    @Test
     void libraryFindsBothPreviewsAndPreservesZipSelectionAcrossReloads() throws IOException {
         Path archive = directory.resolve("cartuchos.zip");
         try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
@@ -102,22 +141,34 @@ class ExperimentalConsoleTest {
             console.input().setPressed(Input.Button.A, true);
             assertTrue(console.input().isPressed(Input.Button.A));
             assertFalse(console.supportsSnapshots());
-            assertThrows(UnsupportedOperationException.class, console::runFrame);
+            // The header-only sample has no RAM destination for its ARM sections.
+            var failure = assertThrows(UnsupportedOperationException.class, console::reset);
+            assertTrue(failure.getMessage().contains("Destino de boot"));
         }
         Files.write(directory.resolve("bios7.bin"), new byte[2]);
         Files.delete(directory.resolve("firmware.bin"));
         try (var console = new NdsConsole(rom, directory)) {
-            assertEquals(BootRom.Status.INVALID_SIZE, console.bios7().status());
+            assertEquals(BootRom.Status.LOADED, console.bios7().status());
+            assertEquals(directory.resolve("biosnds7.rom"), console.bios7().path().orElseThrow());
+            assertTrue(console.firmwareSummary().contains("tamanho inválido de 2 bytes"));
+            assertTrue(console.firmwareSummary().contains("Esperado 16384 bytes"));
             assertEquals(BootRom.Status.MISSING, console.firmware().status());
             assertTrue(console.firmwareSummary().contains("Inicialização direta experimental"));
+        }
+        Files.delete(directory.resolve("biosnds7.rom"));
+        try (var console = new NdsConsole(rom, directory)) {
+            assertEquals(BootRom.Status.INVALID_SIZE, console.bios7().status());
+            assertTrue(console.firmwareSummary().contains("bios7.bin"));
         }
     }
 
     @Test
     void acceptsTheOptionalPifRomAndDistinguishesAbsenceFromInvalidSize() throws IOException {
         var rom = RomLoader.load(Files.write(directory.resolve("cart.z64"), n64Image()));
+        Files.createFile(directory.resolve("Z64 BIOS.7z"));
         try (var console = new N64Console(rom, directory)) {
             assertEquals(BootRom.Status.MISSING, console.bootRom().status());
+            assertTrue(console.firmwareSummary().contains("acessório Z64"));
             assertTrue(console.firmwareSummary().contains("HLE"));
             assertEquals(5 * 32 * 1024, console.batteryData().length);
         }
@@ -129,6 +180,7 @@ class ExperimentalConsoleTest {
         Files.write(pif, new byte[1984]);
         try (var console = new N64Console(rom, directory)) {
             assertEquals(BootRom.Status.LOADED, console.bootRom().status());
+            assertFalse(console.firmwareSummary().contains("acessório Z64"));
         }
     }
 

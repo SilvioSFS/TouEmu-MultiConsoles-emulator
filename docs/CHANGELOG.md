@@ -1,5 +1,42 @@
 # Histórico do projeto
 
+## Marco 3 · Nintendo 64 na janela principal
+
+- Abre o N64 diretamente na janela principal do desktop e mantém a prévia em modo desenvolvedor. Integra a pausa, o áudio, as capturas, o GameShark e os perfis das quatro portas.
+- Amplia as instruções do VR4300, o tratamento de exceções da TLB e as operações vetoriais do RSP. Corrige a inicialização da FPU e a parada em STV ao abrir uma partida no Zelda.
+- Combina duas camadas de textura, aceita comandos do RDP na DMEM e oferece 320 × 240, 640 × 480 com amostras adicionais e exibição em 16:9.
+- Sincroniza o áudio AI com a emulação. Na reprodução ao vivo, interpola amostras quando o computador atrasa.
+- Adiciona EEPROM 4/16 Kbit e FlashRAM ao suporte de SRAM e Controller Pak. O tamanho de saves existentes tem prioridade sobre a preferência para novos cartuchos.
+- Valida o JAR no Linux, 105 testes Maven, duas demos, seis testes públicos de hardware e o ZIP do Zelda fornecido até a movimentação de Link dentro da casa após reabrir o save. A compatibilidade permanece **parcial**. [Resultados, limitações e roteiro](ESTADO-DO-PROJETO.md#marco-3--nintendo-64-na-janela-principal)
+
+## Marco 2 · Nintendo DS na janela principal
+
+- Abre jogos de DS em execução contínua no desktop. Move o avanço manual e o segundo DS para o modo desenvolvedor, desativado por padrão.
+- Amplia ARM9, ARM7, CP15, caches, TCM, interrupções, temporizadores, DMA, comunicação entre CPUs, cartão e periféricos seriais. Corrige a parada em `EE110F10`.
+- Integra os dois motores 2D, sprites, geometria 3D com matrizes e texturas, áudio de 16 canais, controles e toque calibrado por mouse. A mira acompanha a tela sensível ao toque ao mudar a disposição.
+- Carrega e grava EEPROM e Flash com capacidade configurável. Preserva o tamanho de saves existentes válidos.
+- Valida a fase 1-1 de New Super Mario Bros. (USA), o homebrew Blimp Chicken DS e 94 testes Maven. O desempenho, os efeitos gráficos e a compatibilidade permanecem parciais. [Resultados e roteiro de teste](ESTADO-DO-PROJETO.md#marco-2--nintendo-ds-na-janela-principal)
+
+## Marco 1 · BIOS do DS e inicialização direta
+
+- Usa uma única pasta externa `BIOS/` para DS e N64 no desktop, relativa ao projeto, JAR portátil ou instalação. Mantém a seleção manual e evita misturar arquivos de pastas diferentes.
+- Lê `Nintendo DS Bios and Firmware.rar` em memória, aceita variações de nome nos arquivos soltos e informa tamanhos incorretos. Identifica o pacote do acessório Z64 quando falta a PIF opcional.
+- Prepara a área segura do DS em memória com os dados da BIOS ARM7 fornecida pelo usuário. Preserva a ROM, o hash dos saves e as imagens já decifradas.
+- Valida o JAR e o executável extraído do `.deb` com BIOS externas. Passaram 83 testes Maven e quatro testes Android na JVM. O jogo de DS testado ainda para em uma instrução do CP15. [Diagnóstico e validação](ESTADO-DO-PROJETO.md#marco-1--bios-do-ds-e-inicialização-direta)
+
+## Correção de inicialização do Nintendo 64 e leitura de cartuchos
+
+- Corrige a falha de tradução no TLB para `00000044` durante o boot do N64. A inicialização reconhece variantes do IPL3, prepara a RDRAM e preserva a execução de código de boot próprio.
+- Amplia o suporte a interrupções, ponto flutuante, instruções vetoriais e desenho por software de triângulos e texturas. O N64 continua experimental. No desktop e no Android, a prévia usa lotes maiores para cartuchos com entrada direta.
+- Aceita `.agb`, `.dmg`, `.cgb`, `.sgb`, `.ines`, `.srl`, `.u64` e arquivos `.bin` e `.rom` com cabeçalho reconhecido. Normaliza uma quarta ordem de bytes do N64 e prefixos de copiador de 512 bytes, inclusive em ZIP.
+- Passaram 74 testes do Maven e quatro da prévia Android na JVM. [Diagnóstico, teste com a ROM informada e limitações](ESTADO-DO-PROJETO.md#inicialização-do-n64-e-formatos-alternativos)
+
+## Parte 3 · Fase 8 · Documentação de DS e N64
+
+- Adiciona um [roteiro de uso](../README.md#como-testar-ds-e-n64) e descreve a execução das prévias em Java, o diagnóstico de firmware e a leitura de ROMs soltas ou em ZIP.
+- Documenta os saves por cartucho, os formatos de código aceitos, os atalhos, o toque do DS, os acessórios do N64 e as limitações do multiplayer local e do Android.
+- Reúne os resultados e as pendências dos dois consoles. A verificação passou em 64 testes do Maven e quatro testes do Android na JVM. [Como validar a fase 8](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-8)
+
 ## Parte 3 · Fase 7 · Biblioteca, instaladores e Android para DS e N64
 
 - Inclui as prévias de DS e N64 na busca, nos favoritos e nos recentes do desktop. Reabre a entrada escolhida no ZIP e registra o tempo em execução ao fechar a prévia. Guarda a conexão e o acessório de cada porta do N64.
@@ -31,14 +68,14 @@
 - Adiciona prévia de vídeo do Nintendo DS com duas telas, layouts persistentes, toque por mouse, tilemaps e triângulos simples por software.
 - Adiciona prévia de vídeo do Nintendo 64 com VI em dois formatos RGBA e retângulos preenchidos pelo RDP por software.
 - Reaproveita a apresentação e os filtros do desktop. O build Linux passou com 51 testes e a janela foi exercitada com ROMs sintéticas em Xvfb. [Validação e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-3)
-- Publica uma prévia em Releases após cada build bem-sucedido de `main` com APK assinado. Tags `v*` geram versões estáveis. [Publicação pelo GitHub Desktop](GITHUB-ACTIONS.md#verificar-a-execução)
+- Publica uma prévia em Releases após cada build bem-sucedido de `main` com APK assinado. Tags `v*` geram versões estáveis. [Fluxo atual de publicação](GITHUB-ACTIONS.md#conferir-o-primeiro-push)
 
 ## Parte 3 · Fase 2 · CPU e memória de DS e N64
 
 - Adiciona interpretadores experimentais para ARM9 e ARM7, com boot direto, memória compartilhada, FIFO, DMA imediato, timers, leitura básica de cartão e EEPROM em memória.
 - Adiciona interpretador experimental para VR4300, com boot HLE mínimo, delay slots, TLB, DMA de PI, SI e SP, RSP escalar e SRAM em memória.
 - Verifica seis cartuchos sintéticos nos 47 testes do build Linux e documenta as limitações dos dois núcleos. [Validação e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-2)
-- Vincula o README aos artefatos do Actions e documenta a criação da primeira tag de distribuição. [Publicação](GITHUB-ACTIONS.md#verificar-a-execução)
+- Vincula o README aos artefatos do Actions e documenta a criação da primeira tag de distribuição. [Publicação](GITHUB-ACTIONS.md#conferir-o-primeiro-push)
 
 ## Downloads e APK universal
 

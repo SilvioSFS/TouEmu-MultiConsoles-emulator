@@ -8,21 +8,53 @@ import org.example.touemu.core.Input;
 import org.example.touemu.core.RomImage;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 public final class N64Console extends ExperimentalConsole {
-    private N64Memory memory;
-    private MipsCpu cpu;
+    public enum Resolution { NATIVE, DOUBLE }
+
+    public enum SaveType {
+        SRAM(32768), EEPROM_4K(512), EEPROM_16K(2048), FLASHRAM(131072);
+        final int capacity;
+        SaveType(int capacity) { this.capacity = capacity; }
+    }
+
+    private final N64Memory memory;
+    private final MipsCpu cpu;
     private final BootRom pifRom;
+    private final boolean hasZ64Archive;
+    private boolean directBoot;
+    private long audioClock;
+    private static final int COUNT_HZ = 46_875_000;
 
     public N64Console(RomImage rom, Path directory) throws IOException {
+        this(rom, directory, SaveType.SRAM);
+    }
+
+    public N64Console(RomImage rom, Path directory, SaveType saveType) throws IOException {
         super(rom, ConsoleType.N64, 320, 240);
         pifRom = BootRom.load(directory.resolve("pif.rom"), 1984);
+        hasZ64Archive = pifRom.status() == BootRom.Status.MISSING
+                && Files.isRegularFile(directory.resolve("Z64 BIOS.7z"));
+        memory = new N64Memory(rom.bytes(), saveType);
+        cpu = new MipsCpu(memory);
+        try {
+            reset();
+        } catch (UnsupportedOperationException e) {
+            throw new IOException(e.getMessage(), e);
+        }
     }
+
+    public void setResolution(Resolution resolution) {
+        memory.video.setDoubleResolution(resolution == Resolution.DOUBLE);
+    }
+
+    @Override public int width() { return memory.video.width(); }
+    @Override public int height() { return memory.video.height(); }
 
     public N64Controller port(int number) {
         if (number < 1 || number > 4) throw new IllegalArgumentException("Porta de controle inválida.");
-        if (memory == null) reset();
         return memory.pif.port(number - 1);
     }
 
@@ -30,63 +62,92 @@ public final class N64Console extends ExperimentalConsole {
     @Override public Input secondInput() { return port(2); }
     @Override public boolean rumbleActive() { return port(1).rumbling(); }
     @Override public byte[] batteryData() {
-        if (memory == null) reset();
         return memory.batteryData();
     }
     @Override public void restoreBatteryData(byte[] data) {
-        if (memory == null) reset();
+        if (!validBatterySize(data.length)) throw new IllegalArgumentException("Tamanho inválido para o save do N64.");
         memory.restoreBatteryData(data);
     }
-    @Override protected int batterySize() { return N64Memory.BATTERY_SIZE; }
+    @Override protected int batterySize() { return SaveType.FLASHRAM.capacity + N64Memory.PAKS; }
+    @Override protected boolean validBatterySize(int size) {
+        for (SaveType type : SaveType.values()) if (size == type.capacity + N64Memory.PAKS) return true;
+        return false;
+    }
 
     @Override public BootRom bootRom() { return pifRom; }
 
-    /** Copies the cartridge boot block to SP DMEM without executing the PIF ROM. */
+    /** Start the program or the cartridge's custom bootstrap without executing the PIF ROM. */
     @Override
     public void reset() {
-        if (memory == null) {
-            memory = new N64Memory(rom().bytes());
-            cpu = new MipsCpu(memory);
-        }
-        memory.reset();
-        cpu.reset();
+        int entry = memory.reset();
+        directBoot = entry != N64Memory.BOOTSTRAP;
+        cpu.reset(entry);
+        audioClock = 0;
     }
 
     @Override
     public int step() {
-        if (cpu == null) reset();
         return cpu.step();
+    }
+
+    @Override public double frameRate() { return memory.tv == 0 ? 50 : 60; }
+
+    /** Clock AI from Count in short bursts so DMA interrupts can wake the CPU within a field. */
+    @Override
+    public void runFrame() {
+        int remaining = COUNT_HZ / (int) frameRate();
+        while (remaining > 0) {
+            int ticks = Math.min(4096, remaining);
+            cpu.run(ticks);
+            remaining -= ticks;
+            audioClock += (long) ticks * memory.audio.sampleRate();
+            memory.audio.advance((int) (audioClock / COUNT_HZ));
+            audioClock %= COUNT_HZ;
+        }
+    }
+
+    /** Run at most 1/30 s of Count ticks. Keep time for input and painting on slower hosts. */
+    public int advancePreview(boolean fast) {
+        int multiplier = fast ? 2 : 1;
+        int limit = (directBoot ? 1_562_500 : 256) * multiplier;
+        long start = System.nanoTime();
+        int count = 0;
+        do {
+            int chunk = Math.min(4096, limit - count);
+            cpu.run(chunk);
+            count += chunk;
+        } while (count < limit && System.nanoTime() - start < 12_000_000L * multiplier);
+        return count;
     }
 
     @Override
     public int read8(int address) {
-        if (cpu == null) reset();
         return (int) cpu.read(address, 1);
     }
 
     @Override
     public void write8(int address, int value) {
-        if (cpu == null) reset();
         cpu.write(address, 1, value);
     }
 
     @Override
     public void copyArgbTo(int[] destination) {
-        if (memory == null) {
-            super.copyArgbTo(destination);
-        } else memory.video.copyArgbTo(destination);
+        memory.video.copyArgbTo(destination);
     }
 
     @Override
     public ExperimentalAudio audio() {
-        if (cpu == null) reset();
         return memory.audio;
     }
 
     @Override
     public String firmwareSummary() {
-        return "PIF ROM opcional: " + firmwareStatus(pifRom)
-                + "\nBoot HLE experimental carrega o bloco inicial do cartucho."
-                + "\nA prévia de vídeo permite avançar instruções manualmente.";
+        String pif = hasZ64Archive
+                ? "PIF opcional ausente. Z64 BIOS.7z é do acessório Z64."
+                : "PIF ROM opcional: " + firmwareStatus(pifRom);
+        return pif
+                + (directBoot ? "\nBoot HLE experimental com entrada direta na RAM."
+                              : "\nBoot HLE experimental com inicialização própria do cartucho.")
+                + "\nA compatibilidade de vídeo e áudio ainda é parcial.";
     }
 }

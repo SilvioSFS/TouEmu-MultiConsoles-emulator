@@ -3,6 +3,7 @@ package org.example.touemu.ui;
 import org.example.touemu.core.ConsoleType;
 
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -22,16 +23,38 @@ final class BiosSettings {
             Path directory = resolve(directoryOverride, Path.of("").toAbsolutePath());
             sessionDirectories.put(ConsoleType.GBA, directory);
             sessionDirectories.put(ConsoleType.GBC, directory);
+            sessionDirectories.put(ConsoleType.NDS, directory);
+            sessionDirectories.put(ConsoleType.N64, directory);
         }
     }
 
     synchronized Path firmwareDirectoryFor(ConsoleType type) throws IOException {
         if (!type.experimental()) throw new IllegalArgumentException("O console não usa uma pasta de firmware.");
-        String key = key(type);
-        String configured = readProperties().getProperty(key);
-        return configured == null || configured.isBlank()
-                ? config.getParent().resolve("bios").resolve(type.name().toLowerCase(java.util.Locale.ROOT))
-                : resolve(configured, config.getParent());
+        Path override = sessionDirectories.get(type);
+        if (override != null) return override;
+        String configured = readProperties().getProperty(key(type));
+        if (configured != null && !configured.isBlank()) return resolve(configured, config.getParent());
+        String launcher = System.getProperty("jpackage.app-path");
+        if (launcher != null && !launcher.isBlank()) {
+            Path executable = Path.of(launcher).toAbsolutePath();
+            Path install = executable.getParent();
+            // Linux installs bin/TouEmu, Windows installs TouEmu.exe at the root.
+            if (executable.endsWith("bin/TouEmu")) install = install.getParent();
+            return install.resolve("BIOS");
+        }
+        try {
+            var source = BiosSettings.class.getProtectionDomain().getCodeSource();
+            return directoryForCode(Path.of(source.getLocation().toURI()));
+        } catch (URISyntaxException e) {
+            throw new IOException("Não foi possível localizar a pasta BIOS do TouEmu.", e);
+        }
+    }
+
+    static Path directoryForCode(Path code) {
+        Path parent = code.toAbsolutePath().getParent();
+        if (parent != null && parent.endsWith("ui/target")) return parent.resolve("../../BIOS").normalize();
+        if (parent != null && code.toString().endsWith(".jar")) return parent.resolve("BIOS");
+        return Path.of("BIOS").toAbsolutePath();
     }
 
     synchronized Path pathFor(ConsoleType type) throws IOException {

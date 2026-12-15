@@ -21,6 +21,83 @@ class ExperimentalCpuTest {
     @TempDir Path directory;
 
     @Test
+    void dsHomebrewRunsFullFramesWithKeysTwoDisplaysAndStereoWithoutBios() throws IOException {
+        // Original test program. ARM9 displays active-low keys as a background color.
+        int[] init = armStores(0x04000304, 0x8203, 0x04000000, 0x10000,
+                0x04001000, 0x10000, 0x05000400, 0x7c00, 0x04000004, 8);
+        int[] loop = {0xe59f000c, 0xe59f100c, 0xe5902000, 0xe5812000, 0xeafffffc, 0x04000130, 0x05000000};
+        int[] arm9 = java.util.Arrays.copyOf(init, init.length - 1 + loop.length);
+        System.arraycopy(loop, 0, arm9, init.length - 1, loop.length);
+        int[] arm7 = armStores(0x04000500, 0x807f, 0x04000488, 0xf000,
+                0x04000480, 0xe340007f, 0x04000300, 0x8000);
+        try (var console = ds(arm9, arm7)) {
+            assertEquals(59.826, console.frameRate(), .01);
+            var pcm = new short[2048];
+            console.runFrame();
+            assertEquals(1, console.read8(0x04000214) & 1);
+            assertEquals(0, console.read8(0x04000006));
+            int[] before = pixels(console.video());
+            assertEquals(0xffffff00, before[0]);
+            assertEquals(0xff0000ff, before[256 * 192]);
+            int samples = console.audio().drainSamples(pcm);
+            assertEquals(2 * (int) (console.audio().sampleRate() / console.frameRate()), samples);
+            assertNotEquals(0, pcm[0]);
+            assertNotEquals(0, pcm[1]);
+            console.setPressed(Button.A, true);
+            console.setPressed(Button.RIGHT, true);
+            console.runFrame();
+            assertEquals(0xee, console.read8(0x04000130));
+            assertNotEquals(before[0], pixels(console.video())[0]);
+        }
+    }
+
+    @Test
+    void dsFifoTranslatesAndTexturesAQuadAndRestoresMatrix() throws IOException {
+        int fifo = 0x04000400;
+        int[] commands = armStores(
+                0x04000304, 0x820f, 0x04000000, 0x10108,
+                0x04000240, 0x80, 0x06800000, 0x801f, 0x04000240, 0x83,
+                fifo, 0x1c111510, fifo, 1, fifo, 2048, fifo, 0, fifo, 0,
+                fifo, 0x2525402a, fifo, 7 << 26, fifo, 1, fifo, 0xf800f800, fifo, 0xf8000800,
+                fifo, 0x12412525, fifo, 0x08000800, fifo, 0x0800f800, fifo, 1,
+                fifo, 0x50, fifo, 0);
+        try (var console = ds(commands, new int[]{0xeafffffe})) {
+            for (int i = 0; i < 120; i++) console.step();
+            int[] image = pixels(console);
+            assertEquals(0xffff0000, image[96 * 256 + 192]);
+            assertEquals(0xff000000, image[96 * 256 + 80]);
+            assertEquals(0, console.read8(0x04000671)); // no translation after POP
+            assertEquals(16, console.read8(0x04000641)); // 1.0 in 20.12 format
+        }
+    }
+
+    @Test
+    void dsBatteryFileRetainsExistingCapacityAndRejectsTruncation() throws IOException {
+        int[] loop = {0xeafffffe};
+        try (var console = ds(loop, loop)) {
+            byte[] flash = new byte[512 * 1024];
+            flash[flash.length - 1] = 27;
+            console.store(directory, flash);
+            console.restoreBatteryData(console.load(directory).orElseThrow());
+            console.reset();
+            assertArrayEquals(flash, console.batteryData());
+            assertThrows(IOException.class, () -> console.store(directory, new byte[513]));
+            assertArrayEquals(flash, console.load(directory).orElseThrow());
+        }
+    }
+
+    @Test
+    void dsTouchFollowsThePhysicalScreenWhenSwapped() {
+        var left = new java.awt.Point(30, 30);
+        assertFalse(DsTouch.isTouchScreen(left, NdsConsole.Layout.VERTICAL, false));
+        assertTrue(DsTouch.isTouchScreen(new java.awt.Point(10, 192), NdsConsole.Layout.VERTICAL, false));
+        assertTrue(DsTouch.isTouchScreen(new java.awt.Point(256, 0), NdsConsole.Layout.HORIZONTAL, false));
+        assertTrue(DsTouch.isTouchScreen(left, NdsConsole.Layout.HORIZONTAL, true));
+        assertTrue(DsTouch.isTouchScreen(left, NdsConsole.Layout.SINGLE, true));
+        assertFalse(DsTouch.isTouchScreen(left, NdsConsole.Layout.SINGLE, false));
+    }
+
+    @Test
     void dsRunsBothCpusAndExchangesWordsThroughFifo() throws IOException {
         // ARM9 enables FIFO, sends 42, switches to Thumb, then loops.
         int[] arm9 = {
@@ -89,6 +166,78 @@ class ExperimentalCpuTest {
             console.write8(data, 0x21);
             console.write8(data, 0);
             assertEquals(0x5a, console.read8(data));
+        }
+    }
+
+    @Test
+    void n64CustomBootUsesTheSpBaseAndStillRejectsUnmappedTlbReads() throws IOException {
+        // LW t2,0x44(t3) expects t3 to point at the start of the bootstrap in SP DMEM.
+        try (var console = n64(new int[]{0x8d6a0044, 0x3c088000, 0xad0a0100, 0x1000ffff, 0})) {
+            console.write8(0xa4000087, 42);
+            assertEquals(256, console.advancePreview(false));
+            assertEquals(42, console.read8(0x80000103));
+            assertThrows(UnsupportedOperationException.class, () -> console.read8(0x44));
+        }
+    }
+
+    @Test
+    void n64StandardBootCopiesTheProgramAndChecksBoundsOnEveryReset() throws IOException {
+        var cart = ByteBuffer.allocate(0x101000).putInt(0, 0x80371240).putInt(8, 0x80000400);
+        // A zero-filled synthetic boot block with a four-byte CRC32 suffix matching IPL3 6105.
+        cart.putInt(0xffc, 0x8fe65e21);
+        putInstructions(cart, 0x1000, new int[]{0x3c088000, 0x2409002a, 0xad090100, 0x1000ffff, 0});
+        cart.putInt(0x100ffc, 0x12345678);
+        Path path = directory.resolve("synthetic.z64");
+        try (var console = new N64Console(RomLoader.load(Files.write(path, cart.array())), directory)) {
+            for (int i = 0; i < 2; i++) {
+                assertEquals(0, console.read8(0x80000103));
+                assertEquals(0x40, console.read8(0x800003f1));
+                assertEquals(0x78, console.read8(0x801003ff));
+                assertTrue(console.advancePreview(false) > 256);
+                assertEquals(42, console.read8(0x80000103));
+                console.reset();
+            }
+        }
+        var shortRom = RomLoader.load(Files.write(path, java.util.Arrays.copyOf(cart.array(), 0x2000)));
+        assertThrows(IOException.class, () -> new N64Console(shortRom, directory));
+        cart.putInt(8, 0x803ffffc);
+        var badAddress = RomLoader.load(Files.write(path, cart.array()));
+        assertThrows(IOException.class, () -> new N64Console(badAddress, directory));
+    }
+
+    @Test
+    void n64InterruptWakesAnIdleLoopAndAcknowledgesVi() throws IOException {
+        int[] program = {
+                0x3c088000, 0x3c09a430, 0x240a0080, 0xad2a000c, // MI unmasks VI
+                0x3c09a440, 0x240a0002, 0xad2a000c, 0x240a020d, 0xad2a0018,
+                0x240a0401, 0x408a6000, 0x1000ffff, 0 // enable IP2, wait for interrupt
+        };
+        byte[] handler = ByteBuffer.allocate(16).putInt(0xad200010).putInt(0x240a0037)
+                .putInt(0xad0a0200).putInt(0x42000018).array();
+        try (var console = n64(program)) {
+            for (int i = 0; i < handler.length; i++) console.write8(0x80000180 + i, handler[i]);
+            for (int i = 0; i < 11; i++) console.advancePreview(false);
+            assertEquals(0, console.read8(0x80000203));
+            console.advancePreview(false);
+            assertEquals(55, console.read8(0x80000203));
+            console.write8(0x80000203, 0);
+            console.advancePreview(false);
+            assertEquals(0, console.read8(0x80000203));
+        }
+    }
+
+    @Test
+    void n64MergesUnalignedWordsAndConvertsFloats() throws IOException {
+        int[] program = {
+                0x3c088000, 0x3c091234, 0x35295678,
+                0xa9090101, 0xb9090104, 0x890a0101, 0x990a0104, 0xad0a0108,
+                0x3c0b2000, 0x408b6000, 0x240c0015, 0x448c0000, // enable CU1 and MTC1
+                0x468000a0, 0x46021100, 0x4600218d, 0x440d3000, 0xad0d010c
+        };
+        try (var console = n64(program)) {
+            for (int ignored : program) console.step();
+            for (int i = 0; i < 4; i++) assertEquals((0x12345678 >>> (24 - 8 * i)) & 255, console.read8(0x80000108 + i));
+            assertEquals(42, console.read8(0x8000010f));
         }
     }
 

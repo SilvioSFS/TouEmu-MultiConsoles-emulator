@@ -56,6 +56,26 @@ final class PcmSpeed {
         return written;
     }
 
+    /** Follow the N64's measured field duration, with at most two output samples per input sample. */
+    int adaptPlayback(short[] input, int count, double duration) {
+        double scale = Math.max(1, Math.min(2, duration));
+        int written = 0;
+        for (int offset = 0; offset < count; offset += channels) {
+            phase += scale;
+            while (phase >= 1) {
+                phase -= 1;
+                double weight = hasPrevious ? phase / scale : 0;
+                for (int ch = 0; ch < channels; ch++) {
+                    int current = input[offset + ch];
+                    output[written++] = (short) Math.round(current + (previous[ch] - current) * weight);
+                }
+            }
+            System.arraycopy(input, offset, previous, 0, channels);
+            hasPrevious = true;
+        }
+        return written;
+    }
+
     private int stretch(short[] input, int count) {
         int written = 0;
         for (int offset = 0; offset < count; offset += channels) {

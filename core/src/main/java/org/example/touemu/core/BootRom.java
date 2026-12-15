@@ -33,6 +33,14 @@ public final class BootRom {
         this.expectedBytes = expectedBytes;
     }
 
+    /** Bytes decoded by a platform-specific archive reader. */
+    public static BootRom fromBytes(Path source, byte[] bytes, int expectedBytes) {
+        if (bytes.length != expectedBytes) {
+            return new BootRom(Status.INVALID_SIZE, source, null, bytes.length, expectedBytes);
+        }
+        return new BootRom(Status.LOADED, source, bytes.clone(), bytes.length, expectedBytes);
+    }
+
     public static BootRom load(Path path, int expectedBytes) throws IOException {
         try {
             if (!Files.readAttributes(path, BasicFileAttributes.class).isRegularFile()) {

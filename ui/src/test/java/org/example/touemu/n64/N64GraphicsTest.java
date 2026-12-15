@@ -1,0 +1,146 @@
+package org.example.touemu.n64;
+
+import org.junit.jupiter.api.Test;
+
+import java.nio.ByteBuffer;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class N64GraphicsTest {
+    @Test
+    void vectorLanesAccumulateProductsAndPreserveCarryAcrossAliasedOperands() {
+        RspVectors vectors = new RspVectors();
+        vectors.write(1, 0, 6);
+        vectors.write(2, 0, 7);
+        assertTrue(vectors.execute(vector(0x07, 1, 2, 3))); // VMUDH
+        assertEquals(42, vectors.read(3, 0));
+        assertTrue(vectors.execute(vector(0x0f, 1, 2, 1))); // VMADH
+        assertEquals(84, vectors.read(1, 0));
+        vectors.write(2, 2, -1);
+        vectors.write(1, 2, 1);
+        assertTrue(vectors.execute(vector(0x14, 1, 2, 3))); // VADDC
+        assertEquals(2, vectors.control(0));
+        assertTrue(vectors.execute(vector(0x10, 0, 0, 3))); // VADD
+        assertEquals(1, vectors.read(3, 2));
+        assertEquals(0, vectors.control(0));
+        vectors.reset();
+        assertEquals(0, vectors.read(1, 0));
+    }
+
+    private static int vector(int op, int vs, int vt, int vd) {
+        return 0x4a000000 | (vt << 16) | (vs << 11) | (vd << 6) | op;
+    }
+
+    @Test
+    void rasterizesTriangleOnlyAfterCompleteDmaAndClipsToItsEdges() {
+        var ram = ByteBuffer.allocate(1024);
+        var rdp = new Rdp(ram.array());
+        ram.putInt(0xff100003).putInt(512); // RGBA16, stride 4
+        ram.putInt(0xfa000000).putInt(0xff0000ff); // primitive red
+        ram.putInt(0xfc000000).putInt((3 << 6) | 3);
+        ram.putInt(0xc8800010).putInt(0x00100000); // (0,0), (4,0), (0,4)
+        ram.putLong(0).putLong(0).putInt(4 << 16).putInt(-1 << 16);
+        ram.putInt(0xe9000000).putInt(0);
+        rdp.write(0, 0);
+        assertFalse(rdp.write(4, 32));
+        assertEquals(0, ram.getShort(512));
+        assertTrue(rdp.write(4, ram.position()));
+        assertEquals(0xf801, ram.getShort(512) & 65535);
+        assertEquals(0, ram.getShort(542));
+    }
+
+    @Test
+    void loadsAndCopiesRgbaTextureWithoutOverrunningTheRectangle() {
+        var ram = ByteBuffer.allocate(1024);
+        var rdp = new Rdp(ram.array());
+        ram.putInt(0xff180003).putInt(512);
+        ram.putInt(0xef200000).putInt(0); // Copy cycle
+        ram.putInt(0xfd180001).putInt(256);
+        ram.putInt(0xf5180200).putInt(0);
+        ram.putInt(0xf4000000).putInt(4 << 12);
+        ram.putInt(0xe4004000).putInt(0).putInt(0).putInt(0x10000400);
+        ram.putLong(256, 0xff0000ff00ff00ffL);
+        rdp.write(0, 0);
+        rdp.write(4, ram.position());
+        assertEquals(ram.getLong(256), ram.getLong(512));
+        assertEquals(0, ram.getLong(520));
+    }
+
+    @Test
+    void transposedTransfersWrapDmemAndAddressEightDifferentRegisters() {
+        var vectors = new RspVectors();
+        byte[] dmem = new byte[4096];
+        for (int i = 0; i < 8; i++) vectors.write(16 + i, i * 2, 0x5500 + i);
+        int transfer = (16 << 16) | (11 << 11);
+        assertTrue(vectors.transfer(dmem, (58 << 26) | transfer, 4096));
+        vectors.reset();
+        assertTrue(vectors.transfer(dmem, (50 << 26) | transfer, 0));
+        for (int i = 0; i < 8; i++) {
+            assertEquals(0x5500 + i, vectors.read(16 + i, i * 2));
+            assertEquals(0, vectors.read(16 + i, (i * 2 + 2) & 15));
+        }
+    }
+
+    @Test
+    void xbusReadsCommandsFromDmemAndDoubleResolutionSamplesTriangleEdges() {
+        var ram = ByteBuffer.allocate(4096);
+        var dmem = ByteBuffer.allocate(4096);
+        var rdp = new Rdp(ram.array(), dmem.array());
+        var vi = new int[14];
+        vi[0] = 2;
+        vi[1] = 512;
+        vi[2] = 320;
+        var video = new N64Video(rdp, vi);
+        video.setDoubleResolution(true);
+        dmem.putInt(0xff10013f).putInt(512); // 320 pixels per row
+        dmem.putInt(0xfa000000).putInt(0xff0000ff);
+        dmem.putInt(0xfc000000).putInt((3 << 6) | 3);
+        dmem.putInt(0xc8800004).putInt(0x00040000); // (0,0), (1,0), (0,1)
+        dmem.putLong(0).putLong(0).putInt(1 << 16).putInt(-1 << 16);
+        dmem.putInt(0xe9000000).putInt(0);
+        rdp.write(12, 2);
+        rdp.write(0, 0);
+        assertTrue(rdp.write(4, dmem.position()));
+        int[] pixels = new int[640 * 480];
+        video.copyArgbTo(pixels);
+        assertEquals(0xffff0000, pixels[0]);
+        assertEquals(0xff000000, pixels[641]);
+        video.setDoubleResolution(false);
+        assertEquals(320, video.width());
+        assertEquals(240, video.height());
+    }
+
+    @Test
+    void threePointFilteringSelectsBothHalvesOfATexelSquare() {
+        var texture = new RdpTextures();
+        texture.reset();
+        byte[] ram = ByteBuffer.allocate(32).putInt(0x000000ff).putInt(0xff0000ff).putLong(0)
+                .putInt(0x00ff00ff).putInt(0x0000ffff).array();
+        texture.command(0x3d, 0xfd180003, 0, ram);
+        texture.command(0x35, 0xf5180000, 0, ram);
+        texture.command(0x33, 0, 7 << 12, ram);
+        texture.command(0x35, 0xf5180200, 0, ram);
+        texture.command(0x32, 0, (4 << 12) | 4, ram);
+        assertEquals(0x404000ff, texture.filtered(0, 8, 8, 0));
+        assertEquals(0x404080ff, texture.filtered(0, 24, 24, 0));
+    }
+
+    @Test
+    void twoCycleCombinerSamplesTheSecondTileFromItsOwnTmemAddress() {
+        var ram = ByteBuffer.allocate(1024);
+        var rdp = new Rdp(ram.array());
+        ram.putInt(0xff180003).putInt(512);
+        ram.putInt(0xef100000).putInt(0);
+        ram.putInt(0xfcffffff).putInt((2 << 15) | (6 << 9) | 0xff000000); // TEXEL1, then COMBINED
+        for (int tile = 0; tile < 2; tile++) {
+            ram.putInt(0xfd180000).putInt(256 + tile * 4);
+            ram.putInt(0xf5180200 | tile).putInt(tile << 24);
+            ram.putInt(0xf4000000).putInt(tile << 24);
+        }
+        ram.putInt(0xe4004004).putInt(0).putLong(0);
+        ram.putLong(256, 0xff0000ff00ff00ffL);
+        rdp.write(0, 0);
+        rdp.write(4, ram.position());
+        assertEquals(0x00ff00ff, ram.getInt(512));
+    }
+}

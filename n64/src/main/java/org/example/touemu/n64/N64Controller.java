@@ -15,17 +15,16 @@ public final class N64Controller implements Input {
             Button.C_UP, Button.C_DOWN, Button.C_LEFT, Button.C_RIGHT};
     private final InputState buttons = new InputState();
     private final byte[] pak = new byte[PAK_SIZE];
-    private Accessory accessory = Accessory.NONE;
-    private boolean connected;
-    private boolean rumbling;
-    private int x, y;
+    private volatile Accessory accessory = Accessory.NONE;
+    private volatile boolean connected;
+    private volatile boolean rumbling;
+    private volatile int stick;
 
     @Override public void setPressed(Button button, boolean pressed) { buttons.setPressed(button, pressed); }
     @Override public boolean isPressed(Button button) { return buttons.isPressed(button); }
 
     public void setStick(int x, int y) {
-        this.x = Math.max(-80, Math.min(80, x));
-        this.y = Math.max(-80, Math.min(80, y));
+        stick = (Math.max(-80, Math.min(80, x)) << 8) | (Math.max(-80, Math.min(80, y)) & 255);
     }
 
     public void setConnected(boolean connected) {
@@ -70,8 +69,9 @@ public final class N64Controller implements Input {
                 }
                 ram[reply] = (byte) (pressed >>> 8);
                 ram[reply + 1] = (byte) pressed;
-                ram[reply + 2] = (byte) x;
-                ram[reply + 3] = (byte) y;
+                int position = stick;
+                ram[reply + 2] = (byte) (position >> 8);
+                ram[reply + 3] = (byte) position;
                 yield true;
             }
             case 2 -> tx == 3 && rx == 33 && readPak(ram, command, reply);

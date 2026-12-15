@@ -18,6 +18,10 @@ Gere cada pacote no sistema de destino, na pasta que contém o [POM principal](.
 
 O JAR usado nos dois sistemas inclui os módulos experimentais `nds` e `n64` e os temas do desktop. O workflow confere a presença de `NdsConsole.class` e `N64Console.class` em `jpackage-input`. No Android, o Gradle compila os mesmos núcleos Java no APK universal e nas variantes por arquitetura. [Validação dos pacotes com DS e N64](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-7)
 
+### Pasta externa de BIOS do DS e N64
+
+A compilação e a instalação dispensam as BIOS. O JAR e os instaladores não incluem a pasta `BIOS/`. O desktop procura essa pasta na raiz da instalação, mesmo ao abrir o TouEmu por um atalho. No Windows ela fica ao lado de `TouEmu.exe`. No Linux fica ao lado do diretório `bin/`. Para usar uma pasta já existente sem escrever no diretório de instalação, selecione-a em **Arquivo → BIOS** para cada console. [Arquivos aceitos e execução pelo JAR](BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64)
+
 ## Linux Mint ou Ubuntu
 
 Instale o CMake e o compilador, o Maven e um JDK completo. Para o `.deb`, instale também `fakeroot` e `dpkg-dev`.

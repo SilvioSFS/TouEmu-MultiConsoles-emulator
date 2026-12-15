@@ -1,6 +1,142 @@
 # Estado do projeto
 
-Atualizado em 13 de dezembro de 2026, na Parte 3, fase 7.
+Atualizado em 15 de dezembro de 2026.
+
+## Marco 3 · Nintendo 64 na janela principal
+
+**Parcial, verificado no Linux em 15/12/2026.** O desktop abre a ROM do N64 na janela principal com o tema Grafite. A execução usa uma thread própria. O avanço manual permanece em **Preferências → Modo desenvolvedor do N64**, desativado por padrão. O Android continua com a prévia.
+
+### Verificações do N64
+
+- **Build.** JDK 21 e `mvn -o clean verify` com as dependências nativas locais em uma cópia temporária. Os 105 testes passaram, sem falhas nem testes ignorados. A construção isolada evitou alterar arquivos de `target/` já rastreados pelo Git. O JAR contém o núcleo e o tema do N64. A inspeção não encontrou cartuchos, saves nem arquivos de BIOS.
+- **Cartuchos e boot.** Os testes existentes cobrem a normalização de [.z64, .v64, .n64 e .u64](FORMATOS.md#cabeçalhos-de-ds-e-n64), inclusive em ZIP. O boot HLE funciona sem PIF original. A presença de `pif.rom` permite inspecionar o tamanho, mas o código do firmware não é executado.
+- **Demos e testes de hardware.** Executei no JAR as duas demos Hello World de 16 bits (CPU e RDP) e os testes CPUADD, CP1ADD, RSPCPUADD, RSPCP2LTV, RSPCP2VADD e RSPCP2VMADN da [coleção de PeterLemon](https://github.com/PeterLemon/N64), de [domínio público](https://github.com/PeterLemon/N64/blob/master/LICENSE). As demos produziram imagem e os testes exibiram PASS. Os arquivos ficaram fora do projeto. O CP1ADD revelou que a FPU precisava estar habilitada no fim do boot. A transposição vetorial corrigiu a parada de Zelda em `EAB05800`.
+- **Zelda Ocarina of Time (USA, Rev 2).** O ZIP fornecido foi aberto sem PIF. No núcleo, entradas simuladas de Start e A levaram à seleção de arquivos e à criação de um nome. Uma nova sessão leu os dados de SRAM, mostrou o mesmo nome e os três corações e entrou na introdução. Avancei os diálogos de Navi com A. Depois que os corações e botões apareceram, as mudanças de direção do analógico simulado moveram Link da cama para diferentes lados da casa. A jogabilidade foi verificada nesse trecho. Houve amostras estéreo não nulas no título e na introdução. A tela de nome apresentou caracteres japoneses nessa revisão americana. A aparência e o idioma dessa tela ainda precisam de correção.
+- **Janela e controles.** Em tela virtual Xvfb com perfil isolado, testei a abertura do ZIP, P para pausar e retomar, Shift e T para Z e C-cima e a troca de resolução e proporção. Controle simulado nas portas 1 e 4, quatro dispositivos simultâneos, desconexão, reconexão, zona morta e gatilho passaram na verificação local. Os [testes de sessão](../ui/src/test/java/org/example/touemu/n64/N64SessionTest.java) cobrem os tipos de save e a restauração com quatro Paks. A vibração foi verificada pelo sinal do Rumble Pak.
+
+### Desempenho e limites do N64
+
+No Core i3-8100 com Linux e Java 21, medi os primeiros 1.200 campos NTSC do Zelda, sem entrada e sem esperar o relógio real. Um programa temporário drenou o áudio e comparou o hash dos pixels de cada campo com o anterior, fora do Swing. O teste anterior usou diretamente 781.250 ticks de CPU e 800 amostras estéreo por campo. O novo usou `runFrame()` do JAR com áudio a 48 kHz. As 529 mudanças de imagem em cada execução incluem a animação de abertura. Um campo da VI pode repetir a imagem anterior.
+
+| Configuração | Tempo | Campos/s | Mudanças de imagem/s | Mudanças/s nos últimos 600 campos |
+| --- | ---: | ---: | ---: | ---: |
+| Núcleo anterior, 320 × 240 | 41,870 s | 28,7 | 12,6 | 7,5 |
+| JAR atual, 320 × 240 | 24,850 s | 48,3 | 21,3 | 13,5 |
+| JAR atual, 640 × 480 | 58,799 s | 20,4 | 9,0 | 5,6 |
+
+Em um teste separado com a SRAM restaurada, o núcleo completou 18.000 campos em 364,23 s sem exceção, incluindo a introdução e o controle na casa. O teste usou entradas programadas e execução sem limite. A velocidade variou durante a partida.
+
+**Parcial.** O contador da janela mede campos executados. A meta é 60 por segundo em NTSC e 50 em PAL. Os resultados variam conforme a cena e a carga do computador. O teste anterior já excluía o limite de 12 ms da prévia. A execução contínua ainda pode ficar abaixo do tempo real, sobretudo em 640 × 480. O áudio ao vivo acompanha quedas de velocidade até o limite de 2× de alongamento, com possível alteração de tom e cortes.
+
+A cobertura de CPU, FPU, TLB, instruções vetoriais, texturas, mistura, profundidade e temporização continua incompleta. A RDRAM é de 4 MiB. O renderizador usa software. A opção OpenGL fica pendente. O tipo de save novo depende da seleção manual e a FlashRAM simula as operações de gravação sem atraso.
+
+**Não verificado.** Partida completa, outros títulos comerciais, jogos PAL, fidelidade do som em alto-falantes, EEPROM e FlashRAM em jogos comerciais, gamepads e vibração físicos, partida de quatro jogadores, Windows e dispositivos Android. Estados completos, rewind e netplay continuam pendentes para DS e N64.
+
+### Como validar o Marco 3
+
+1. Compile com `mvn clean verify` usando JDK 21 e abra `java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`. Em **Arquivo → Abrir ROM…**, selecione o ZIP do Zelda ou a ROM. Deixe o modo desenvolvedor desmarcado. Para esse jogo, mantenha a memória padrão SRAM.
+2. Aguarde a tela de título e pressione **Enter** para Start. Use **Z** para A, **X** para B, **W/A/S/D** para o analógico, **Shift** para o gatilho Z e **T/F/G/H** para os botões C. Teste **P**, o volume e o canal AI. Crie um arquivo em um espaço livre e reabra o jogo para conferir se o nome voltou. Confirme o arquivo, avance os diálogos com **Z** e teste o movimento pela casa assim que aparecerem os corações.
+3. Em **Tela → Nintendo 64**, compare 320 × 240 e 640 × 480 na mesma cena. Confira **Tela larga 16:9**. Essa opção alarga a imagem e mantém o campo de visão. Para mais velocidade, use 320 × 240.
+4. Em **Emulação → Multiplayer local → Atribuir controles…**, selecione as portas e acessórios. [Controles](ENTRADA.md#controles-de-ds-e-n64) · [Tipos e tamanhos de save](FORMATOS.md#saves-de-ds-e-n64)
+
+## Marco 2 · Nintendo DS na janela principal
+
+**Parcial, com partida verificada no Linux em 14/12/2026.** O DS abre diretamente na janela principal, com duas telas, teclado, perfis de entrada, toque por mouse, áudio e indicador de FPS. A execução contínua usa a thread de emulação e tem meta de 59,83 quadros por segundo. O avanço manual e o segundo DS ficam em **Preferências → Modo desenvolvedor do DS**, desativado por padrão. A escolha vale para a próxima abertura de cartucho na sessão.
+
+**Núcleo.** O ARM9 passou pela leitura de CP15 que interrompia o Marco 1. A implementação amplia ARM e Thumb, inclui caches, TCM, troca de contexto de interrupções, temporizadores, FIFO, DMA, leitura do cartão, SPI e relógio. Os dois motores 2D compõem fundos e sprites. A geometria 3D processa comandos, matrizes e texturas por software. O mixer de 16 canais produz áudio por linha. Consulte a [arquitetura](ARQUITETURA.md#execução-experimental-de-ds-e-n64) e os [tamanhos de EEPROM e Flash](FORMATOS.md#saves-de-ds-e-n64).
+
+### O que foi verificado
+
+- Com JDK 21 no Linux, `mvn clean verify` passou em 94 testes, sem falhas ou testes ignorados. O build foi executado em uma cópia temporária com dependências locais, sem a pasta de BIOS. A inspeção do JAR confirmou que os arquivos de teste, ROMs, BIOS e saves ficaram de fora.
+- Os [testes do barramento](../ui/src/test/java/org/example/touemu/nds/DsHardwareTest.java) cobrem caches, TCM, temporizadores em cascata, interrupção de VBlank sem BIOS, FIFO, SPI, relógio e Flash. Os [testes do console](../ui/src/test/java/org/example/touemu/ui/ExperimentalCpuTest.java) incluem um pequeno programa montado durante o teste que altera a imagem ao receber botões, desenha nas duas telas e produz PCM estéreo. Também verificam um quadrilátero texturizado, a inversão do toque e a preservação do save.
+- O [homebrew Blimp Chicken DS](https://github.com/My-name-is-TJ/blimp-chicken-ds/releases/tag/NdsFile), cujo autor [publicou o jogo sob CC0](https://github.com/My-name-is-TJ/blimp-chicken-ds#license), executou 560 quadros no JAR com os arquivos externos e outros 560 com a pasta vazia. Nos dois casos houve áudio PCM, introdução e partida. As duas imagens do último quadro coincidiram.
+- **New Super Mario Bros. (USA)** abriu pelo ZIP com os três componentes do RAR em `BIOS/`. Em perfil de teste isolado no Xvfb, a janela principal exibiu as duas telas. Clicar em **Mario Game** com a mira abriu **Select a file**. Teclado, pausa e retomada também responderam. Uma execução do núcleo do JAR com entradas programadas chegou ao Mundo 1 e à fase 1-1, com deslocamento, salto, rolagem do cenário, atualização do mapa e PCM com sinal.
+- **Desempenho parcial.** Sem limite de velocidade e sem Swing, 3.500 quadros do jogo levaram 57,152 s, média de 61,2 quadros/s. Os sete intervalos de 500 quadros variaram entre 44,1 e 90,8 quadros/s. O teste inclui a cópia da imagem, leitura do PCM e amostras para diagnóstico. A janela com limite de velocidade atingiu 60 FPS nos menus e apresentou quedas. A taxa constante ainda não está garantida.
+
+**Limites.** Há cenas com composição incompleta. O renderizador simplifica iluminação, recorte, transparência e efeitos por linha. A fila 3D e o DMA têm temporização aproximada. A cobertura de instruções, proteção de memória, serviços sem BIOS e dispositivos SPI é parcial. O relógio usa a hora local e não é determinístico. O firmware é lido sem ser modificado. O modo automático de save estima a capacidade pela ROM e respeita um arquivo existente válido.
+
+**Não verificado neste marco.** Qualidade do som nos alto-falantes, gravação e retomada de progresso feita pelo próprio Mario, partida completa, outros jogos comerciais, gamepad físico, Windows e Android. O Android continua com a prévia. O N64 ficou fora deste marco.
+
+### Como validar o Marco 2
+
+1. Deixe os arquivos do DS em `BIOS/` como no Marco 1. Com o JDK 21, execute `mvn clean verify` e depois `java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`.
+2. Em **Arquivo → Abrir ROM…**, abra o ZIP ou o arquivo `.nds`. Confira a janela principal e o áudio. O relatório fica em **Arquivo → BIOS → Verificar BIOS do DS…**.
+3. Clique em **Mario Game** na tela inferior. Escolha um arquivo, avance com Z e use a seta para a direita no mapa. Entre na fase com Z. Teste salto, movimento, volume e pausa com P. Observe os FPS nas transições.
+4. Em **Tela → Telas do DS**, teste a disposição horizontal e a inversão. Para testar a prévia, marque **Preferências → Modo desenvolvedor do DS** e reabra a ROM. Desmarque a opção e reabra para voltar à execução contínua.
+
+## Marco 1 · BIOS do DS e inicialização direta
+
+**Diagnóstico.** Os três arquivos do DS estavam dentro de `Nintendo DS Bios and Firmware.rar`. O carregador procurava arquivos soltos e não lia o RAR. Os nomes e tamanhos estavam corretos. O arquivo `Z64 BIOS.7z` contém versões do firmware do acessório Mr. Backup Z64, sem PIF ROM de 1.984 bytes.
+
+**Implementado.** DS e N64 usam [uma pasta externa por vez](BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64) no desktop. Por padrão, é `BIOS/` na raiz do projeto ou da instalação. Uma escolha explícita substitui esse padrão. A busca automática ignora as cópias anteriores em `~/.emulador/bios/`. O DS aceita arquivos soltos e lê diretamente do RAR os componentes que faltarem, em memória. A BIOS ARM7 permite preparar a área segura do cartucho. O N64 identifica o nome do pacote Z64 no diagnóstico e mantém o boot HLE com PIF opcional.
+
+**Verificado no Linux.** Com JDK 21, `mvn -Pinstaller clean verify` passou em 83 testes, sem falhas nem testes ignorados. Os [testes de inicialização](../ui/src/test/java/org/example/touemu/ui/DsBootTest.java) usam dados sintéticos e cobrem isolamento da pasta, caminhos dos lançadores, leitura de RAR, tamanhos, integridade, decifração e reinício. Os quatro testes Android de `PreviewTest` passaram na JVM.
+
+**Empacotamento.** A cópia de build não tinha a pasta `BIOS/`. A inspeção do `.deb` e dos JARs confirmou a ausência dos pacotes locais e dos três binários do DS. Com a pasta externa ligada à raiz da instalação temporária, o executável extraído do `.deb` abriu os ZIPs de DS e N64 pelo Xvfb a partir de outro diretório. O DS reconheceu os três arquivos e o N64 indicou o acessório Z64 e o boot HLE. No JAR portátil, os dados lidos do RAR coincidiram byte a byte com a leitura independente por `bsdtar`. Os dois pacotes continuam ignorados pelo Git.
+
+**Teste do cartucho informado.** A entrada de New Super Mario Bros. (USA) no ZIP já continha o marcador de área decifrada. Uma verificação independente em memória com a BIOS do usuário reproduziu o CRC16 da área cifrada registrado no cabeçalho. A imagem original e a variante recifrada em memória produziram os mesmos 16 KiB na RAM em dois resets. A ROM e o ZIP foram preservados.
+
+**Histórico do Marco 1.** Nos dois casos o ARM9 executou três passos e parou em `EE110F10` no endereço `02000A5C`. A instrução lê o [registrador de controle do CP15](https://mgba-emu.github.io/gbatek/#armcp15controlregister), implementado no Marco 2. A parada foi superada e os testes atuais estão no início da página. O firmware original não é executado. **Não verificado** com outro cartucho comercial cifrado na origem, Windows, APK ou aparelho real. Desempenho e visual do N64 ficaram fora deste marco.
+
+### Como validar o Marco 1
+
+1. Execute `mvn clean verify` e abra `java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`.
+2. Deixe `Nintendo DS Bios and Firmware.rar` diretamente em `BIOS/` na raiz do projeto. Se já havia uma pasta salva, selecione `BIOS/` em **Arquivo → BIOS**. Abra o ZIP do DS. Em **Arquivo → BIOS → Verificar BIOS do DS…**, confira os três arquivos aceitos, o caminho da pasta e a mensagem de área já decifrada.
+3. Feche o diagnóstico. Para a revisão testada, o jogo deve avançar além da leitura do CP15 e chegar ao título.
+4. Para repetir os testes sintéticos sem alterar os seus arquivos, execute `mvn -pl ui -am -Dtest=DsBootTest,ExperimentalConsoleTest -Dsurefire.failIfNoSpecifiedTests=false test`. No N64, abra um cartucho sem `pif.rom` e confirme que a indicação de PIF opcional permite o boot HLE.
+
+## Inicialização do N64 e formatos alternativos
+
+**Erro reproduzido e corrigido.** O arquivo `.z64` de Ocarina of Time (USA, Rev 2) já passava pela validação. A terceira instrução do código de inicialização, em `0xA4000048`, lia o endereço em `t3` acrescido de `0x44`. O boot deixava `t3` zerado e a TLB rejeitava o acesso a `0x00000044`. A ausência da PIF opcional não causou a falha. O núcleo agora prepara a entrada na RDRAM para o IPL3 reconhecido e fornece a base correta ao código de inicialização próprio dos demais cartuchos. A verificação de páginas continua ativa.
+
+**Verificado no Linux.** Em uma cópia temporária com JDK 21 e dependências locais, `mvn clean verify` passou nos 74 testes, sem falhas nem testes ignorados. Os testes sintéticos incluem o acesso por `t3`, rejeição de acesso sem mapeamento, reinício, interrupção da VI, cálculos vetoriais, triângulos, texturas e normalização de arquivos. GBA, GB/GBC e NES executaram programas sintéticos com extensões alternativas e produziram áudio. O JAR respondeu a `--help`.
+
+**Teste local do cartucho informado.** Sem PIF, a ROM solta completou 1,5 bilhão de passos no interpretador sem exceção. O ZIP produziu o mesmo SHA-256. No teste do JAR com a entrada do ZIP, a prévia completou 3.000 atualizações, com 434 mudanças no conteúdo da imagem e 731 lotes de áudio com sinal. Os valores dependem da máquina e do tempo disponível por atualização. Os testes leram os arquivos originais fora do repositório e não gravaram saves.
+
+**Parcial e não verificado.** A presença de pixels e amostras não comprova fidelidade gráfica, som sincronizado, velocidade real ou partida completa. O N64 ainda tem limitações de instruções, temporização, efeitos, texturas, memória e saves. Outros títulos e revisões precisam de teste. As classes Android alteradas compilaram com `javac` e a API 37.2, e os quatro testes de `PreviewTest` passaram na JVM. APK, dispositivos Android, Windows, instaladores e interação manual com a janela não foram verificados nesta correção.
+
+### Como conferir a correção
+
+Para reproduzir a prévia histórica, marque **Preferências → Modo desenvolvedor do N64** antes de selecionar o cartucho. O fluxo normal está no [Marco 3](#marco-3--nintendo-64-na-janela-principal).
+
+1. Execute `mvn clean verify` com o JDK 21 e abra `java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`.
+2. Selecione o cartucho em **Arquivo → Abrir ROM…**. Para a revisão testada, o relatório deve indicar entrada direta na RAM. Clique em **Executar** e aguarde a primeira imagem. Confira se o contador avança sem a falha em `00000044`.
+3. Teste **P** para pausar, **Avançar 256 instruções** para avançar um lote e **Reiniciar** para repetir o boot. Confira imagem, som e resposta de Start. Repita com a entrada do ZIP e verifique se a biblioteca conserva uma única entrada para o mesmo conteúdo.
+4. Experimente os [formatos alternativos](FORMATOS.md#cartuchos-aceitos). Um arquivo `.bin` sem cabeçalho reconhecido deve ser recusado ao abrir e ignorado na seleção do ZIP.
+
+## Como validar a Parte 3, fase 8
+
+O suporte ao Nintendo DS e ao Nintendo 64 é **experimental**. A tabela resume a situação atual. Os registros das fases anteriores descrevem o que existia na data de cada teste. Para começar, veja [como abrir os jogos](../README.md#como-testar-ds-e-n64).
+
+| Recurso | Nintendo DS | Nintendo 64 |
+| --- | --- | --- |
+| [ROMs e ZIPs](FORMATOS.md#cabeçalhos-de-ds-e-n64) | Cabeçalho, CRC e seções ARM9/ARM7 verificados com cartuchos sintéticos | Quatro ordens de bytes testadas, com cobertura para ROMs soltas e em ZIP |
+| [Firmware](BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64) | Busca de BIOS e firmware. Boot direto com preparação da área segura pela BIOS ARM7 quando necessária | Inspeção da PIF opcional e boot HLE. O firmware do acessório Z64 é incompatível |
+| [CPU, memória, vídeo e áudio](ARQUITETURA.md#execução-experimental-de-ds-e-n64) | **Parcial.** ARM9 e ARM7, duas telas, sprites, 3D, toque e mixer de 16 canais. Cobertura de instruções, temporização e efeitos incompletos | **Parcial.** VR4300 com ponto flutuante, RSP escalar e vetorial, retângulos, triângulos e texturas no RDP, vídeo VI e áudio AI. Faltam precisão e cobertura de hardware |
+| [Saves](FORMATOS.md#saves-de-ds-e-n64) e [códigos](FORMATOS.md#códigos-de-trapaça) | EEPROM e Flash de vários tamanhos. Action Replay parcial no desktop | SRAM, EEPROM ou FlashRAM e quatro Controller Paks por ROM. GameShark parcial no desktop |
+| [Entrada](ENTRADA.md#controles-de-ds-e-n64) e [multiplayer local](MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64) | Toque por mouse e transporte de dados entre dois DS no mesmo processo. Pareamento em jogos pendente | Quatro portas Joybus e sinal do Rumble Pak testados. Vibração física não verificada |
+| Desktop | Execução na janela principal, biblioteca, tema [DS · Polar](TEMAS.md), layouts e captura da tela composta | Execução na janela principal, biblioteca, tema [N64 · Grafite](TEMAS.md), portas e captura |
+| [Android](ANDROID.md#nintendo-ds-e-nintendo-64-no-celular) | Duas telas, rotação e toque verificados em Android 13 virtual | Analógico virtual e botão A verificados em Android 13 virtual |
+
+**Nos dois consoles**, seguem pendentes o boot pelo firmware original, os estados salvos, a rebobinagem e o netplay. Os dois avançam por quadros na janela principal e por lotes na prévia de desenvolvedor.
+
+### Testes automatizados sem ROMs ou BIOS externas
+
+1. Para a verificação completa do desktop, execute `mvn clean verify` com um JDK 21 completo e os [pré-requisitos do build](INSTALADORES.md). O comando abaixo executa apenas os testes de cartuchos, hardware experimental e temas. Elas criam os dados de teste em diretórios temporários.
+
+   ```bash
+   mvn -pl ui -am -Dtest=ExperimentalConsoleTest,ExperimentalCpuTest,DsHardwareTest,DsBootTest,ThemeTest -Dsurefire.failIfNoSpecifiedTests=false test
+   ```
+
+2. No Android, com o [SDK configurado](ANDROID.md#compilar), execute `./gradlew :app:testDebugUnitTest` em `android/`. O [PreviewTest](../android/app/src/test/java/org/example/touemu/android/PreviewTest.java) testa as áreas de toque, a troca de layout, o analógico e a persistência da bateria em pasta temporária.
+
+### Validação manual e resultados
+
+Para conferir a interface com cartuchos de teste próprios, siga o [roteiro de desktop e Android](#como-validar-a-parte-3-fase-7). Compare os avisos da janela com o [guia de firmware](BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64) e as teclas com a [tabela de controles](ENTRADA.md#controles-de-ds-e-n64).
+
+**Verificado nesta fase.** No Linux x86-64, com JDK 21 e dependências locais em uma cópia temporária, `mvn clean verify` compilou os sete módulos e passou nos 64 testes, sem falhas nem testes ignorados. O JAR respondeu a `--help`. O comando seletivo repetiu 30 desses testes. Os quatro testes de `PreviewTest` passaram na JVM com JUnit 4.13.2, compilados diretamente com `javac`. A revisão dos guias incluiu os links locais, as âncoras e a estrutura das tabelas Markdown.
+
+**Não verificado nesta fase.** A revisão foi documental. O APK, os instaladores e o workflow não foram executados novamente. Os testes de integração anteriores estão na [fase 7](#como-validar-a-parte-3-fase-7). Seguem sem confirmação jogos comerciais, ROMs externas de domínio público, Windows, celulares ARM, controles físicos e desempenho em hardware real.
 
 ## Como validar a Parte 3, fase 7
 
@@ -82,7 +218,7 @@ No Linux, o Maven passou com **55 testes**. Em Xvfb, os dois cartuchos sintétic
 
 O build Linux passou com **51 testes**. Em Xvfb, a janela abriu ROMs sintéticas, exibiu as cores esperadas e alternou o layout e a inversão do DS. Os testes Maven também cobriram triângulo do DS, leitura das coordenadas de toque pelo ARM7 e retângulos do N64 nos dois formatos de cor. Jogos comerciais, ROMs externas, Android, Windows e OpenGL estão **não verificados** nesta fase. [Referência de vídeo do DS](https://mgba-emu.github.io/gbatek/) · [Manual de programação do RDP](https://ultra64.ca/files/documentation/nintendo/Nintendo_64_Programming_Manual_NU6-06-0030-001G_HQ.pdf)
 
-O workflow de Releases passou no `actionlint`. Uma simulação local verificou a prévia de `main`, a publicação de uma tag `v*` e a reexecução com os três instaladores já publicados. A execução remota do workflow atualizado está **não verificada**. [Publicação pelo GitHub Desktop](GITHUB-ACTIONS.md#verificar-a-execução)
+O workflow de Releases passou no `actionlint`. Uma simulação local verificou a prévia de `main`, a publicação de uma tag `v*` e a reexecução com os três instaladores já publicados. A execução remota do workflow atualizado estava **não verificada** nesta fase. [Fluxo atual de publicação](GITHUB-ACTIONS.md#conferir-o-primeiro-push)
 
 ## Como validar a Parte 3, fase 2
 
@@ -91,9 +227,9 @@ O workflow de Releases passou no `actionlint`. Uma simulação local verificou a
 | DS | Boot direto das seções ARM9 e ARM7, subconjunto ARM/Thumb, alternância 2:1, RAM principal espelhada, FIFO, DMA imediato, timers e sinalização de interrupções em IF, leitura do cabeçalho do cartão e EEPROM de 512 bytes em memória | **Parcial.** Faltam instruções, modos privilegiados, entrega de IRQ ao processador, temporização precisa e DMA por evento, boot por BIOS, criptografia do cartão, outros tipos de EEPROM e Flash |
 | N64 | Boot HLE mínimo, subconjunto inteiro do VR4300 com delay slot, RDRAM, segmentos diretos, TLB com escrita indexada, DMA em PI, SI e SP, RSP escalar com BREAK, registrador de interrupções MI e SRAM de 32 KiB em memória | **Parcial.** Faltam instruções e exceções completas, FPU, temporização e cache, vetores do RSP, protocolo PIF, EEPROM de 4/16 Kbit, FlashRAM e Controller Pak. VI e AI expõem registradores, com vídeo e áudio pendentes |
 
-Os saves desses dispositivos sobrevivem ao reset da mesma instância. A persistência em disco e a identificação automática do tipo de save estão pendentes. Na interface, DS e N64 ainda abrem no diálogo de inspeção. BIOS reais em execução, ROMs externas de domínio público, jogos comerciais, Windows e Android estão **não verificados** nesta fase.
+Na fase 2, os saves sobreviviam ao reset da mesma instância, e a interface oferecia um diálogo de inspeção. A [fase 5](#como-validar-a-parte-3-fase-5) acrescentou persistência em disco para os tipos de save descritos acima. A identificação automática do tipo de save continua pendente.
 
-No Linux, `mvn clean verify` passou com **47 testes**, incluindo seis cartuchos sintéticos gerados em diretório temporário. Para rodar apenas esses seis, use `mvn -pl ui -am -Dtest=ExperimentalCpuTest -Dsurefire.failIfNoSpecifiedTests=false test`. [Arquitetura ARM](https://documentation-service.arm.com/static/5f8dacc8f86e16515cdb865a) · [Manual NEC VR4300](https://n64dev.org/p/U10504EJ7V0UMJ1.pdf)
+No Linux, `mvn clean verify` passou com **47 testes**, incluindo seis cartuchos sintéticos gerados em diretório temporário. A classe `ExperimentalCpuTest` passou a incluir também vídeo, áudio, entrada e multiplayer. [Testes atuais](#como-validar-a-parte-3-fase-8) · [Arquitetura ARM](https://documentation-service.arm.com/static/5f8dacc8f86e16515cdb865a) · [Manual NEC VR4300](https://n64dev.org/p/U10504EJ7V0UMJ1.pdf)
 
 ## Downloads e APK universal
 
@@ -101,7 +237,7 @@ O README aponta para os instaladores da última Release. Localmente, `assembleRe
 
 ## Como validar a Parte 3, fase 1
 
-Na fase 1, os módulos passaram a implementar os contratos do core para inspeção. Para o estado atual da execução de instruções e memória, veja a fase 2 acima.
+Na fase 1, os módulos passaram a implementar os contratos do core para inspeção. Hoje o diagnóstico aparece na janela **Console experimental**. [Estado atual da execução](#como-validar-a-parte-3-fase-8)
 
 1. Com um JDK completo, rode `mvn clean verify` e abra a interface pelo JAR em `ui/target`.
 2. Em **Arquivo → BIOS**, escolha a pasta de firmware de cada console. Para o DS, extraia os três arquivos do RAR em uma pasta externa ao projeto. Para o N64, use uma pasta vazia para conferir o aviso de PIF ausente, ou uma pasta com `pif.rom` de 1.984 bytes. O arquivo `Z64 BIOS.7z` contém firmware do acessório Mr. Backup Z64. [Nomes e tamanhos](BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64)

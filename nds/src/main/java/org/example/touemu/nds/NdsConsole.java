@@ -7,64 +7,111 @@ import org.example.touemu.core.ExperimentalAudio;
 import org.example.touemu.core.RomImage;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 
 public final class NdsConsole extends ExperimentalConsole {
-    private DsMemory memory;
+    private final DsMemory memory;
     private ArmCpu arm9;
     private ArmCpu arm7;
     private boolean initialized;
-    private int steps;
+    private int arm9Wait;
+    private long sampleFraction;
+    private static final int LINES = 263;
+    private static final int CLOCKS_PER_LINE = 2130;
+    private static final int BUS_RATE = 33_513_982;
 
     public enum Layout { VERTICAL, HORIZONTAL, SINGLE }
-    private final Path firmwareDirectory;
-    private final BootRom bios7;
-    private final BootRom bios9;
-    private final BootRom firmware;
+    private final DsFirmware files;
+    private final String bootDescription;
+
+    @FunctionalInterface
+    public interface FirmwareArchive {
+        Optional<BootRom> read(String name, int expectedBytes) throws IOException;
+    }
 
     public NdsConsole(RomImage rom, Path directory) throws IOException {
+        this(rom, directory, (name, size) -> Optional.empty());
+    }
+
+    public NdsConsole(RomImage rom, Path directory, FirmwareArchive archive) throws IOException {
+        this(rom, directory, archive, 0);
+    }
+
+    public NdsConsole(RomImage rom, Path directory, FirmwareArchive archive, int capacity) throws IOException {
+        this(rom, DsFirmware.load(directory.toAbsolutePath(), archive), capacity);
+    }
+
+    private NdsConsole(RomImage rom, DsFirmware files, int capacity) throws IOException {
         super(rom, ConsoleType.NDS, 256, 384);
-        firmwareDirectory = directory;
-        bios7 = BootRom.load(firmwarePath(directory, "bios7.bin", "biosnds7.rom"), 16 * 1024);
-        bios9 = BootRom.load(firmwarePath(directory, "bios9.bin", "biosnds9.rom"), 4 * 1024);
-        firmware = BootRom.load(directory.resolve("firmware.bin"), 256 * 1024);
+        this.files = files;
+        byte[] cart = rom.bytes();
+        bootDescription = DsSecureArea.prepare(cart, files.arm7());
+        memory = new DsMemory(cart, input(), files, capacity != 0 ? capacity : cart.length >= 1048576 ? 65536 : 512);
     }
 
-    private static Path firmwarePath(Path directory, String preferred, String alternative) {
-        Path path = directory.resolve(preferred);
-        Path alternatePath = directory.resolve(alternative);
-        return Files.notExists(path) && Files.exists(alternatePath) ? alternatePath : path;
-    }
+    @Override public BootRom bootRom() { return files.arm9(); }
+    public BootRom bios7() { return files.arm7(); }
+    public BootRom firmware() { return files.flash(); }
 
-    @Override public BootRom bootRom() { return bios9; }
-    public BootRom bios7() { return bios7; }
-    public BootRom firmware() { return firmware; }
-
-    /** Loads the two unencrypted cartridge sections into supported memory regions. */
+    /** Copy both prepared cartridge sections into their target memory on each reset. */
     @Override
     public void reset() {
         initialized = false;
-        DsMemory bus = memory();
         if (arm9 == null) {
-            arm9 = new ArmCpu(bus, 0);
-            arm7 = new ArmCpu(bus, 1);
+            arm9 = new ArmCpu(memory, 0);
+            arm7 = new ArmCpu(memory, 1);
         }
-        int[] entries = bus.reset();
+        int[] entries = memory.reset();
         arm9.reset(entries[0]);
         arm7.reset(entries[1]);
-        steps = 0;
+        arm9Wait = 0;
+        sampleFraction = 0;
         initialized = true;
+    }
+
+    @Override public double frameRate() { return (double) BUS_RATE / (CLOCKS_PER_LINE * LINES); }
+
+    @Override
+    public void runFrame() {
+        if (!initialized) reset();
+        for (int y = 0; y < LINES; y++) {
+            for (int clock = 0; clock < CLOCKS_PER_LINE;) {
+                boolean sleeping = memory.halted[1] && !memory.pending[1];
+                if (sleeping && (arm9Wait >= 2 || memory.halted[0] && !memory.pending[0])) {
+                    int remaining = CLOCKS_PER_LINE - clock;
+                    int skip = memory.idle(arm9Wait >= 2 ? Math.min(remaining, arm9Wait / 2) : remaining);
+                    if (arm9Wait >= 2) arm9Wait -= 2 * skip;
+                    clock += skip;
+                    continue;
+                }
+                clock++;
+                if (arm9Wait >= 2) arm9Wait -= 2;
+                else if (!memory.halted[0] || memory.pending[0]) {
+                    arm9Wait += arm9.step() + memory.cacheStalls();
+                    if (arm9Wait < 2) arm9Wait += arm9.step() + memory.cacheStalls();
+                    arm9Wait -= 2;
+                }
+                if (!memory.halted[1] || memory.pending[1]) arm7.step();
+                memory.clock();
+            }
+            sampleFraction += (long) CLOCKS_PER_LINE * audio().sampleRate();
+            audio().advance((int) (sampleFraction / BUS_RATE));
+            sampleFraction %= BUS_RATE;
+        }
+        memory.video.render();
     }
 
     @Override
     public int step() {
         if (!initialized) reset();
-        int cycles = arm9.step();
-        if (++steps % 2 == 0) {
+        memory.video.invalidate();
+        int cycles = arm9.step() + memory.cacheStalls();
+        arm9Wait += cycles;
+        while (arm9Wait >= 2) {
+            arm9Wait -= 2;
             arm7.step();
-            memory.tick(0);
-            memory.tick(1);
+            memory.clock();
         }
         return cycles;
     }
@@ -78,54 +125,46 @@ public final class NdsConsole extends ExperimentalConsole {
     @Override
     public void write8(int address, int value) {
         if (!initialized) reset();
+        memory.video.invalidate();
         memory.write(0, address, 1, value);
     }
 
-    private DsMemory memory() {
-        if (memory == null) memory = new DsMemory(rom().bytes(), input());
-        return memory;
-    }
-
-    @Override public int width() { return memory().video.width(); }
-    @Override public int height() { return memory().video.height(); }
-    @Override public void copyArgbTo(int[] destination) { memory().video.copyArgbTo(destination); }
+    @Override public int width() { return memory.video.width(); }
+    @Override public int height() { return memory.video.height(); }
+    @Override public void copyArgbTo(int[] destination) { memory.video.copyArgbTo(destination); }
 
     public void setLayout(Layout layout, boolean inverted) {
-        memory().video.layout(layout, inverted);
+        memory.video.layout(layout, inverted);
     }
 
     public void setTouch(int x, int y, boolean pressed) {
-        memory().touch(x, y, pressed);
+        memory.touch(x, y, pressed);
     }
 
     public NdsConsole openLocalPeer(RomImage image) throws IOException {
-        NdsConsole peer = new NdsConsole(image, firmwareDirectory);
+        NdsConsole peer = new NdsConsole(image, files, 0);
         peer.reset();
         linkLocal(peer);
         return peer;
     }
 
     public void linkLocal(NdsConsole peer) {
-        memory().wireless.link(peer.memory().wireless);
+        memory.wireless.link(peer.memory.wireless);
     }
 
     @Override public void close() {
-        if (memory != null) memory.wireless.unlink();
+        memory.wireless.unlink();
     }
 
-    @Override public byte[] batteryData() { return memory().eeprom.contents(); }
-    @Override public void restoreBatteryData(byte[] data) { memory().eeprom.restore(data); }
-    @Override protected int batterySize() { return Eeprom.SIZE; }
+    @Override public byte[] batteryData() { return memory.eeprom.contents(); }
+    @Override public void restoreBatteryData(byte[] data) { memory.eeprom.restore(data); }
+    @Override protected int batterySize() { return Eeprom.MAX_SIZE; }
+    @Override protected boolean validBatterySize(int size) { return Eeprom.supported(size); }
 
-    @Override public ExperimentalAudio audio() { return memory().audio; }
+    @Override public ExperimentalAudio audio() { return memory.audio; }
 
     @Override
     public String firmwareSummary() {
-        boolean complete = bios7.status() == BootRom.Status.LOADED && bios9.status() == BootRom.Status.LOADED
-                && firmware.status() == BootRom.Status.LOADED;
-        return "BIOS ARM7: " + firmwareStatus(bios7) + "\nBIOS ARM9: " + firmwareStatus(bios9)
-                + "\nFirmware: " + firmwareStatus(firmware)
-                + (complete ? "" : "\nInicialização direta experimental disponível para seções sem criptografia.")
-                + "\nA prévia de vídeo permite avançar instruções manualmente.";
+        return files.report() + "\n" + bootDescription;
     }
 }
