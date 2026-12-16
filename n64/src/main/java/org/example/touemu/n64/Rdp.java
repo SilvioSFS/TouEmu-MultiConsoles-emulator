@@ -145,7 +145,11 @@ final class Rdp {
     private void setColorImage(int first, int second) {
         int format = (first >>> 21) & 7;
         int size = (first >>> 19) & 3;
-        if (format != 0 || size < 2) throw new UnsupportedOperationException("Formato RDP ainda indisponível.");
+        if (format != 0 || size < 2) {
+            throw new UnsupportedOperationException(String.format(
+                    "Formato RDP ainda indisponível (formato %d, %d bits; comando %08x %08x).",
+                    format, 4 << size, first, second));
+        }
         colorAddress = second & 0x00fffff8;
         stride = (first & 1023) + 1;
         bytes = size == 2 ? 2 : 4;

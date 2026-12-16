@@ -35,8 +35,8 @@ sudo apt install ./TouEmu-0.1.0-linux-amd64.deb
 | Game Boy Advance | `.gba`, `.agb` | Executa com BIOS ou inicialização direta |
 | Game Boy / Game Boy Color | `.gb`, `.gbc`, `.dmg`, `.cgb`, `.sgb` | Executa com boot ROM ou inicialização direta |
 | NES | `.nes`, `.ines` com cabeçalho iNES ou NES 2.0 | Executa cartuchos aceitos pelo binjnes. A cobertura de mapeadores ainda é parcial |
-| Nintendo DS | `.nds`, `.srl` | Execução experimental na janela principal com duas telas e mouse no desktop. Prévia por toque no Android |
-| Nintendo 64 | `.z64`, `.n64`, `.v64`, `.u64` | Execução experimental na janela principal, quatro portas e prévia com controles virtuais no Android |
+| Nintendo DS | `.nds`, `.srl` | Execução experimental por quadros completos, duas telas e toque no desktop e Android |
+| Nintendo 64 | `.z64`, `.n64`, `.v64`, `.u64` | Execução experimental por quadros completos, quatro portas no desktop e controles virtuais no Android |
 
 Também é possível abrir `.bin` e `.rom` com cabeçalho válido de cartucho. O TouEmu [identifica o formato e ajusta a ordem dos bytes](docs/FORMATOS.md#cartuchos-aceitos) em memória, sem alterar o arquivo original.
 
@@ -51,11 +51,11 @@ Também é possível abrir `.bin` e `.rom` com cabeçalho válido de cartucho. O
 **No desktop**, abra **Arquivo → Abrir ROM…** e escolha o cartucho. DS e N64 iniciam na janela principal. Use **Emulação → Pausar** e **Executar** para retomar. Consulte **Arquivo → BIOS → Verificar BIOS do DS…** se precisar do diagnóstico. [Testes e limites do DS](docs/ESTADO-DO-PROJETO.md#marco-2--nintendo-ds-na-janela-principal)
 
 - **DS** — Use as setas, Z para A e X para B. Clique ou arraste na tela inferior. Em **Tela → Telas do DS**, escolha a disposição. No modo horizontal, o toque fica à direita. Em **Uma tela**, marque **Inverter telas** para usar o toque.
-- **N64** — Pressione Enter para Start, Z para A e X para B. Use W/A/S/D para o analógico, Shift para o gatilho Z e T/F/G/H para os botões C. Em **Tela → Nintendo 64**, comece com 320 × 240 para melhor desempenho. O modo 640 × 480 exige mais processamento. A opção 16:9 estica a imagem. [Teclas e gamepads dos dois consoles](docs/ENTRADA.md#controles-de-ds-e-n64)
+- **N64** — Pressione Enter para Start, Z para A e X para B. Use as setas ou W/A/S/D para mover o analógico, Shift para o gatilho Z e T/F/G/H para os botões C. O D-pad do gamepad também move o analógico, que alguns menus exigem. Em **Tela → Nintendo 64**, comece com 320 × 240 para melhor desempenho. O modo 640 × 480 exige mais processamento. A opção 16:9 estica a imagem. [Teclas e gamepads dos dois consoles](docs/ENTRADA.md#controles-de-ds-e-n64)
 
-**No Android**, toque em **Abrir ROM**. A prévia começa automaticamente. Gire o aparelho para mudar a posição das telas do DS ou use o analógico virtual do N64. [Controles e limites no Android](docs/ANDROID.md#nintendo-ds-e-nintendo-64-no-celular)
+**No Android**, toque em **Abrir ROM**. A emulação começa automaticamente e avança quadros completos no ritmo do console. Gire o aparelho para mudar a posição das telas do DS ou use o analógico virtual do N64. O desempenho pode ficar abaixo do ritmo nativo em celulares mais lentos. [Controles e limites no Android](docs/ANDROID.md#nintendo-ds-e-nintendo-64-no-celular)
 
-DS e N64 gravam [saves de bateria por cartucho](docs/FORMATOS.md#saves-de-ds-e-n64) automaticamente. Para usar EEPROM ou FlashRAM em vez da SRAM padrão, escolha **Preferências → Memória de novos cartuchos do N64** antes de abrir o jogo pela primeira vez. Para avançar 256 instruções por vez, ative o modo desenvolvedor do console em **Preferências** antes de abrir a ROM. Na prévia, **Sessão** oferece gravação manual, trapaças e multiplayer local. Estados salvos, rebobinagem e netplay ainda estão indisponíveis para DS e N64.
+DS e N64 gravam [saves de bateria por cartucho](docs/FORMATOS.md#saves-de-ds-e-n64) automaticamente. Para usar EEPROM ou FlashRAM em vez da SRAM padrão, escolha **Preferências → Memória de novos cartuchos do N64** antes de abrir o jogo pela primeira vez. No desktop, para avançar 256 instruções por vez, ative o modo desenvolvedor do console antes de abrir a ROM. A janela experimental oferece captura, trapaças e multiplayer local. O netplay experimental já aceita dois jogadores de N64; DS pela rede, estados salvos e rebobinagem ainda estão indisponíveis.
 
 ## Compilar e executar
 
@@ -117,7 +117,7 @@ Abra **Controles → Configurar e testar…** para remapear botões e atalhos, a
 
 ## Multiplayer
 
-Em **Emulação → Multiplayer local**, atribua os dois controles do NES ou abra o segundo cartucho para o cabo link do GBA e GB/GBC. Esses consoles também oferecem **Netplay experimental** com os mesmos cartuchos nos dois computadores. [Configuração da sala](docs/MULTIPLAYER.md#criar-ou-entrar)
+Em **Emulação → Multiplayer local**, atribua os dois controles do NES ou abra o segundo cartucho para o cabo link do GBA e GB/GBC. Esses consoles também oferecem **Netplay experimental** com os mesmos cartuchos nos dois computadores. O N64 tem uma sala experimental para dois jogadores, com o mesmo cartucho nos dois lados. [Configuração e limites](docs/MULTIPLAYER.md#criar-ou-entrar)
 
 No desktop, use **Emulação → Multiplayer local → Atribuir controles…** para configurar até quatro portas no N64. Na prévia do DS, use **Sessão → Conectar segundo DS…** para testar a comunicação entre duas instâncias. [Limitações do multiplayer local de DS e N64](docs/MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64)
 

@@ -12,6 +12,7 @@ final class ArmCpu {
     private int control;
     private int directIrqs;
     private boolean thumb, n, z, c, v, q, shiftCarry;
+    private boolean idleLoop;
 
     ArmCpu(DsMemory bus, int core) {
         this.bus = bus;
@@ -22,6 +23,7 @@ final class ArmCpu {
         for (int[] bank : new int[][] {r, sp, lr, spsr, fiq}) Arrays.fill(bank, 0);
         control = 31;
         directIrqs = 0;
+        idleLoop = false;
         n = z = c = v = q = false;
         r[13] = core == 0 ? 0x03002f7c : 0x0380fd80;
         sp[18] = core == 0 ? 0x03003f80 : 0x0380ff80;
@@ -31,6 +33,7 @@ final class ArmCpu {
     }
 
     int step() {
+        idleLoop = false;
         if (directIrqs > 0 && (control & 31) == 18 && r[15] == bus.vector(core) + 0x20) {
             // Return from the application IRQ handler when no external BIOS is available.
             block(13, 0x500f, true, true, false, true, false);
@@ -66,6 +69,9 @@ final class ArmCpu {
         }
         return 1;
     }
+
+    /** True only after decoding a side-effect-free, unconditional branch to itself. */
+    boolean canFastForward() { return idleLoop && !bus.pending[core]; }
 
     private int status() {
         return control | (thumb ? 32 : 0) | (n ? 1 << 31 : 0) | (z ? 1 << 30 : 0)
@@ -125,7 +131,9 @@ final class ArmCpu {
         switch (ins >>> 25 & 7) {
             case 5 -> {
                 if (bit(ins, 24)) r[14] = pc + 4;
-                r[15] = pc + 8 + (ins << 8 >> 6);
+                int target = pc + 8 + (ins << 8 >> 6);
+                idleLoop = (ins >>> 28) == 14 && !bit(ins, 24) && target == pc;
+                r[15] = target;
                 return;
             }
             case 4 -> {
@@ -431,7 +439,11 @@ final class ArmCpu {
                 else if (cc == 14) throw unsupported(ins, pc);
                 else if (condition(cc)) r[15] = pc + 4 + (byte) imm * 2;
             }
-            case 28 -> r[15] = pc + 4 + (ins << 21 >> 20);
+            case 28 -> {
+                int target = pc + 4 + (ins << 21 >> 20);
+                idleLoop = target == pc;
+                r[15] = target;
+            }
             case 30 -> r[14] = pc + 4 + (ins << 21 >> 9);
             case 29, 31 -> {
                 if (group == 29 && core != 0) throw unsupported(ins, pc);

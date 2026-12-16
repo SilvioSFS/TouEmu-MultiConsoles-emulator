@@ -4,12 +4,8 @@ import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.nds.NdsConsole;
 
-/** The experimental cores expose instruction steps, not complete hardware frames. */
+/** Applies Android touch and analog controls to the experimental consoles. */
 final class Preview {
-    static final int RATE = 30;
-    private static final int STEPS = 256;
-    private int audioRemainder;
-
     record Point(int x, int y) {
         static final Point CENTER = new Point(0, 0);
 
@@ -39,18 +35,13 @@ final class Preview {
         }
     }
 
-    void advance(ExperimentalConsole console, Point stylus, Point stick, boolean horizontal) {
+    void applyInput(ExperimentalConsole console, Point stylus, Point stick, boolean horizontal) {
         if (console instanceof NdsConsole ds) {
             ds.setLayout(horizontal ? NdsConsole.Layout.HORIZONTAL : NdsConsole.Layout.VERTICAL, false);
             if (stylus == null) ds.setTouch(0, 0, false);
             else ds.setTouch(stylus.x(), stylus.y(), true);
-            for (int i = 0; i < STEPS; i++) ds.step();
         } else if (console instanceof N64Console n64) {
             n64.port(1).setStick(stick.x(), stick.y());
-            n64.advancePreview(false);
         }
-        audioRemainder += console.audio().sampleRate();
-        console.audio().advance(audioRemainder / RATE);
-        audioRemainder %= RATE;
     }
 }

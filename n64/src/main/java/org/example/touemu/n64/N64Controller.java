@@ -35,6 +35,8 @@ public final class N64Controller implements Input {
     public boolean connected() { return connected; }
     public boolean rumbling() { return rumbling; }
     public Accessory accessory() { return accessory; }
+    public int stickX() { return (byte) (stick >>> 8); }
+    public int stickY() { return (byte) stick; }
 
     public void setAccessory(Accessory accessory) {
         this.accessory = java.util.Objects.requireNonNull(accessory);

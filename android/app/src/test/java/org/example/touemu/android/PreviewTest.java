@@ -57,13 +57,15 @@ public class PreviewTest {
         try (var ds = new NdsConsole(rom, root)) {
             ds.reset();
             var preview = new Preview();
-            preview.advance(ds, new Preview.Point(50, 120), Preview.Point.CENTER, false);
+            preview.applyInput(ds, new Preview.Point(50, 120), Preview.Point.CENTER, false);
+            ds.runFrame();
             assertEquals(384, ds.height());
             assertEquals(0, ds.read8(0x02000100) & 64);
-            preview.advance(ds, null, Preview.Point.CENTER, true);
+            preview.applyInput(ds, null, Preview.Point.CENTER, true);
+            ds.runFrame();
             assertEquals(512, ds.width());
             assertEquals(64, ds.read8(0x02000100) & 64);
-            assertEquals(6400, ds.audio().drainSamples(new short[8192]));
+            assertEquals(3208, ds.audio().drainSamples(new short[8192]));
         }
     }
 
@@ -74,8 +76,9 @@ public class PreviewTest {
         var saves = root.resolve("saves");
         try (var n64 = new N64Console(rom, root)) {
             n64.reset();
-            new Preview().advance(n64, null, Preview.Point.stick(1, 0), false);
-            assertEquals(3200, n64.audio().drainSamples(new short[4096]));
+            new Preview().applyInput(n64, null, Preview.Point.stick(1, 0), false);
+            n64.runFrame();
+            assertEquals(1600, n64.audio().drainSamples(new short[4096]));
             assertTrue(n64.load(saves).isEmpty());
             byte[] data = n64.batteryData();
             data[42] = 99;

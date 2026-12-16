@@ -4,21 +4,23 @@ import java.util.Arrays;
 
 /** Signal processor with independent IMEM and DMEM. */
 final class Rsp {
+    private static final int INVALID_INSTRUCTION = -1;
     private final byte[] memory;
-    private final java.nio.ByteBuffer words;
     private final N64Memory bus;
     private final int[] r = new int[32];
+    // IMEM words are reused by microcode loops; -1 is a harmless miss for that unsupported word.
+    private final int[] instructionCache = new int[1024];
     private final RspVectors vectors = new RspVectors();
     private int pc, nextPc, status;
 
     Rsp(N64Memory bus, byte[] memory) {
         this.memory = memory;
-        words = java.nio.ByteBuffer.wrap(memory);
         this.bus = bus;
     }
 
     void reset() {
         Arrays.fill(r, 0);
+        Arrays.fill(instructionCache, INVALID_INSTRUCTION);
         vectors.reset();
         setPc(0);
         status = 1;
@@ -30,6 +32,13 @@ final class Rsp {
     void setPc(int value) {
         pc = value & 0xffc;
         nextPc = (pc + 4) & 0xffc;
+    }
+
+    /** Invalidate cached instruction words in the SP's 8 KiB DMEM/IMEM address space. */
+    void invalidateInstructions(int spOffset, int length) {
+        int start = Math.max(4096, spOffset) - 4096;
+        int end = Math.min(8192, spOffset + length) - 4096;
+        if (start < end) Arrays.fill(instructionCache, start >>> 2, (end + 3) >>> 2, INVALID_INSTRUCTION);
     }
 
     void command(int value) {
@@ -48,7 +57,14 @@ final class Rsp {
     boolean step() {
         if ((status & 1) != 0) return false;
         int address = pc;
-        int instruction = words.getInt(4096 + pc);
+        int slot = pc >>> 2;
+        int instruction = instructionCache[slot];
+        if (instruction == INVALID_INSTRUCTION) {
+            int at = 4096 + pc;
+            instruction = (memory[at] << 24) | ((memory[at + 1] & 255) << 16)
+                    | ((memory[at + 2] & 255) << 8) | (memory[at + 3] & 255);
+            instructionCache[slot] = instruction;
+        }
         pc = nextPc;
         nextPc = (nextPc + 4) & 0xffc;
         int rs = r[(instruction >>> 21) & 31];

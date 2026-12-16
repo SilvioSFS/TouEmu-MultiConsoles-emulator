@@ -21,6 +21,41 @@ class ControlSettingsTest {
     @TempDir Path temporary;
 
     @Test
+    void defaultN64GamepadSensitivityRecognizesModerateStickTravel() {
+        var defaults = InputBindings.defaults(ConsoleType.N64, 1);
+        assertEquals(20, defaults.deadZone());
+        assertEquals(35, defaults.triggerThreshold());
+        assertEquals(30, ExperimentalControls.stickAxis(Set.of(), STICK_RIGHT, STICK_LEFT,
+                RIGHT, LEFT, 0.5f, defaults.deadZone(), false));
+        assertEquals(30, ExperimentalControls.stickAxis(Set.of(), STICK_UP, STICK_DOWN,
+                UP, DOWN, -0.5f, defaults.deadZone(), true));
+    }
+
+    @Test
+    void n64DpadKeysAlsoMoveTheAnalogStickUsedByMenus() {
+        assertEquals(80, ExperimentalControls.stickAxis(Set.of(UP), STICK_UP, STICK_DOWN,
+                UP, DOWN, 0, 20, true));
+        assertEquals(-80, ExperimentalControls.stickAxis(Set.of(LEFT), STICK_RIGHT, STICK_LEFT,
+                RIGHT, LEFT, 0, 20, false));
+        assertEquals(80, ExperimentalControls.stickAxis(Set.of(STICK_RIGHT, LEFT), STICK_RIGHT, STICK_LEFT,
+                RIGHT, LEFT, 0, 20, false));
+    }
+
+    @Test
+    void shortN64StartTapStaysPressedLongEnoughForGamePolling() {
+        var defaults = InputBindings.defaults(ConsoleType.N64, 1);
+        assertEquals(KeyEvent.VK_ENTER, defaults.keys().get(START));
+        assertEquals(40_000_100L, ExperimentalControls.minimumStartReleaseDeadline(
+                ConsoleType.N64, true, 100L, 110L));
+        assertEquals(50_000_000L, ExperimentalControls.minimumStartReleaseDeadline(
+                ConsoleType.N64, true, 100L, 50_000_000L));
+        assertEquals(110L, ExperimentalControls.minimumStartReleaseDeadline(
+                ConsoleType.NES, true, 100L, 110L));
+        assertEquals(110L, ExperimentalControls.minimumStartReleaseDeadline(
+                ConsoleType.N64, false, 100L, 110L));
+    }
+
+    @Test
     void legacyBindingsAndNewProfilesRoundTripIndependently() throws IOException {
         Path path = temporary.resolve("controles.properties");
         Files.writeString(path, """

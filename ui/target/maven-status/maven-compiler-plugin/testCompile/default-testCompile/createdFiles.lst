@@ -4,6 +4,7 @@ org/example/touemu/ui/AudioTestCartridges.class
 org/example/touemu/n64/N64SessionTest.class
 org/example/touemu/ui/ExperimentalCpuTest.class
 org/example/touemu/n64/N64GraphicsTest.class
+org/example/touemu/n64/RspInstructionCacheTest.class
 org/example/touemu/ui/NetplayTest$Room.class
 org/example/touemu/ui/LocalMultiplayerTest.class
 org/example/touemu/ui/ConsoleAudioTest.class

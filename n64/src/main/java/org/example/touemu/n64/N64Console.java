@@ -27,6 +27,8 @@ public final class N64Console extends ExperimentalConsole {
     private boolean directBoot;
     private long audioClock;
     private static final int COUNT_HZ = 46_875_000;
+    private static final long NTSC_FRAME_TICKS = (long) COUNT_HZ * 1001;
+    private long frameTickRemainder;
 
     public N64Console(RomImage rom, Path directory) throws IOException {
         this(rom, directory, SaveType.SRAM);
@@ -83,6 +85,7 @@ public final class N64Console extends ExperimentalConsole {
         directBoot = entry != N64Memory.BOOTSTRAP;
         cpu.reset(entry);
         audioClock = 0;
+        frameTickRemainder = 0;
     }
 
     @Override
@@ -90,12 +93,15 @@ public final class N64Console extends ExperimentalConsole {
         return cpu.step();
     }
 
-    @Override public double frameRate() { return memory.tv == 0 ? 50 : 60; }
+    @Override public double frameRate() { return memory.tv == 0 ? 50 : 60_000.0 / 1001.0; }
 
     /** Clock AI from Count in short bursts so DMA interrupts can wake the CPU within a field. */
     @Override
     public void runFrame() {
-        int remaining = COUNT_HZ / (int) frameRate();
+        int denominator = memory.tv == 0 ? 50 : 60_000;
+        long frameTicks = (memory.tv == 0 ? COUNT_HZ : NTSC_FRAME_TICKS) + frameTickRemainder;
+        int remaining = (int) (frameTicks / denominator);
+        frameTickRemainder = frameTicks % denominator;
         while (remaining > 0) {
             int ticks = Math.min(4096, remaining);
             cpu.run(ticks);

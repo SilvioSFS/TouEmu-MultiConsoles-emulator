@@ -5,7 +5,7 @@
 | NES | Dois jogadores | Sala TCP experimental |
 | GBA e GB/GBC | Dois cartuchos via cabo link | Sala TCP experimental com link simulado nos dois computadores |
 | DS | Duas instâncias na mesma janela com comunicação local parcial | Indisponível |
-| N64 | Até quatro portas de controle na mesma sessão | Indisponível |
+| N64 | Até quatro portas de controle na mesma sessão | Dois jogadores, sala TCP experimental |
 
 O multiplayer é exclusivo do desktop. No Android, o TouEmu oferece uma sessão individual. [Configurar DS e N64 no desktop](#multiplayer-local-experimental-de-ds-e-n64)
 
@@ -15,10 +15,10 @@ O TouEmu abre uma sala para dois jogadores por TCP. O anfitrião joga como jogad
 
 ### Criar ou entrar
 
-1. No **NES**, abra a mesma ROM nos dois computadores. Para **GBA ou GB/GBC**, abra o primeiro cartucho e use **Emulação → Multiplayer local → Abrir segundo cartucho…** em cada computador. Carregue os dois cartuchos na mesma ordem, esquerda e direita.
+1. No **NES** e **N64**, abra a mesma ROM nos dois computadores. Para **GBA ou GB/GBC**, abra o primeiro cartucho e use **Emulação → Multiplayer local → Abrir segundo cartucho…** em cada computador. Carregue os dois cartuchos na mesma ordem, esquerda e direita.
 2. No anfitrião, abra **Emulação → Netplay experimental → Criar sala…**. Escolha a porta TCP e o atraso de entrada. O padrão é porta **27886** e atraso de **3 quadros**. O atraso da sala pode ir de 0 a 12 quadros.
 3. No convidado, escolha **Entrar por IP…** e informe o endereço do anfitrião e a mesma porta. Em duas instâncias no mesmo computador, use `127.0.0.1`. Em computadores diferentes, a porta TCP do anfitrião precisa estar acessível ao convidado. O TouEmu conecta diretamente, sem servidor de relay.
-4. Confira o jogador e o atraso no rodapé. No NES, entre no modo para dois jogadores. Em GBA ou GB/GBC, cada pessoa controla seu lado e os jogos usam o cabo link na tela dividida. **Sair da sala** retorna ao jogo local que estava aberto. **Cancelar conexão** encerra uma sala em espera.
+4. Confira o jogador e o atraso no rodapé. No NES, entre no modo para dois jogadores. Em GBA ou GB/GBC, cada pessoa controla seu lado e os jogos usam o cabo link na tela dividida. No N64, o anfitrião controla a porta 1 e o convidado a porta 2. **Sair da sala** retorna ao jogo local que estava aberto. **Cancelar conexão** encerra uma sala em espera.
 
 ### Sincronização e compatibilidade
 
@@ -26,14 +26,15 @@ A sala compara a versão do TouEmu, a revisão do protocolo, sistema, arquitetur
 
 Os núcleos iniciam do zero para a partida online. No GBA e GB/GBC, ambos os lados simulam as duas instâncias do cabo link. Elas usam inicialização direta e relógio do cartucho fixo. O GBA apresenta o calendário local do sistema via RTC. A sala compara o calendário nativo na data fixada e recusa o link se houver diferença de fuso naquele calendário.
 
-Cada lado aguarda as entradas do quadro correspondente. O atraso adiciona quadros neutros na inicialização e mantém uma pequena fila de entradas. A cada 60 quadros, o TouEmu compara assinaturas da emulação. No cabo link, essa comparação inclui os estados nativos e dados do agendamento serial. Se as assinaturas divergirem, a janela mostra o quadro da divergência e interrompe a partida. Os testes cobrem determinismo para cartuchos sintéticos. A comparação periódica detecta divergências no estado examinado e a compatibilidade de jogos comerciais depende de testes adicionais.
+Cada lado aguarda as entradas do quadro correspondente. O atraso adiciona quadros neutros na inicialização e mantém uma pequena fila de entradas. A cada 60 quadros, o TouEmu compara assinaturas da emulação. No cabo link, essa comparação inclui os estados nativos e dados do agendamento serial. No N64, compara a imagem e os dados de bateria, pois a captura integral do estado do núcleo ainda não existe. Se as assinaturas divergirem, a janela mostra o quadro da divergência e interrompe a partida. Os testes cobrem determinismo para cartuchos sintéticos; jogos comerciais e internet pública não foram verificados.
 
 ### Limitações verificadas
 
 - A partida usa sincronização de entradas com atraso. Rollback continua pendente. O NES já consegue capturar estados, mas uma implementação de rollback teria de reexecutar quadros e tratar os que já foram apresentados, inclusive áudio. O cabo link exigiria também restauração conjunta das duas instâncias e do agendamento serial.
 - Pausa, reset, rebobinagem, estado rápido e alteração de velocidade ficam disponíveis na sessão local. Na sala, o ritmo e a configuração nativa de áudio são fixos. Volume e mudo locais podem ser ajustados. No link, ouve-se o cartucho da esquerda.
 - A sala aceita uma conexão direta por vez. Ela carece de autenticação, criptografia, descoberta de salas e travessia automática de NAT.
-- O loopback TCP foi testado no Linux com cartuchos sintéticos de NES, GBA e GB/GBC. Internet pública, Windows e jogos comerciais estão **não verificados**. [Estado do projeto](ESTADO-DO-PROJETO.md)
+- No N64, sticks e botões chegam como entradas de quadro. Não há rollback, e a comparação visual/save pode deixar passar uma divergência interna ainda invisível. Ao sair, os dados de bateria online substituem os da cópia local; evite editar o mesmo Controller Pak nos dois computadores.
+- O netplay de DS está indisponível. O loopback TCP passou no Linux com cartuchos sintéticos de NES, GBA, GB/GBC e N64. Internet pública, Windows e jogos comerciais estão **não verificados**. [Estado do projeto](ESTADO-DO-PROJETO.md)
 
 ## Multiplayer local experimental de DS e N64
 

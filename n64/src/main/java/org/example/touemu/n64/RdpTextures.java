@@ -8,6 +8,7 @@ final class RdpTextures {
     private final int[] palette = new int[256];
     private final Tile[] tiles = new Tile[8];
     private int address, width, bits;
+    private static final int[] RGBA_5551 = rgba5551();
 
     private static final class Tile {
         int format, bits, base, stride, flags;
@@ -141,8 +142,7 @@ final class RdpTextures {
             if ((modes & 0x4000) != 0) return (value >>> 8) * 0x01010100 | (value & 255);
         }
         if (indexed || (tile.format == 0 && tile.bits == 16)) {
-            return (expand(value >> 11) << 24) | (expand(value >> 6) << 16)
-                    | (expand(value >> 1) << 8) | ((value & 1) * 255);
+            return RGBA_5551[value];
         }
         if (tile.format == 4 && tile.bits <= 8) return (tile.bits == 4 ? value * 17 : value) * 0x01010101;
         if (tile.format == 3 && tile.bits <= 16) {
@@ -159,6 +159,15 @@ final class RdpTextures {
             return (intensity * 0x01010100) | alpha;
         }
         throw new UnsupportedOperationException("RDP: textura ainda indisponível (" + tile.format + ", " + tile.bits + " bits).");
+    }
+
+    private static int[] rgba5551() {
+        int[] colors = new int[1 << 16];
+        for (int value = 0; value < colors.length; value++) {
+            colors[value] = (expand(value >>> 11) << 24) | (expand(value >>> 6) << 16)
+                    | (expand(value >>> 1) << 8) | ((value & 1) * 255);
+        }
+        return colors;
     }
 
     private static int expand(int value) {

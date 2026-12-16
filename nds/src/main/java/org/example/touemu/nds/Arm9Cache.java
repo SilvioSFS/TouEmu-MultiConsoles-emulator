@@ -33,9 +33,10 @@ final class Arm9Cache {
     private int find(int address) {
         int first = ((address >>> 5) & mask) << 2;
         int base = address & ~31;
-        for (int i = first; i < first + 4; i++) {
-            if (tag[i] == base) return i;
-        }
+        if (tag[first] == base) return first;
+        if (tag[first + 1] == base) return first + 1;
+        if (tag[first + 2] == base) return first + 2;
+        if (tag[first + 3] == base) return first + 3;
         return -1;
     }
 

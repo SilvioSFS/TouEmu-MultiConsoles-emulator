@@ -75,32 +75,36 @@ public final class NdsConsole extends ExperimentalConsole {
     @Override
     public void runFrame() {
         if (!initialized) reset();
+        memory.video.invalidate();
         for (int y = 0; y < LINES; y++) {
             for (int clock = 0; clock < CLOCKS_PER_LINE;) {
-                boolean sleeping = memory.halted[1] && !memory.pending[1];
-                if (sleeping && (arm9Wait >= 2 || memory.halted[0] && !memory.pending[0])) {
+                boolean idle9 = (memory.halted[0] && !memory.pending[0]) || arm9.canFastForward();
+                boolean idle7 = (memory.halted[1] && !memory.pending[1]) || arm7.canFastForward();
+                if (idle9 && idle7) {
                     int remaining = CLOCKS_PER_LINE - clock;
-                    int skip = memory.idle(arm9Wait >= 2 ? Math.min(remaining, arm9Wait / 2) : remaining);
-                    if (arm9Wait >= 2) arm9Wait -= 2 * skip;
+                    int skip = memory.idle(remaining);
+                    arm9Wait = Math.max(0, arm9Wait - 2 * skip);
                     clock += skip;
                     continue;
                 }
                 clock++;
                 if (arm9Wait >= 2) arm9Wait -= 2;
-                else if (!memory.halted[0] || memory.pending[0]) {
+                else if (!idle9) {
                     arm9Wait += arm9.step() + memory.cacheStalls();
                     if (arm9Wait < 2) arm9Wait += arm9.step() + memory.cacheStalls();
                     arm9Wait -= 2;
                 }
-                if (!memory.halted[1] || memory.pending[1]) arm7.step();
+                if (!idle7) arm7.step();
                 memory.clock();
             }
             sampleFraction += (long) CLOCKS_PER_LINE * audio().sampleRate();
             audio().advance((int) (sampleFraction / BUS_RATE));
             sampleFraction %= BUS_RATE;
         }
-        memory.video.render();
     }
+
+    /** Prepare the latest image on the emulation thread before handing it to the UI. */
+    public void prepareVideoFrame() { memory.video.render(); }
 
     @Override
     public int step() {

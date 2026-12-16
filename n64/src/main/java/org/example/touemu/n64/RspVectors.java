@@ -93,6 +93,18 @@ final class RspVectors {
         }
         if (kind > 5) return false;
         int address = base + (offset << Math.min(kind, 4));
+        if (kind == 4 && (address & 15) == 0 && index == 0) {
+            short[] lanes = registers[reg];
+            for (int i = 0; i < 8; i++) {
+                int at = (address + i * 2) & 4095;
+                if (load) lanes[i] = (short) ((memory[at] << 8) | (memory[(at + 1) & 4095] & 255));
+                else {
+                    memory[at] = (byte) (lanes[i] >>> 8);
+                    memory[(at + 1) & 4095] = (byte) lanes[i];
+                }
+            }
+            return true;
+        }
         int length = kind == 4 ? 16 - (address & 15) : 1 << kind;
         if (kind == 5) {
             length = address & 15;
@@ -156,6 +168,32 @@ final class RspVectors {
         // Resolve the operation once per vector for the inner loops of geometry/audio microcode.
         if ((fn & ~9) == 0 || (fn < 16 && (fn & 4) != 0)) {
             products(fn, vs, vt, mask, element & mask);
+            System.arraycopy(result, 0, vd, 0, 8);
+            return true;
+        }
+        if (fn >= 0x28 && fn <= 0x2d) {
+            int selector = element & mask;
+            switch (fn) {
+                case 0x28 -> {
+                    for (int i = 0; i < 8; i++) result[i] = (short) (vs[i] & vt[(i & ~mask) | selector]);
+                }
+                case 0x29 -> {
+                    for (int i = 0; i < 8; i++) result[i] = (short) ~(vs[i] & vt[(i & ~mask) | selector]);
+                }
+                case 0x2a -> {
+                    for (int i = 0; i < 8; i++) result[i] = (short) (vs[i] | vt[(i & ~mask) | selector]);
+                }
+                case 0x2b -> {
+                    for (int i = 0; i < 8; i++) result[i] = (short) ~(vs[i] | vt[(i & ~mask) | selector]);
+                }
+                case 0x2c -> {
+                    for (int i = 0; i < 8; i++) result[i] = (short) (vs[i] ^ vt[(i & ~mask) | selector]);
+                }
+                case 0x2d -> {
+                    for (int i = 0; i < 8; i++) result[i] = (short) ~(vs[i] ^ vt[(i & ~mask) | selector]);
+                }
+                default -> throw new AssertionError(fn);
+            }
             System.arraycopy(result, 0, vd, 0, 8);
             return true;
         }

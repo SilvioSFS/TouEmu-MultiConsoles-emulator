@@ -28,14 +28,14 @@ Antes de abrir o jogo, vá a **Controles → Configurar e testar…** na janela 
 | DS · X/Y | D/F | Botões oeste/norte |
 | DS · L/R e Select | A/S e Backspace | Ombros esquerdo/direito e Back |
 | DS · toque | Clique ou arraste na tela sensível ao toque | Use o mouse |
-| N64 · analógico (cima, esquerda, baixo, direita) | W/A/S/D | Analógico esquerdo |
+| N64 · analógico (cima, esquerda, baixo, direita) | Setas ou W/A/S/D | Analógico esquerdo; o direcional também move o analógico |
 | N64 · botões C (cima, esquerda, baixo, direita) | T/F/G/H | Analógico direito |
 | N64 · L/R e Z | Q/E e Shift | Ombros esquerdo/direito e gatilho esquerdo |
 | Turbo A/B nos dois consoles | C/V | No N64, botões oeste/norte. No DS, esses botões já acionam X/Y e o turbo precisa de outra atribuição |
 
 **Toque no DS.** Na janela principal, use **Tela → Telas do DS**. A mira indica onde o mouse atua como caneta. Em **Vertical**, clique na tela de baixo. Em **Horizontal**, clique à direita. **Inverter telas** move a área sensível para cima ou para a esquerda. Em **Uma tela**, marque **Inverter telas** para exibir a tela sensível ao toque. As margens e a dobradiça da moldura ficam fora da área de toque.
 
-**Analógico do N64.** As teclas aplicam a intensidade máxima por direção. O gamepad usa os dois primeiros eixos e a zona morta do perfil. Caso o movimento só comece perto do fim do curso, diminua a zona morta. Em controles genéricos, confira os eixos e atribua os botões específicos do console pelo diálogo de configuração.
+**Analógico do N64.** As setas e o direcional do gamepad acionam tanto o D-pad quanto o analógico, usado por alguns menus. W/A/S/D continuam como alternativa. O analógico esquerdo usa zona morta inicial de 20% e gatilhos usam limiar de 35%; ajuste os valores em **Controles → Configurar e testar…** se houver deriva ou pouca sensibilidade. Em controles genéricos, confira as entradas detectadas e atribua os botões específicos pelo diálogo.
 
 **Atalhos das prévias.** Para acessar a prévia, marque o modo desenvolvedor do DS ou do N64 em **Preferências** antes de abrir o jogo. Na janela principal, os dois consoles usam os atalhos configurados para pausa, velocidade, captura e tela cheia. Na prévia, o jogador 1 usa **P** para pausar ou retomar, **F12** para capturar um PNG e **F6** ou **R3** para dobrar o limite de passos por atualização enquanto mantém o botão pressionado. No N64 com entrada direta, o tempo disponível para execução também dobra. O avanço manual permanece em 256 passos. Os atalhos de estado rápido, rebobinagem, menu e tela cheia da janela principal não estão ligados às prévias.
 

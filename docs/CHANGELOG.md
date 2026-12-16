@@ -1,9 +1,41 @@
 # Histórico do projeto
 
+## Otimização incremental de DS e N64 · parcial
+
+- DS: após o perfil destacar `DsVideo.mapped`, o mapeamento por página guarda referências aos bancos de VRAM para reduzir a resolução por pixel. N64: o cache de instruções RSP remove a consulta de um vetor booleano no caminho quente; invalidações de IMEM continuam ativas.
+- O perfil também apontou `Rsp.step` como gargalo. Toques curtos em Enter agora mantêm Start pressionado por no mínimo 40 ms no N64, para evitar que jogos com polling por quadro percam a entrada.
+- Com New Super Mario Bros. (USA), o DS marcou 72,25 FPS antes e 72,45/73,56 depois. Zelda: Ocarina of Time (USA, Rev 2) marcou 49,81 FPS antes e 50,61/51,26 depois. Checksums de imagem amostrada coincidiram; uma linha de base e blocos variáveis não confirmam ganho geral. Os blocos finais continuam abaixo da cadência nativa.
+- Maven montou o JAR e 67 testes focados passaram. A interação visual do Zelda e o desempenho na interface permanecem **não verificados** nesta rodada. [Benchmark e limitações](ESTADO-DO-PROJETO.md#continuação-da-otimização-de-ds-e-n64--parcial)
+
+## Otimização medida do núcleo DS e N64 · parcial
+
+- DS: pré-calcula a máscara de endereçamento por página de VRAM mapeada em um banco. N64: mantém instruções repetidas da IMEM do RSP em cache e invalida as palavras afetadas em escritas da CPU ou DMA.
+- Em duas rodadas depois da mudança, Mario mediu 70,6 e 72,9 FPS; Zelda mediu 49,2 e 49,1 FPS. A linha de base foi 69,2 e 47,3 FPS, respectivamente. Checksums de imagem amostrada coincidiram; os blocos finais ainda caem para 43–44 FPS no DS e 42 no N64.
+- Build Maven passou. Os testes focados de CPU, memória, vídeo, áudio, sessão e invalidação da IMEM passaram em 48 casos. [Medições e roteiro para validar](ESTADO-DO-PROJETO.md#otimização-medida-do-núcleo-ds-e-n64--parcial)
+
+## Controles e estabilidade de gameplay do N64 · parcial
+
+- As setas do teclado e o D-pad do gamepad também movimentam o analógico do N64. Perfis novos começam com zona morta de 20% e gatilhos em 35%; perfis existentes preservam seus valores. A tela de controles informa quando nenhum dispositivo foi detectado.
+- Perfil do Zelda indica que CPU MIPS e RSP dominam o custo; a cópia final do quadro representou 2,9% das amostras em uma rodada anterior. Vulkan exigiria integrar a superfície de apresentação à janela Swing; veja a avaliação e a medição mais recente na seção acima. SDL virtual passou. Gamepad físico permanece **não verificado**.
+- `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou nos 110 testes com loopback TCP liberado.
+
+## Desempenho do DS e do N64 · parcial
+
+- Adia a composição do DS até a imagem ser exibida ou gravada; tela única compõe só o motor visível. A gravação mantém todos os quadros.
+- Executa quadros completos do DS e N64 também no Android e agenda pelo relógio de cada console. O N64 preserva ciclos fracionários entre quadros para 59,94 Hz NTSC ou 50 Hz PAL; o DS mantém a cadência aproximada de 59,83 Hz.
+- No Core i3-8100, os testes sem limite mediram 75,1 FPS no DS com composição em todos os quadros, 79,8 com composição alternada e 50,4 no N64 Zelda em 320 × 240. O número-alvo é a cadência nativa de cada região; o N64 ainda fica abaixo dela em cenas posteriores. [Método e medições](ESTADO-DO-PROJETO.md#desempenho-do-ds-e-do-n64--parcial)
+- `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou nos 108 testes. A classe Java de entrada Android compilou isoladamente; Gradle e aparelho real não foram verificados por falta de Android SDK.
+
+## Marco 4 · Paridade de recursos de DS e N64 · parcial
+
+- Habilita salas TCP experimentais para dois jogadores de N64, com remapeamento local, botões C e analógico transmitidos por quadro. Os dados de bateria são copiados ao entrar e retornam à sessão local ao sair.
+- Atualiza o protocolo para transportar todos os 17 botões e os eixos analógicos. A cada 60 quadros, o N64 compara a imagem e os dados de bateria; o indicador informa que não há rollback.
+- `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em 106 testes e montou o JAR, incluindo cinco testes TCP de loopback. Save states, rewind, netplay DS e verificação do estado interno completo continuam pendentes.
+
 ## Correção do build Android
 
 - Corrige a leitura da tabela da BIOS ARM7: usa uma referência tipada de `ByteBuffer` antes de criar o `IntBuffer`, compatível com os stubs Android do compilador.
-- As fontes do módulo `nds` passaram em compilação Java isolada. A validação do APK permanece pendente porque o ambiente local não tem Android SDK; confirmar no próximo workflow.
+- As fontes do módulo `nds` passaram em compilação Java isolada. O usuário confirmou que o workflow Android passou; o APK não foi construído localmente porque o ambiente não tem Android SDK.
 
 ## Marco 3 · Nintendo 64 na janela principal
 

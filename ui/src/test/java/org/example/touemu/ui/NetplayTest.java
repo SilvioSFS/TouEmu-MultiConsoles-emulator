@@ -10,6 +10,7 @@ import org.example.touemu.core.RomLoader;
 import org.example.touemu.gba.GbaConsole;
 import org.example.touemu.gbc.GbcConsole;
 import org.example.touemu.nes.NesConsole;
+import org.example.touemu.n64.N64Console;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,14 +42,15 @@ class NetplayTest {
         var host = new NetplayProtocol.Hello(true, 5, "0.1.0", "linux/amd64", game);
         var guest = new NetplayProtocol.Hello(false, 0, "0.1.0", "linux/amd64", game);
         var bytes = new ByteArrayOutputStream();
+        int allButtons = 3 | (1 << Input.Button.C_RIGHT.ordinal());
         try (var wire = new DataOutputStream(bytes)) {
             NetplayProtocol.writeHello(wire, host);
-            NetplayProtocol.writeFrame(wire, new NetplayProtocol.Frame(0, 3, 123));
-            NetplayProtocol.writeFrame(wire, new NetplayProtocol.Frame(2, 0, 0));
+            NetplayProtocol.writeFrame(wire, new NetplayProtocol.Frame(0, allButtons, -80, 79, 123));
+            NetplayProtocol.writeFrame(wire, new NetplayProtocol.Frame(2, 0, 0, 0, 0));
         }
         try (var wire = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
             assertEquals(5, NetplayProtocol.negotiate(guest, NetplayProtocol.readHello(wire)));
-            assertEquals(new NetplayProtocol.Frame(0, 3, 123), NetplayProtocol.readFrame(wire, 0));
+            assertEquals(new NetplayProtocol.Frame(0, allButtons, -80, 79, 123), NetplayProtocol.readFrame(wire, 0));
             assertThrows(IOException.class, () -> NetplayProtocol.readFrame(wire, 1));
         }
         var swapped = new NetplayProtocol.Game(ConsoleType.GBC, second, first, 0, 123);
@@ -61,6 +63,37 @@ class NetplayTest {
                 new NetplayProtocol.Hello(false, 0, "0.2.0", guest.platform(), game)));
         assertThrows(IOException.class, () -> NetplayProtocol.negotiate(host,
                 new NetplayProtocol.Hello(false, 0, guest.version(), "windows/amd64", game)));
+    }
+
+    @Test
+    void n64PeersExchangeAnalogAxesAndAllControllerButtons() throws Exception {
+        byte[] image = new byte[4096];
+        var cart = java.nio.ByteBuffer.wrap(image);
+        cart.putInt(0, 0x80371240).put(0x3e, (byte) 'E').putInt(0x40, 0x1000ffff);
+        RomImage rom = writeRom("online.z64", image);
+        try (var hostMachine = new N64Console(rom, temporary);
+             var guestMachine = new N64Console(rom, temporary)) {
+            for (N64Console machine : new N64Console[] {hostMachine, guestMachine}) {
+                machine.port(1).setConnected(true);
+                machine.port(2).setConnected(true);
+            }
+            try (var room = openRoom(hostMachine, guestMachine, 2)) {
+                var hostInput = (org.example.touemu.n64.N64Controller) room.host().input();
+                var guestInput = (org.example.touemu.n64.N64Controller) room.guest().input();
+                hostInput.setPressed(Input.Button.C_RIGHT, true);
+                hostInput.setStick(31, -27);
+                guestInput.setPressed(Input.Button.A, true);
+                guestInput.setStick(-45, 67);
+                advanceTogether(room, 128);
+                assertTrue(hostMachine.port(1).isPressed(Input.Button.C_RIGHT));
+                assertEquals(31, hostMachine.port(1).stickX());
+                assertEquals(-27, hostMachine.port(1).stickY());
+                assertTrue(hostMachine.port(2).isPressed(Input.Button.A));
+                assertEquals(-45, hostMachine.port(2).stickX());
+                assertEquals(67, hostMachine.port(2).stickY());
+                assertEquals(NetplayConsole.game(hostMachine).initialState(), NetplayConsole.game(guestMachine).initialState());
+            }
+        }
     }
 
     @Test

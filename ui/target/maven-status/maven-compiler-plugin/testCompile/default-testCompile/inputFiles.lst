@@ -1,5 +1,6 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/n64/N64GraphicsTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/n64/N64SessionTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/n64/RspInstructionCacheTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/nds/DsHardwareTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/AudioTestCartridges.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/ConsoleAudioTest.java

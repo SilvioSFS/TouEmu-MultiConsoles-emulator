@@ -119,7 +119,8 @@ final class N64Memory {
     }
 
     int fetch(int address) {
-        return address <= rdram.length - 4 ? words.getInt(address) : (int) read(address, 4);
+        if (address > rdram.length - 4) return (int) read(address, 4);
+        return words.getInt(address);
     }
 
     long read(int address, int size) {
@@ -178,7 +179,11 @@ final class N64Memory {
     private void writeByte(int address, int value) {
         if (address >= 0 && address < rdram.length) rdram[address] = (byte) value;
         else if (address >= rdram.length && address < 0x00800000) return;
-        else if (address >= SP && address < SP + sp.length) sp[address - SP] = (byte) value;
+        else if (address >= SP && address < SP + sp.length) {
+            int offset = address - SP;
+            sp[offset] = (byte) value;
+            rsp.invalidateInstructions(offset, 1);
+        }
         else if (address >= PIF_RAM && address < PIF_RAM + pifRam.length) pifRam[address - PIF_RAM] = (byte) value;
         else if (address >= SRAM && address < SRAM + 0x20000) save.write(address - SRAM, value);
         else throw unmapped(address);
@@ -345,7 +350,10 @@ final class N64Memory {
             for (int i = 0; i < length;) {
                 offset &= 4095;
                 int chunk = Math.min(length - i, 4096 - offset);
-                if (toSp) System.arraycopy(rdram, dram + i, sp, bank + offset, chunk);
+                if (toSp) {
+                    System.arraycopy(rdram, dram + i, sp, bank + offset, chunk);
+                    rsp.invalidateInstructions(bank + offset, chunk);
+                }
                 else System.arraycopy(sp, bank + offset, rdram, dram + i, chunk);
                 i += chunk;
                 offset += chunk;

@@ -150,7 +150,7 @@ final class GameSession {
             RomImage rom = entry == null ? RomLoader.load(pendingFile) : RomLoader.loadZipEntry(pendingFile, entry);
             // The experimental memory buses keep a second copy of the cartridge.
             if (rom.type().experimental() && 2L * rom.size() + (8L << 20) > Runtime.getRuntime().maxMemory()) {
-                throw new IOException("Memória insuficiente para a prévia deste cartucho.");
+                throw new IOException("Memória insuficiente para emular este cartucho.");
             }
             // Persist the active cart before loading another copy of the same ROM.
             saveBattery();
@@ -207,10 +207,9 @@ final class GameSession {
                 console.input().setPressed(button, (mask & (1 << button.ordinal())) != 0);
             }
             if (console instanceof ExperimentalConsole experimental) {
-                preview.advance(experimental, surface.stylus(), stick, surface.horizontal());
-            } else {
-                console.runFrame();
+                preview.applyInput(experimental, surface.stylus(), stick, surface.horizontal());
             }
+            console.runFrame();
             playAudio();
             int width = console.video().width();
             int height = console.video().height();
@@ -222,7 +221,7 @@ final class GameSession {
             bitmap.setPixels(pixels, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
             surface.drawFrame(bitmap, destination, console instanceof NdsConsole);
 
-            long period = Math.round(1_000_000_000.0 / (preview == null ? console.frameRate() : Preview.RATE));
+            long period = Math.round(1_000_000_000.0 / console.frameRate());
             long now = System.nanoTime();
             deadline = deadline == 0 || now - deadline > 2 * period ? now + period : deadline + period;
             scheduleFrame(Math.max(0, deadline - now));

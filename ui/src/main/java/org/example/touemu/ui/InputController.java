@@ -4,6 +4,7 @@ import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.Input;
 import org.example.touemu.core.Input.Button;
 import org.example.touemu.n64.N64Console;
+import org.example.touemu.n64.N64Controller;
 
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
@@ -130,6 +131,11 @@ final class InputController implements AutoCloseable {
     void attachN64(N64Console console, DesktopSettings preferences) {
         attach(ConsoleType.N64, null, null);
         n64Ports = new ExperimentalControls(window, console, this, commands, () -> !paused, preferences, speedShortcuts);
+    }
+
+    void attachN64Pad(N64Controller pad, DesktopSettings preferences) {
+        attach(ConsoleType.N64, null, null);
+        n64Ports = new ExperimentalControls(window, pad, this, commands, () -> !paused, preferences, speedShortcuts);
     }
 
     void assignN64() { n64Ports.assign(); }

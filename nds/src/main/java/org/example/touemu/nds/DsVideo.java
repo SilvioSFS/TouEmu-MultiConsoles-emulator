@@ -15,9 +15,15 @@ final class DsVideo implements Video {
     private static final int[] LCD = {0, 8, 16, 24, 32, 36, 37, 38, 40};
     private static final int BG_A = 0, BG_B = 32, OBJ_A = 40, OBJ_B = 56, LCDC = 64;
     private static final int TEXTURE = 105, TEX_PAL = 137, ARM7 = 143;
+    private static final byte[][] BANKS_BY_MASK = bankIndices();
     private final byte[][] banks = new byte[9][];
     private final int[] pages = new int[159];
     private final byte[][] direct = new byte[159][];
+    // Overlapping VRAM mappings are resolved when bank controls change, not once per pixel.
+    private final byte[][][] mappedBanks = new byte[159][][];
+    private final byte[][][] banksByMask = new byte[BANKS_BY_MASK.length][][];
+    // Address masks for pages wired to a single VRAM bank; avoids loading each bank's length per pixel.
+    private final int[] directMasks = new int[159];
     private final byte[] oam = new byte[2048];
     private final int[] spriteColor = new int[WIDTH * HEIGHT];
     private final byte[] spritePriority = new byte[WIDTH * HEIGHT];
@@ -35,6 +41,8 @@ final class DsVideo implements Video {
             int end = i == 8 ? 41 : LCD[i + 1];
             banks[i] = new byte[(end - LCD[i]) << 14];
         }
+        banksByMask[0] = new byte[0][];
+        Arrays.fill(mappedBanks, banksByMask[0]);
     }
 
     void reset() {
@@ -43,6 +51,8 @@ final class DsVideo implements Video {
         Arrays.fill(oam, (byte) 0);
         Arrays.fill(pages, 0);
         Arrays.fill(direct, null);
+        Arrays.fill(mappedBanks, banksByMask[0]);
+        Arrays.fill(directMasks, 0);
         geometry.reset();
         invalidate();
     }
@@ -50,6 +60,7 @@ final class DsVideo implements Video {
     void layout(NdsConsole.Layout layout, boolean inverted) {
         this.layout = Objects.requireNonNull(layout);
         this.inverted = inverted;
+        invalidate();
     }
 
     @Override
@@ -65,8 +76,13 @@ final class DsVideo implements Video {
     void invalidate() { rendered = false; }
 
     void render() {
-        drawEngine(0, engineA);
-        drawEngine(1, engineB);
+        if (layout == NdsConsole.Layout.SINGLE) {
+            boolean aOnTop = (memory.videoRegister(0x304, 2) & 0x8000) != 0;
+            drawEngine(aOnTop != inverted ? 0 : 1, aOnTop != inverted ? engineA : engineB);
+        } else {
+            drawEngine(0, engineA);
+            drawEngine(1, engineB);
+        }
         rendered = true;
     }
 
@@ -333,7 +349,22 @@ final class DsVideo implements Video {
         }
         for (int i = 0; i < pages.length; i++) {
             int mask = pages[i];
-            direct[i] = Integer.bitCount(mask) == 1 ? banks[Integer.numberOfTrailingZeros(mask)] : null;
+            byte[][] mapped = banksByMask[mask];
+            if (mapped == null) {
+                byte[] indices = BANKS_BY_MASK[mask];
+                mapped = new byte[indices.length][];
+                for (int bank = 0; bank < indices.length; bank++) mapped[bank] = banks[indices[bank] & 255];
+                banksByMask[mask] = mapped;
+            }
+            mappedBanks[i] = mapped;
+            if (Integer.bitCount(mask) == 1) {
+                byte[] bank = banks[Integer.numberOfTrailingZeros(mask)];
+                direct[i] = bank;
+                directMasks[i] = bank.length - 1;
+            } else {
+                direct[i] = null;
+                directMasks[i] = 0;
+            }
         }
     }
 
@@ -342,18 +373,49 @@ final class DsVideo implements Video {
     private int mapped(int page, int offset) {
         int slot = page + (offset >>> 14);
         byte[] single = direct[slot];
-        if (single != null) return single[offset & (single.length - 1)] & 255;
-        return overlapping(pages[slot], offset);
+        if (single != null) return single[offset & directMasks[slot]] & 255;
+        return overlapping(mappedBanks[slot], offset);
     }
 
-    private int overlapping(int mask, int offset) {
+    private static int overlapping(byte[][] mapped, int offset) {
+        if (mapped.length == 2) {
+            byte[] first = mapped[0];
+            byte[] second = mapped[1];
+            return (first[offset & (first.length - 1)] | second[offset & (second.length - 1)]) & 255;
+        }
+        if (mapped.length == 3) {
+            byte[] first = mapped[0];
+            byte[] second = mapped[1];
+            byte[] third = mapped[2];
+            return (first[offset & (first.length - 1)] | second[offset & (second.length - 1)]
+                    | third[offset & (third.length - 1)]) & 255;
+        }
+        if (mapped.length == 4) {
+            byte[] first = mapped[0];
+            byte[] second = mapped[1];
+            byte[] third = mapped[2];
+            byte[] fourth = mapped[3];
+            return (first[offset & (first.length - 1)] | second[offset & (second.length - 1)]
+                    | third[offset & (third.length - 1)] | fourth[offset & (fourth.length - 1)]) & 255;
+        }
         int value = 0;
-        while (mask != 0) {
-            byte[] bank = banks[Integer.numberOfTrailingZeros(mask)];
+        for (byte[] bank : mapped) {
             value |= bank[offset & (bank.length - 1)] & 255;
-            mask &= mask - 1;
         }
         return value;
+    }
+
+    private static byte[][] bankIndices() {
+        byte[][] result = new byte[1 << 9][];
+        for (int mask = 0; mask < result.length; mask++) {
+            byte[] indices = new byte[Integer.bitCount(mask)];
+            int next = 0;
+            for (int bank = 0; bank < 9; bank++) {
+                if ((mask & (1 << bank)) != 0) indices[next++] = (byte) bank;
+            }
+            result[mask] = indices;
+        }
+        return result;
     }
 
     private void store(int page, int offset, int value) {

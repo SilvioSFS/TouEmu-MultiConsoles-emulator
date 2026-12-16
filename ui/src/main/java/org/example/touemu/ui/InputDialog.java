@@ -66,8 +66,8 @@ final class InputDialog extends JDialog {
     private final JComboBox<String> consoles = new JComboBox<>();
     private final JComboBox<Integer> players = new JComboBox<>(new Integer[] {1, 2, 3, 4});
     private final JComboBox<ControlSettings.Device> profiles = new JComboBox<>();
-    private final JSpinner deadZone = new JSpinner(new SpinnerNumberModel(60, 5, 95, 1));
-    private final JSpinner triggers = new JSpinner(new SpinnerNumberModel(60, 5, 95, 1));
+    private final JSpinner deadZone = new JSpinner(new SpinnerNumberModel(InputBindings.DEFAULT_DEAD_ZONE, 5, 95, 1));
+    private final JSpinner triggers = new JSpinner(new SpinnerNumberModel(InputBindings.DEFAULT_TRIGGER_THRESHOLD, 5, 95, 1));
     private final DefaultTableModel model = new DefaultTableModel(
             new String[] {"Ação", "Teclado", "Gamepad padrão", "Controle genérico"}, ACTIONS.length) {
         @Override
@@ -314,7 +314,9 @@ final class InputDialog extends JDialog {
                         + (pad.standardized() ? " (padrão)" : " (genérico)")).collect(Collectors.joining(", "));
         String deviceText = controller.backendError();
         if (deviceText == null) {
-            deviceText = "Controles detectados: " + (names.isEmpty() ? "nenhum" : names);
+            deviceText = names.isEmpty()
+                    ? "Nenhum controle detectado. Conecte por USB ou Bluetooth; a lista atualiza automaticamente."
+                    : "Controles detectados: " + names;
         }
         devices.setText(UiText.text(deviceText));
         devices.setToolTipText(deviceText);

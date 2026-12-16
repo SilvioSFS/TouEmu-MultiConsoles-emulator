@@ -25,14 +25,23 @@ class N64SessionTest {
 
     @Test
     void normalExecutionClocksStereoAudioWithoutHelpFromTheFrontend() throws IOException {
-        for (char region : new char[]{'P', 'E'}) {
+        int frames = 120;
+        for (char region : new char[]{'P', 'E', 'B'}) {
             try (var console = open(region, N64Console.SaveType.SRAM)) {
-                int rate = region == 'P' ? 50 : 60;
-                assertEquals(rate, console.frameRate());
+                boolean pal = region == 'P';
+                assertEquals(pal ? 50 : 60_000.0 / 1001.0, console.frameRate(), 0.000001);
                 for (int hz : new int[]{44100, 48000}) {
+                    console.reset();
                     console.audio().setSampleRate(hz);
-                    console.runFrame();
-                    assertEquals(2 * hz / rate, console.audio().drainSamples(new short[4096]));
+                    short[] pcm = new short[4096];
+                    long samples = 0;
+                    for (int frame = 0; frame < frames; frame++) {
+                        console.runFrame();
+                        samples += console.audio().drainSamples(pcm);
+                    }
+                    long cycles = pal ? (long) 46_875_000 * frames / 50
+                            : (long) 46_875_000 * 1001 * frames / 60_000;
+                    assertEquals(2 * (cycles * hz / 46_875_000), samples);
                 }
                 console.reset();
                 assertEquals(0, console.audio().drainSamples(new short[4096]));

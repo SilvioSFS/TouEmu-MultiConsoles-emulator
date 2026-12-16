@@ -27,6 +27,31 @@ class N64GraphicsTest {
         assertEquals(0, vectors.read(1, 0));
     }
 
+    @Test
+    void vectorLogicalOperationsKeepResultsWhenDestinationAliasesSource() {
+        for (int op = 0x28; op <= 0x2d; op++) {
+            var vectors = new RspVectors();
+            for (int lane = 0; lane < 8; lane++) {
+                vectors.write(1, lane * 2, 0x5a00 | (lane * 19));
+                vectors.write(2, lane * 2, 0x3c00 | (lane * 37));
+            }
+            int[] right = new int[8];
+            for (int lane = 0; lane < right.length; lane++) right[lane] = vectors.read(2, lane * 2);
+            assertTrue(vectors.execute(vector(op, 1, 2, 2) | (2 << 21))); // Broadcast even source lanes.
+            for (int lane = 0; lane < 8; lane++) {
+                int left = vectors.read(1, lane * 2), source = right[lane & ~1], expected = switch (op) {
+                    case 0x28 -> left & source;
+                    case 0x29 -> ~(left & source);
+                    case 0x2a -> left | source;
+                    case 0x2b -> ~(left | source);
+                    case 0x2c -> left ^ source;
+                    default -> ~(left ^ source);
+                };
+                assertEquals((short) expected, vectors.read(2, lane * 2), "op=" + Integer.toHexString(op) + ", lane=" + lane);
+            }
+        }
+    }
+
     private static int vector(int op, int vs, int vt, int vd) {
         return 0x4a000000 | (vt << 16) | (vs << 11) | (vd << 6) | op;
     }
@@ -47,6 +72,18 @@ class N64GraphicsTest {
         assertTrue(rdp.write(4, ram.position()));
         assertEquals(0xf801, ram.getShort(512) & 65535);
         assertEquals(0, ram.getShort(542));
+    }
+
+    @Test
+    void unsupportedColorImageReportsFormatSizeAndCommandWords() {
+        var ram = ByteBuffer.allocate(32);
+        var rdp = new Rdp(ram.array());
+        ram.putInt(0xfc000000 | (2 << 21) | (2 << 19) | 319).putInt(512);
+
+        var error = assertThrows(UnsupportedOperationException.class, () -> rdp.write(4, ram.position()));
+
+        assertTrue(error.getMessage().contains("formato 2, 16 bits"));
+        assertTrue(error.getMessage().contains("fc50013f 00000200"));
     }
 
     @Test
@@ -79,6 +116,35 @@ class N64GraphicsTest {
             assertEquals(0x5500 + i, vectors.read(16 + i, i * 2));
             assertEquals(0, vectors.read(16 + i, (i * 2 + 2) & 15));
         }
+    }
+
+    @Test
+    void alignedWholeVectorTransfersPreserveBigEndianLaneOrder() {
+        var vectors = new RspVectors();
+        byte[] dmem = new byte[4096];
+        for (int i = 0; i < 16; i++) dmem[0x100 + i] = (byte) (i + 1);
+        int load = (3 << 16) | (4 << 11);
+        assertTrue(vectors.transfer(dmem, (50 << 26) | load, 0x100));
+        for (int i = 0; i < 8; i++) assertEquals((i * 2 + 1) * 0x100 + i * 2 + 2, vectors.read(3, i * 2));
+        assertTrue(vectors.transfer(dmem, (58 << 26) | load, 0x200));
+        for (int i = 0; i < 16; i++) assertEquals(i + 1, dmem[0x200 + i] & 255);
+    }
+
+    @Test
+    void nativeViScanoutConvertsPackedFramebufferPixels() {
+        byte[] ram = new byte[320 * 240 * 2];
+        ram[0] = (byte) 0xf8; ram[1] = 0x3f; // red and blue
+        ram[2] = 0x07; ram[3] = (byte) 0xc1; // green
+        var rdp = new Rdp(ram);
+        int[] vi = new int[14];
+        vi[0] = 2;
+        vi[2] = 320;
+        var video = new N64Video(rdp, vi);
+        int[] pixels = new int[320 * 240];
+        video.copyArgbTo(pixels);
+        assertEquals(0xffff00ff, pixels[0]);
+        assertEquals(0xff00ff00, pixels[1]);
+        assertEquals(0xff000000, pixels[pixels.length - 1]);
     }
 
     @Test

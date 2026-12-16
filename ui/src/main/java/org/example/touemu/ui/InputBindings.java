@@ -17,6 +17,8 @@ import static org.lwjgl.sdl.SDLGamepad.SDL_GAMEPAD_BUTTON_COUNT;
 record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadControl> standard,
                      Map<ControlAction, PadControl> raw, int deadZone, int triggerThreshold) {
     private static final String UNBOUND = "none";
+    static final int DEFAULT_DEAD_ZONE = 20;
+    static final int DEFAULT_TRIGGER_THRESHOLD = 35;
 
     InputBindings {
         keys = Map.copyOf(keys);
@@ -66,7 +68,7 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
 
     static InputBindings defaults(int player) {
         if (player > 2) {
-            return new InputBindings(Map.of(), Map.of(), Map.of(), 60, 60);
+            return new InputBindings(Map.of(), Map.of(), Map.of(), DEFAULT_DEAD_ZONE, DEFAULT_TRIGGER_THRESHOLD);
         }
         Map<ControlAction, Integer> keys = Map.ofEntries(
                 Map.entry(UP, KeyEvent.VK_UP), Map.entry(DOWN, KeyEvent.VK_DOWN),
@@ -102,7 +104,7 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
             SHORTCUTS.forEach(raw::remove);
             standard = second;
         }
-        return new InputBindings(keys, standard, raw, 60, 60);
+        return new InputBindings(keys, standard, raw, DEFAULT_DEAD_ZONE, DEFAULT_TRIGGER_THRESHOLD);
     }
 
     static InputBindings read(Properties properties, String prefix, InputBindings inherited) {

@@ -13,9 +13,9 @@ import java.util.Properties;
 
 final class NetplayProtocol {
     private static final int MAGIC = 0x544F554E;
-    private static final int REVISION = 1;
+    private static final int REVISION = 2;
     private static final int HASH_BYTES = 32;
-    private static final int BUTTON_MASK = (1 << (Input.Button.SELECT.ordinal() + 1)) - 1;
+    private static final int BUTTON_MASK = (1 << Input.Button.values().length) - 1;
     static final int MAX_DELAY = 12;
     static final int CHECK_INTERVAL = 60;
 
@@ -23,7 +23,7 @@ final class NetplayProtocol {
 
     record Hello(boolean host, int requestedDelay, String version, String platform, Game game) { }
 
-    record Frame(int number, int buttons, long state) { }
+    record Frame(int number, int buttons, int stickX, int stickY, long state) { }
 
     static Hello localHello(boolean host, int delay, Game game) throws IOException {
         Properties properties = new Properties();
@@ -112,19 +112,24 @@ final class NetplayProtocol {
 
     static void writeFrame(DataOutputStream out, Frame frame) throws IOException {
         out.writeInt(frame.number());
-        out.writeShort(frame.buttons());
+        out.writeInt(frame.buttons());
+        out.writeByte(frame.stickX());
+        out.writeByte(frame.stickY());
         out.writeLong(frame.state());
     }
 
     static Frame readFrame(DataInputStream in, int expectedNumber) throws IOException {
         int number = in.readInt();
-        int buttons = in.readUnsignedShort();
+        int buttons = in.readInt();
+        int stickX = in.readByte();
+        int stickY = in.readByte();
         long state = in.readLong();
         if (number != expectedNumber || (buttons & ~BUTTON_MASK) != 0
+                || stickX < -80 || stickX > 80 || stickY < -80 || stickY > 80
                 || (number % CHECK_INTERVAL != 0 && state != 0)) {
             throw new IOException("A sala recebeu uma entrada fora da sequência ou inválida.");
         }
-        return new Frame(number, buttons, state);
+        return new Frame(number, buttons, stickX, stickY, state);
     }
 
     private NetplayProtocol() { }

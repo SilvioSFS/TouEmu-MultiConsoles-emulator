@@ -12,6 +12,7 @@ import org.example.touemu.core.RomLoader;
 import org.example.touemu.gba.GbaConsole;
 import org.example.touemu.gbc.GbcConsole;
 import org.example.touemu.n64.N64Console;
+import org.example.touemu.n64.N64Controller;
 import org.example.touemu.nds.NdsConsole;
 import org.example.touemu.nes.NesConsole;
 
@@ -959,7 +960,7 @@ final class EmulatorWindow extends JFrame {
         connectLink.setEnabled(enabled && console instanceof MgbaConsole);
         disconnectLink.setEnabled(enabled && console instanceof LinkedConsole);
         boolean canJoin = enabled && pendingRoom == null && (console.type() == ConsoleType.NES
-                && !(console instanceof NetplayConsole) || console instanceof LinkedConsole);
+                && !(console instanceof NetplayConsole) || console instanceof LinkedConsole || console instanceof N64Console);
         hostOnline.setEnabled(canJoin);
         joinOnline.setEnabled(canJoin);
         leaveOnline.setEnabled(pendingRoom != null || console instanceof NetplayConsole);
@@ -990,6 +991,12 @@ final class EmulatorWindow extends JFrame {
     private void openRoom(boolean host, String address, int port, int delay) {
         RomImage first = console.rom();
         RomImage second = console instanceof LinkedConsole link ? link.secondRom() : null;
+        byte[] n64Battery = console instanceof N64Console n64 ? n64.batteryData() : null;
+        var n64SaveType = settings.option("n64.saveType", N64Console.SaveType.SRAM);
+        var n64Accessories = new N64Controller.Accessory[] {
+                settings.option("n64.port.1.accessory", N64Controller.Accessory.NONE),
+                settings.option("n64.port.2.accessory", N64Controller.Accessory.NONE)
+        };
         var attempt = new NetplayTransport.Attempt();
         pendingRoom = attempt;
         stopEmulation();
@@ -1007,7 +1014,20 @@ final class EmulatorWindow extends JFrame {
         new SwingWorker<NetplayConsole, Void>() {
             @Override
             protected NetplayConsole doInBackground() throws IOException {
-                Console machine = second == null ? new NesConsole(first) : openLink(first, second, true);
+                Console machine;
+                if (second != null) {
+                    machine = openLink(first, second, true);
+                } else if (first.type() == ConsoleType.N64) {
+                    N64Console n64 = new N64Console(first, biosSettings.firmwareDirectoryFor(ConsoleType.N64), n64SaveType);
+                    n64.port(1).setConnected(true);
+                    n64.port(2).setConnected(true);
+                    n64.port(1).setAccessory(n64Accessories[0]);
+                    n64.port(2).setAccessory(n64Accessories[1]);
+                    if (n64Battery != null) n64.restoreBatteryData(n64Battery);
+                    machine = n64;
+                } else {
+                    machine = new NesConsole(first);
+                }
                 try {
                     var hello = NetplayProtocol.localHello(host, delay, NetplayConsole.game(machine));
                     return new NetplayConsole(machine, attempt.connect(address, port, hello));
@@ -1064,6 +1084,13 @@ final class EmulatorWindow extends JFrame {
         }
         if (console instanceof NetplayConsole online) {
             stopEmulation();
+            if (offlineConsole instanceof ExperimentalConsole saved && online.batteryData() != null) {
+                try {
+                    saved.restoreBatteryData(online.batteryData());
+                } catch (IllegalArgumentException e) {
+                    backgroundWarning(e.getMessage());
+                }
+            }
             online.close();
             console = offlineConsole;
             offlineConsole = null;
@@ -1083,7 +1110,11 @@ final class EmulatorWindow extends JFrame {
         speedMenu.clearModes();
         speedMenu.setEnabled(!online);
         speedMenu.setRewindAvailable(console.supportsSnapshots());
-        controls.attach(console.type(), console.input(), console.secondInput());
+        if (console instanceof NetplayConsole session && session.n64Input() != null) {
+            controls.attachN64Pad(session.n64Input(), settings);
+        } else {
+            controls.attach(console.type(), console.input(), console.secondInput());
+        }
         controls.setPaused(pause.isSelected());
         setGameActionsEnabled(true);
         display.showVideo(console.type(), console.video());

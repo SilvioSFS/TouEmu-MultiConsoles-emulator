@@ -1,6 +1,6 @@
 # TouEmu para Android
 
-O aplicativo nativo roda GBA, GB/GBC e NES em aparelhos Android 13 ou mais recentes e inclui prévias **experimentais** do Nintendo DS e do Nintendo 64. O APK universal inclui as bibliotecas nativas de `arm64-v8a`, `armeabi-v7a` e `x86_64`. As Releases também oferecem um APK para cada arquitetura. A interface usa `SurfaceView`, `AudioTrack` e o seletor de arquivos do Android. [Entrada de controles no Android](https://developer.android.com/games/sdk/game-controller/controller-input)
+O aplicativo nativo roda GBA, GB/GBC e NES em aparelhos Android 13 ou mais recentes e inclui emulação **experimental por quadros completos** de Nintendo DS e Nintendo 64. O APK universal inclui as bibliotecas nativas de `arm64-v8a`, `armeabi-v7a` e `x86_64`. As Releases também oferecem um APK para cada arquitetura. A interface usa `SurfaceView`, `AudioTrack` e o seletor de arquivos do Android. [Entrada de controles no Android](https://developer.android.com/games/sdk/game-controller/controller-input)
 
 ## Se o APK não instalar
 
@@ -56,18 +56,18 @@ O aplicativo oferece emulação individual. A configuração de BIOS, a bibliote
 
 ## Nintendo DS e Nintendo 64 no celular
 
-Após escolher uma ROM, a prévia inicia automaticamente. A barra superior identifica o console, o modo de inicialização e o nome do cartucho. O Android usa os mesmos [formatos de ROM e ZIP](FORMATOS.md#cartuchos-aceitos) do desktop. Não é necessário instalar um pacote de BIOS.
+Após escolher uma ROM, a emulação inicia automaticamente. Cada ciclo executa o quadro completo do núcleo, entrega os botões antes da execução e coleta vídeo e áudio depois. O Android usa os mesmos [formatos de ROM e ZIP](FORMATOS.md#cartuchos-aceitos) do desktop. Não é necessário instalar um pacote de BIOS.
 
 - **DS** usa inicialização direta. Com as telas empilhadas, toque ou arraste o dedo na tela inferior. Ao girar o aparelho e deixar a área de vídeo mais larga que alta, a tela sensível ao toque fica à direita. A tela superior e as faixas pretas ignoram o toque. Os botões virtuais incluem X e Y.
 - **N64** usa inicialização HLE. Arraste o analógico à esquerda e solte para centralizar. Há direcional, A, B, L, R, Z, Start e quatro botões C. Em um controle físico compatível, o analógico esquerdo movimenta o jogador, o direito aciona os botões C e o gatilho esquerdo aciona Z.
 - **Saves de bateria** ficam na pasta privada do aplicativo, em `files/saves/NDS` ou `files/saves/N64`, por hash da ROM. O app grava alterações ao pausar, trocar de jogo ou fechar a sessão e recupera o save ao abrir o mesmo cartucho. O formato segue o [save de bateria do desktop](FORMATOS.md#saves-de-ds-e-n64). No celular, só a primeira porta está ativa e não há seletor de acessórios do N64.
 
-**Desempenho e compatibilidade são experimentais.** A prévia tem meta de 30 atualizações por segundo. O N64 com entrada direta na RAM usa lotes limitados por tempo. O DS e os demais cartuchos de N64 mantêm 256 passos por atualização. A CPU e a renderização por software podem causar lentidão e falhas no áudio. Cartuchos grandes podem exceder a memória do aplicativo mesmo abaixo do limite de arquivo. Os testes anteriores usaram cartuchos sintéticos em Android 13 virtual x86-64. A nova inicialização precisa de validação em aparelho real. [Testes da fase 7](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-7)
+**Desempenho e compatibilidade são experimentais.** O DS usa seu relógio de 33,5 MHz e taxa de aproximadamente 59,83 quadros/s. O N64 usa 59,94 para cartuchos NTSC e 50 para PAL, com o resto do relógio preservado entre quadros. A emulação executa todas as instruções de cada quadro; celulares podem atrasar e exibir menos quadros por segundo, sem acelerar ou descartar a execução do jogo. A CPU e a renderização por software podem causar lentidão e falhas no áudio. Cartuchos grandes podem exceder a memória do aplicativo mesmo abaixo do limite de arquivo. Os testes anteriores usaram cartuchos sintéticos em Android 13 virtual x86-64; essa execução completa ainda precisa de validação em aparelho real. [Testes e limites](ESTADO-DO-PROJETO.md#desempenho-do-ds-e-do-n64--parcial)
 
-### Como conferir a prévia no celular
+### Como validar a emulação no celular
 
 1. Com um cartucho de teste de DS que leia o toque, pressione a tela inferior e solte. Gire o aparelho, repita na tela da direita e confirme que a tela da esquerda ignora o toque.
 2. Abra um cartucho de N64 que leia a porta 1, inclusive a partir de um ZIP. Mova o analógico em diagonal, solte e confira se volta ao centro. Teste A, Z e os quatro botões C.
 3. Em um cartucho que use um tipo de save compatível, salve pelo próprio jogo, troque de aplicativo e volte. Reabra a mesma ROM e confira o progresso.
 
-Se aparecer **Memória insuficiente para a prévia deste cartucho**, tente uma ROM de teste menor. Compactar a mesma ROM não reduz a memória usada após a leitura. Se a execução parar com uma mensagem de instrução, registre a mensagem completa, o modelo do aparelho, a versão do Android, a versão do TouEmu e o formato da ROM. [Cobertura e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-8)
+Se aparecer **Memória insuficiente para emular este cartucho**, tente uma ROM de teste menor. Compactar a mesma ROM não reduz a memória usada após a leitura. Se a execução parar com uma mensagem de instrução, registre a mensagem completa, o modelo do aparelho, a versão do Android, a versão do TouEmu e o formato da ROM. [Cobertura e pendências](ESTADO-DO-PROJETO.md#como-validar-a-parte-3-fase-8)

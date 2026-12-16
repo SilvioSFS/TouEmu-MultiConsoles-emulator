@@ -4,6 +4,7 @@ import org.example.touemu.core.Audio;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.nds.NdsConsole;
 
 import javax.swing.SwingUtilities;
 import java.util.List;
@@ -139,6 +140,7 @@ final class EmulationLoop implements AutoCloseable {
             // Present at roughly the native rate while running extra frames in the background.
             boolean canPaint = !speed.isFast() || now - session.lastPaint >= session.framePeriod * 9 / 10;
             if (!session.paintPending && (modeChanged || pictureChanged && canPaint)) {
+                if (session.console instanceof NdsConsole ds) ds.prepareVideoFrame();
                 session.lastPaint = now;
                 session.paintPending = true;
                 SwingUtilities.invokeLater(() -> present(session));

@@ -1,17 +1,121 @@
 # Estado do projeto
 
-Atualizado em 15 de dezembro de 2026.
+Atualizado em 16 de dezembro de 2026.
+
+## Continuação da otimização de DS e N64 · parcial
+
+**Mudanças escolhidas pelo perfil JFR anterior à rodada.** `DsVideo.mapped` consumia 7,20% das amostras. O mapeamento de VRAM agora resolve referências dos bancos uma vez quando os registradores de VRAM mudam; leituras por pixel evitam a consulta da máscara e a conversão dos índices dos bancos. Mapeamentos sobrepostos continuam retornando o OR dos bancos. No RSP, `Rsp.step` representava 9,52%; o cache de instruções substitui o vetor de validade separado por um marcador no próprio vetor de palavras, reduzindo uma leitura no caminho quente. Escritas da CPU e DMA continuam invalidando as palavras de IMEM afetadas.
+
+**Correção do Start curto no N64.** Enter continua vinculado ao Start do jogador 1. Um toque curto agora permanece pressionado por pelo menos 40 ms antes de ser liberado, para que jogos que leem o controle uma vez por quadro não percam o pulso. A duração normal de pressionamento longo não muda.
+
+- Benchmark sem JFR, Linux x86-64, Core i3-8100, JDK 27; 120 quadros de aquecimento e 1.200 quadros medidos em blocos de 120, incluindo cópia de imagem e drenagem do PCM. ROMs externas: New Super Mario Bros. (USA), com BIOS do DS, e Zelda: Ocarina of Time (USA, Rev 2), 320 × 240.
+
+| Console | Antes (uma rodada) | Depois (duas rodadas) | Checksums antes/depois |
+| --- | ---: | ---: | --- |
+| DS, Mario | 72,25 FPS; último bloco 44 | 72,45 e 73,56 FPS; blocos finais 44 e 45 | `-10791713739` / `-10791713739` |
+| N64, Zelda | 49,81 FPS; último bloco 42 | 50,61 e 51,26 FPS; blocos finais 43 e 44 | `-16818279066` / `-16818279066` |
+
+Nesta amostra, a média depois subiu cerca de 1,0% no DS e 2,3% no N64. Como há só uma linha de base e o tempo por bloco varia bastante, trate a diferença como **indício, não confirmação de ganho geral**. Os blocos finais continuam abaixo da cadência nativa; 60 FPS estáveis não foram alcançados.
+
+O perfil guiou os alvos, e as imagens amostradas permaneceram iguais. As técnicas estudadas para DraStic e Project64 foram reimplementadas de forma independente; nenhum código desses projetos foi usado. O RSP continua interpretado e os limites de compatibilidade permanecem. Referências: [apresentação do DraStic por Exophase](https://pyra-handheld.com/boards/threads/drastic-nintendo-ds-emulator-teaser-video.69571/), [análise clean-room de técnicas do DraStic](https://github.com/beebono/DSperate), [entrevista com Zilmar e Jabo](https://www.emulation64.com/pj64interview.php) e [tipos de CPU no Project64](https://github.com/project64/project64/blob/develop/Source/Project64-core/N64System/N64Types.h).
+
+- Testes focados de controles, CPU, hardware DS, gráficos/sessão N64 e cache RSP passaram em **67 casos**, sem falhas, erros ou testes ignorados. O Maven compilou todos os módulos e montou o JAR executável.
+
+### Como validar esta rodada
+
+1. Abra New Super Mario Bros. (USA) com a pasta `BIOS/` configurada. Compare a animação e o FPS em uma cena com bastante movimento.
+2. Abra Zelda: Ocarina of Time (USA, Rev 2) em 320 × 240. Na tela de título, toque Enter rapidamente para abrir o menu do jogo e acionar o save; navegue também com as setas e teste uma área com geometria, imagem e áudio.
+3. O menu acima é o menu interno do Zelda; o seletor de slots de save state do TouEmu é outro recurso. O benchmark mede o núcleo sem a janela Swing. Desempenho em gameplay pela interface e em Android/Windows permanece **não verificado** nesta rodada.
+
+**Commit:** `perf(emulacao): otimiza VRAM e RSP e corrige Start curto no N64`
+
+## Otimização medida do núcleo DS e N64 · parcial
+
+**Mudanças aplicadas nos caminhos quentes medidos.** No DS, cada página de VRAM com banco único agora guarda a máscara de endereço calculada ao mapear os bancos; o acesso por pixel evita consultar o tamanho do array em toda leitura. No N64, instruções repetidas da IMEM do RSP ficam em cache. Escritas da CPU e DMA para IMEM invalidam as palavras afetadas antes da próxima execução.
+
+- Um perfil JFR combinado confirmou `DsVideo.mapped` (7,0% das amostras), `ArmCpu.executeArm` (6,2%), `Rsp.step` (9,9%), `RspVectors.execute` (7,4%) e o caminho MIPS `execute`/`dispatch` (11,6%). Os percentuais pertencem à gravação com os dois jogos e servem para escolher alvos, não são custo isolado por console.
+- Benchmark local sem JFR: Linux x86-64, Core i3-8100, JDK 27, 120 quadros de aquecimento, 1.200 medidos em blocos de 120. O loop inclui emulação, cópia de imagem a cada quadro e drenagem do PCM. Usa New Super Mario Bros. (USA), com as BIOS do RAR carregadas, e Zelda: Ocarina of Time (USA, Rev 2), em 320 × 240.
+
+| Console | Antes, uma rodada (média; último bloco) | Depois, duas rodadas (média; último bloco) |
+| --- | ---: | ---: |
+| DS, Mario | 69,2 FPS; 43 | 70,6 e 72,9 FPS; 43 e 44 |
+| N64, Zelda | 47,3 FPS; 37 | 49,2 e 49,1 FPS; 42 e 42 |
+
+As médias das duas rodadas depois ficaram cerca de 3,8% acima da linha de base nos dois jogos. Os checksums de imagem amostrada coincidiram antes e depois. A melhora é mensurável, com cenas ainda abaixo da cadência nativa: Mario cai para 43–44 FPS e Zelda para 42 FPS nos blocos finais. O benchmark não inclui a janela Swing nem mede Windows, Android, outras cenas ou sincronização de áudio nos alto-falantes; a estabilidade nesses ambientes segue **não verificada**.
+
+**Build e testes focados.** `mvn -o -pl ui -am -DskipTests package` compilou e montou o JAR. Em seguida, `mvn -o -pl ui -am -Dtest=ExperimentalCpuTest,DsHardwareTest,N64SessionTest,ExperimentalConsoleTest,RspInstructionCacheTest -Dsurefire.failIfNoSpecifiedTests=false test` passou em **48 testes**, sem falhas ou testes ignorados. O teste novo altera uma instrução RSP já buscada, invalida a palavra da IMEM e verifica o resultado atualizado.
+
+### Como validar a otimização
+
+1. Abra New Super Mario Bros. (USA) com a pasta `BIOS/` configurada e jogue com as duas telas. Observe o contador de FPS em uma fase com rolagem e movimento.
+2. Abra Zelda: Ocarina of Time (USA, Rev 2) em 320 × 240. Compare a navegação no menu e uma área com geometria/texturas; confirme que os saves e o som continuam funcionando.
+3. Compare com a versão anterior na mesma máquina, janela, resolução, cena e configuração de áudio. O teste automático mede o núcleo e a cópia de quadro; a janela real pode apresentar números menores.
+
+**Commit:** `perf(emulacao): otimiza VRAM do DS e instruções RSP do N64`
 
 ## Correção do build Android · tabela da BIOS ARM7
 
-**Correção aplicada, APK não verificado neste ambiente.** A leitura da tabela KEY1 em `DsSecureArea` separa a criação do `ByteBuffer`, o ajuste da posição e a criação da visão `IntBuffer`. Isso evita depender do tipo de retorno covariante de `position(int)`, que não está presente no stub Android usado pelo compilador do workflow.
+**Correção aplicada e confirmada no GitHub.** A leitura da tabela KEY1 em `DsSecureArea` separa a criação do `ByteBuffer`, o ajuste da posição e a criação da visão `IntBuffer`. Isso evita depender do tipo de retorno covariante de `position(int)`, que não está presente no stub Android usado pelo compilador do workflow.
 
 - A compilação isolada de todas as fontes do módulo `nds`, com `javac --release 21` e o `core` já compilado, passou.
-- `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon` baixou o Gradle 9.6, mas parou antes da compilação porque este ambiente não tem Android SDK nem `android.jar` configurado. Portanto, o APK e os testes Android continuam **não verificados localmente**; confirme no próximo workflow do GitHub Actions.
+- O usuário confirmou que o workflow do GitHub passou após o commit. A validação local do APK continua indisponível porque este ambiente não tem Android SDK nem `android.jar` configurado.
+
+## N64: controle e engasgos · parcial
+
+- As setas do teclado e o D-pad de gamepads agora também movimentam o analógico do N64, além de enviar o D-pad digital. Isso permite navegar em jogos que consultam o analógico nos menus. W/A/S/D seguem disponíveis.
+- Os perfis novos usam zona morta de 20% e limiar de gatilho de 35%, em vez de 60%. Perfis já salvos mantêm os valores escolhidos anteriormente; revise-os em **Controles → Configurar e testar…** se o analógico ou gatilho ainda parecer insensível.
+- Os três testes SDL de controles virtuais passaram, cobrindo detecção, botões, direcional, eixos, vibração e desconexão. Não há `/dev/input` neste ambiente; controle físico continua **não verificado**.
+- O perfil combinado de JFR e a comparação antes/depois do cache RSP e da máscara de VRAM estão na seção [Otimização medida do núcleo DS e N64](#otimização-medida-do-núcleo-ds-e-n64--parcial). O gamepad físico continua **não verificado**.
+
+## Desempenho do DS e do N64 · parcial
+
+**Otimizações e temporização aplicadas.** No DS, busca sem laço nas quatro vias do cache ARM9 e acesso mais direto às leituras de VRAM com bancos sobrepostos. A composição dos motores 2D é adiada até a imagem ser exibida ou gravada; em tela única, compõe só o motor visível. A gravação continua copiando cada quadro. No N64, busca de instruções em arrays, conversão direta do framebuffer nativo, tabela de cores RGBA5551 e transferência rápida de vetores RSP alinhados. O relógio do N64 conserva a fração de ciclos entre quadros: 59,94 campos/s em NTSC e 50 em PAL. O DS usa seus 263 × 2.130 ciclos por quadro (aprox. 59,83 Hz). O Android agora executa quadros completos do DS e N64 nessa cadência; antes usava lotes reduzidos a 30 atualizações/s.
+
+**Benchmark de referência anterior à otimização de núcleo, 16/12/2026.** Linux x86-64, Core i3-8100, JDK 27. Cada rodada aqueceu 120 quadros e mediu 1.200. As medições executaram emulação, cópia de imagem e drenagem de PCM; o cenário alternado do DS copiou a imagem a cada dois quadros. O DS usou New Super Mario Bros. (USA), com as BIOS lidas do RAR localizado na pasta `BIOS/`; o N64 usou Zelda: Ocarina of Time (USA, Rev 2), em 320 × 240 e boot HLE. ROMs e BIOS permaneceram fora do repositório. A comparação mais recente aparece acima.
+
+| Console e modo | Média dos 1.200 quadros | FPS nos dez blocos consecutivos de 120 quadros |
+| --- | ---: | --- |
+| DS, vertical e vídeo em todos os quadros | 70,4 | 76 · 97 · 112 · 109 · 80 · 59 · 67 · 61 · 55 · 44 |
+| DS, tela única e vídeo em todos os quadros | 75,9 | 101 · 130 · 129 · 132 · 74 · 69 · 67 · 61 · 51 · 48 |
+| DS, vertical e vídeo a cada 2 quadros | 80,7 | 107 · 141 · 139 · 143 · 77 · 75 · 73 · 65 · 54 · 49 |
+| N64, 320 × 240 | 46,8 | 156 · 56 · 53 · 42 · 42 · 33 · 42 · 45 · 42 · 40 |
+
+Os números variam conforme a cena. O benchmark roda sem limite de tempo: os FPS altos nos primeiros blocos não se mantêm e não representam a cadência normal da interface. Os três testes do DS ficam acima da taxa nativa na média, mas caem para 44–49 FPS nos blocos finais. A composição alternada melhora a média sem acelerar as CPUs, mas a execução de todos os quadros e o áudio continuam preservados. O N64 ficou abaixo dos 59,94 campos/s esperados para o cartucho NTSC, com 40 FPS no último bloco. O perfil Java atribui a maior parte do custo do N64 à interpretação da CPU/RSP; o perfil do DS destaca a CPU ARM e o acesso à VRAM.
+
+**Resultado parcial.** O objetivo é manter a cadência nativa de cada console — DS em aproximadamente 59,83 Hz, N64 NTSC em 59,94 Hz e N64 PAL em 50 Hz — sem pular instruções nem reduzir a qualidade do áudio. A economia de composição ajuda quando a interface não consegue exibir cada quadro. O N64 continua limitado pelo interpretador de CPU/RSP e, no teste, ficou abaixo da cadência NTSC em cenas posteriores. No Android, a mudança para quadros completos foi compilada apenas na classe independente de entrada; o build Gradle e a execução em aparelhos não foram verificados porque este ambiente não tem Android SDK. Também não foram medidos 640 × 480, Windows ou outros celulares/jogos.
+
+**Build e testes.** `mvn -o -pl ui -am -Djava.awt.headless=true verify`, com JDK 27 e loopback TCP liberado para os testes de netplay, passou nos **110 testes**, sem falhas nem testes ignorados, e montou o JAR.
+
+### Como validar o desempenho
+
+1. Abra New Super Mario Bros. (USA), teste as duas telas e **Tela → Telas do DS → Tela única**. Em velocidade normal, a cadência esperada é próxima de 59,83 quadros/s. Durante a gravação de vídeo, confirme que todos os quadros continuam sendo registrados.
+2. Abra Zelda: Ocarina of Time (USA, Rev 2) e confira **Tela → Nintendo 64 → 320 × 240**. A ROM NTSC deve usar aproximadamente 59,94 campos/s; em cenas pesadas, a máquina pode executar menos que isso.
+3. No APK, teste o toque do DS e o analógico do N64. A sessão agora executa quadros completos; desempenho, sincronização do áudio e temperatura precisam de validação em um aparelho real.
+
+**Commit:** `fix(emulacao): sincroniza DS e N64 aos relógios nativos`
+
+## Marco 4 · Paridade de recursos de DS e N64
+
+**Parcial e experimental.** A sala TCP agora aceita N64 nos dois computadores. Cada pessoa recebe o controle 1 ou 2; botões, botões C e os dois eixos do analógico são enviados com atraso configurável. Ao entrar, o novo N64 copia os dados de bateria da sessão local e, ao sair, devolve o save atualizado.
+
+- O protocolo versão 2 aceita os 17 botões e os eixos analógicos limitados a −80…80. A cada 60 quadros, a sessão N64 compara um resumo da imagem exibida e dos dados de bateria. O aviso da janela identifica esse modo e informa que não há rollback.
+- `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou nos **106 testes**, incluindo cinco testes de netplay, e montou o JAR da interface. A execução usou JDK 27; os sockets locais foram liberados para a suíte TCP.
+- Áudio, taxa de amostragem, câmera lenta, avanço rápido, cheats, gravação e capturas usam os menus e serviços comuns já integrados. Biblioteca, ZIP, perfis e temas de DS/N64 permanecem disponíveis.
+
+**Ainda pendente.** DS pela rede, save states, rewind e rollback. O resumo periódico do N64 compara pixels e bateria, não o estado completo da CPU e dos periféricos. Ele pode não detectar divergências antes de elas alterarem a imagem ou o save; determinismo comercial, internet pública, Windows e uso em dois aparelhos reais não foram verificados. Controller Paks simultaneamente editados podem divergir entre os computadores.
+
+### Como validar o Marco 4
+
+1. No GitHub Actions, confira o APK após o último commit. Para o build desktop, execute `mvn clean verify` com o JDK 21 ou mais novo.
+2. Abra o mesmo cartucho N64 nos dois computadores e use **Emulação → Netplay experimental → Criar sala…** em um e **Entrar por IP…** no outro. Comece com atraso de 3 quadros e porta 27886.
+3. Com uma ROM de teste para dois jogadores, confira Player 1 no anfitrião e Player 2 no convidado. Teste A, C-direita e o analógico. Saia da sala e confirme que o save continua disponível localmente.
+4. No DS, confirme que o netplay ainda aparece indisponível. Para rewind e estados, o menu os desativa enquanto o console não fornece captura completa do hardware.
+
+**Commit:** `feat(netplay): adiciona sala experimental para Nintendo 64`
 
 ## Marco 3 · Nintendo 64 na janela principal
 
-**Parcial, verificado no Linux em 15/12/2026.** O desktop abre a ROM do N64 na janela principal com o tema Grafite. A execução usa uma thread própria. O avanço manual permanece em **Preferências → Modo desenvolvedor do N64**, desativado por padrão. O Android continua com a prévia.
+**Parcial, verificado no Linux em 15/12/2026.** O desktop abre a ROM do N64 na janela principal com o tema Grafite. A execução usa uma thread própria. O avanço manual permanece em **Preferências → Modo desenvolvedor do N64**, desativado por padrão. Naquele marco, o Android ainda usava uma prévia; a atualização de 16/12 passou a executar quadros completos no ritmo nativo, conforme a seção [Desempenho do DS e do N64](#desempenho-do-ds-e-do-n64--parcial). O build Gradle e a execução em aparelho continuam não verificados.
 
 ### Verificações do N64
 
@@ -33,11 +137,11 @@ No Core i3-8100 com Linux e Java 21, medi os primeiros 1.200 campos NTSC do Zeld
 
 Em um teste separado com a SRAM restaurada, o núcleo completou 18.000 campos em 364,23 s sem exceção, incluindo a introdução e o controle na casa. O teste usou entradas programadas e execução sem limite. A velocidade variou durante a partida.
 
-**Parcial.** O contador da janela mede campos executados. A meta é 60 por segundo em NTSC e 50 em PAL. Os resultados variam conforme a cena e a carga do computador. O teste anterior já excluía o limite de 12 ms da prévia. A execução contínua ainda pode ficar abaixo do tempo real, sobretudo em 640 × 480. O áudio ao vivo acompanha quedas de velocidade até o limite de 2× de alongamento, com possível alteração de tom e cortes.
+**Parcial.** O contador da janela mede campos executados. A cadência nativa é 59,94 campos/s em NTSC e 50 em PAL; não há meta artificial de 60 para todos os cartuchos. Os resultados variam conforme a cena e a carga do computador. O teste anterior já excluía o limite de 12 ms da prévia. A execução contínua ainda pode ficar abaixo do tempo real, sobretudo em 640 × 480. O áudio ao vivo acompanha quedas de velocidade até o limite de 2× de alongamento, com possível alteração de tom e cortes.
 
 A cobertura de CPU, FPU, TLB, instruções vetoriais, texturas, mistura, profundidade e temporização continua incompleta. A RDRAM é de 4 MiB. O renderizador usa software. A opção OpenGL fica pendente. O tipo de save novo depende da seleção manual e a FlashRAM simula as operações de gravação sem atraso.
 
-**Não verificado.** Partida completa, outros títulos comerciais, jogos PAL, fidelidade do som em alto-falantes, EEPROM e FlashRAM em jogos comerciais, gamepads e vibração físicos, partida de quatro jogadores, Windows e dispositivos Android. Estados completos, rewind e netplay continuam pendentes para DS e N64.
+**Não verificado.** Partida completa, outros títulos comerciais, jogos PAL, fidelidade do som em alto-falantes, EEPROM e FlashRAM em jogos comerciais, gamepads e vibração físicos, partida de quatro jogadores, Windows e dispositivos Android. Estados completos e rewind continuam pendentes para DS e N64. O netplay do N64 foi adicionado como experimental no Marco 4; DS online segue pendente.
 
 ### Como validar o Marco 3
 
@@ -62,7 +166,7 @@ A cobertura de CPU, FPU, TLB, instruções vetoriais, texturas, mistura, profund
 
 **Limites.** Há cenas com composição incompleta. O renderizador simplifica iluminação, recorte, transparência e efeitos por linha. A fila 3D e o DMA têm temporização aproximada. A cobertura de instruções, proteção de memória, serviços sem BIOS e dispositivos SPI é parcial. O relógio usa a hora local e não é determinístico. O firmware é lido sem ser modificado. O modo automático de save estima a capacidade pela ROM e respeita um arquivo existente válido.
 
-**Não verificado neste marco.** Qualidade do som nos alto-falantes, gravação e retomada de progresso feita pelo próprio Mario, partida completa, outros jogos comerciais, gamepad físico, Windows e Android. O Android continua com a prévia. O N64 ficou fora deste marco.
+**Não verificado neste marco.** Qualidade do som nos alto-falantes, gravação e retomada de progresso feita pelo próprio Mario, partida completa, outros jogos comerciais, gamepad físico, Windows e Android. O código Android foi atualizado depois para executar quadros completos; falta validar o APK e o comportamento em aparelho. O N64 ficou fora deste marco.
 
 ### Como validar o Marco 2
 
@@ -197,7 +301,7 @@ Para conferir a interface com cartuchos de teste próprios, siga o [roteiro de d
 
 No Linux, o Maven passou com **60 testes**. Os testes confirmaram transferência local entre os buffers Wi‑Fi de dois DS, interrupção do ARM7, quatro portas do N64, saves reabertos em novas instâncias e escritas de cheats nas ordens de bytes corretas. Em Xvfb, a janela abriu e desconectou o segundo DS, exibiu a atribuição das quatro portas do N64 e produziu PNG nos dois consoles, AVI no DS e WAV no N64.
 
-Save states, rebobinagem e netplay de DS/N64 estão **pendentes**. A rede local do DS ainda carece de beacons, pareamento, comandos oficiais de multiplayer e temporização do rádio. Tipos de save além dos descritos, compatibilidade dos Controller Paks com jogos reais, gamepads e vibração físicos, ROMs comerciais, Windows e Android estão **não verificados**. [Multiplayer experimental](MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64) · [Manual de dispositivos SI](https://ultra64.ca/files/documentation/online-manuals/man/pro-man/pro26/26-01.html) · [Registradores do DS](https://mgba-emu.github.io/gbatek/)
+Save states e rebobinagem de DS/N64 estão **pendentes**. O netplay N64 foi adicionado como **experimental** no Marco 4; o resumo de imagem/save não substitui uma comparação do estado completo. O netplay DS segue pendente. A rede local do DS ainda carece de beacons, pareamento, comandos oficiais de multiplayer e temporização do rádio. Tipos de save além dos descritos, compatibilidade dos Controller Paks com jogos reais, gamepads e vibração físicos, ROMs comerciais, Windows e Android estão **não verificados**. [Multiplayer experimental](MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64) · [Manual de dispositivos SI](https://ultra64.ca/files/documentation/online-manuals/man/pro-man/pro26/26-01.html) · [Registradores do DS](https://mgba-emu.github.io/gbatek/)
 
 ## Como validar a Parte 3, fase 4
 

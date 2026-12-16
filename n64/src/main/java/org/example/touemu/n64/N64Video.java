@@ -39,6 +39,11 @@ final class N64Video implements Video {
         int sourceWidth = hSpan > 0 && xScale > 0 ? (hSpan * xScale + 1023) / 1024 : stride;
         int sourceHeight = vSpan > 0 && yScale > 0 ? (vSpan * yScale + 2047) / 2048 : Math.max(1, stride * 3 / 4);
         int bytes = type == 2 ? 2 : 4;
+        if (samples.length == 1 && sourceWidth == width && sourceHeight == height
+                && xOffset == 0 && yOffset == 0) {
+            copyNative(samples[0], destination, origin, stride, bytes, width, height);
+            return;
+        }
         for (int y = 0; y < height; y++) {
             int row = y * sourceHeight * 1024 / height + yOffset;
             int sy = row >>> 10;
@@ -63,6 +68,29 @@ final class N64Video implements Video {
                 }
                 destination[y * width + x] = color;
             }
+        }
+    }
+
+    private static void copyNative(byte[] ram, int[] destination, int origin, int stride,
+                                   int bytes, int width, int height) {
+        long row = origin;
+        for (int y = 0; y < height; y++, row += (long) stride * bytes) {
+            int out = y * width;
+            int available = row >= ram.length ? 0 : (int) Math.min(width, (ram.length - row) / bytes);
+            available = Math.min(available, stride);
+            if (bytes == 2) {
+                for (int x = 0, at = (int) row; x < available; x++, at += 2) {
+                    int packed = ((ram[at] & 255) << 8) | (ram[at + 1] & 255);
+                    destination[out + x] = 0xff000000 | (expand(packed >>> 11) << 16)
+                            | (expand((packed >>> 6) & 31) << 8) | expand((packed >>> 1) & 31);
+                }
+            } else {
+                for (int x = 0, at = (int) row; x < available; x++, at += 4) {
+                    destination[out + x] = 0xff000000 | ((ram[at] & 255) << 16)
+                            | ((ram[at + 1] & 255) << 8) | (ram[at + 2] & 255);
+                }
+            }
+            Arrays.fill(destination, out + available, out + width, 0xff000000);
         }
     }
 

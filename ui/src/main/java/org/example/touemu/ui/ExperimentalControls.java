@@ -2,6 +2,7 @@ package org.example.touemu.ui;
 
 import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.Input;
+import org.example.touemu.core.ConsoleType;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.n64.N64Controller;
 
@@ -34,8 +35,9 @@ import static org.example.touemu.ui.ControlAction.*;
 final class ExperimentalControls implements AutoCloseable {
     private static final int AUTO = -1;
     private static final int KEYBOARD_ONLY = -2;
+    private static final long N64_START_MIN_PRESS_NANOS = 40_000_000L;
     private final Window window;
-    private final ExperimentalConsole console;
+    private final ConsoleType consoleType;
     private final InputController controls;
     private final Consumer<ControlAction> shortcuts;
     private final BooleanSupplier running;
@@ -43,11 +45,15 @@ final class ExperimentalControls implements AutoCloseable {
     private final InputController.SpeedShortcuts speed;
     private final List<Port> ports = new ArrayList<>();
     private final Set<Integer> keys = new HashSet<>();
+    private final Map<Integer, Long> n64StartPressedAt = new HashMap<>();
+    private final Map<Integer, Long> pendingStartReleases = new HashMap<>();
     private final KeyEventDispatcher dispatcher = this::dispatch;
     private final Timer timer = new Timer(16, event -> update());
     private final WindowAdapter focus = new WindowAdapter() {
         @Override public void windowLostFocus(WindowEvent event) {
             keys.clear();
+            n64StartPressedAt.clear();
+            pendingStartReleases.clear();
             update();
         }
     };
@@ -64,7 +70,7 @@ final class ExperimentalControls implements AutoCloseable {
                          InputController.SpeedShortcuts speed) {
         this.speed = speed;
         this.window = window;
-        this.console = console;
+        this.consoleType = console.type();
         this.controls = controls;
         this.shortcuts = shortcuts;
         this.running = running;
@@ -84,12 +90,30 @@ final class ExperimentalControls implements AutoCloseable {
         timer.start();
     }
 
+    ExperimentalControls(Window window, N64Controller pad, InputController controls,
+                         Consumer<ControlAction> shortcuts, BooleanSupplier running, DesktopSettings preferences,
+                         InputController.SpeedShortcuts speed) {
+        this.speed = speed;
+        this.window = window;
+        this.consoleType = ConsoleType.N64;
+        this.controls = controls;
+        this.shortcuts = shortcuts;
+        this.running = running;
+        this.preferences = preferences;
+        ports.add(new Port(1, pad, controls.settings()));
+        window.addWindowFocusListener(focus);
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher);
+        timer.start();
+    }
+
     void reloadProfiles() {
         keys.clear();
+        n64StartPressedAt.clear();
+        pendingStartReleases.clear();
         var settings = controls.settings();
         for (Port port : ports) {
             port.settings = settings;
-            port.keyboard = settings.bindings(console.type(), port.number, null);
+            port.keyboard = settings.bindings(consoleType, port.number, null);
             port.profiles.clear();
         }
         update();
@@ -106,7 +130,7 @@ final class ExperimentalControls implements AutoCloseable {
     boolean fast() { return fast; }
 
     void assign() {
-        JPanel panel = new JPanel(new GridLayout(0, console instanceof N64Console ? 4 : 2, 8, 6));
+        JPanel panel = new JPanel(new GridLayout(0, consoleType == ConsoleType.N64 ? 4 : 2, 8, 6));
         List<GamepadBackend.Gamepad> pads = controls.gamepads();
         var choices = new ArrayList<JComboBox<Choice>>();
         var accessories = new ArrayList<JComboBox<N64Controller.Accessory>>();
@@ -168,12 +192,43 @@ final class ExperimentalControls implements AutoCloseable {
 
     private boolean dispatch(KeyEvent event) {
         int code = event.getKeyCode();
-        if (event.getID() == KeyEvent.KEY_RELEASED) return keys.remove(code) && window.isFocused();
+        if (event.getID() == KeyEvent.KEY_RELEASED) {
+            if (!keys.contains(code)) return false;
+            long now = System.nanoTime();
+            if (isN64StartKey(code)) {
+                long pressedAt = n64StartPressedAt.getOrDefault(code, now);
+                long releaseAt = minimumStartReleaseDeadline(consoleType, true, pressedAt, now);
+                if (releaseAt > now) pendingStartReleases.put(code, releaseAt);
+                else {
+                    keys.remove(code);
+                    n64StartPressedAt.remove(code);
+                }
+            } else {
+                keys.remove(code);
+                n64StartPressedAt.remove(code);
+                pendingStartReleases.remove(code);
+            }
+            return window.isFocused();
+        }
         if (event.getID() != KeyEvent.KEY_PRESSED || !active() || event.isControlDown()
                 || event.isAltDown() || event.isMetaDown()) return false;
         if (ports.stream().noneMatch(port -> port.keyboard.keys().containsValue(code))) return false;
-        if (keys.add(code)) update();
+        boolean added = keys.add(code);
+        pendingStartReleases.remove(code);
+        if (added && isN64StartKey(code)) n64StartPressedAt.put(code, System.nanoTime());
+        if (added) update();
         return true;
+    }
+
+    private boolean isN64StartKey(int code) {
+        if (consoleType != ConsoleType.N64) return false;
+        return ports.stream().filter(port -> port.number == 1)
+                .anyMatch(port -> Integer.valueOf(code).equals(port.keyboard.keys().get(START)));
+    }
+
+    static long minimumStartReleaseDeadline(ConsoleType type, boolean startKey, long pressedAt, long releasedAt) {
+        return type == ConsoleType.N64 && startKey
+                ? Math.max(releasedAt, pressedAt + N64_START_MIN_PRESS_NANOS) : releasedAt;
     }
 
     private boolean active() {
@@ -182,11 +237,26 @@ final class ExperimentalControls implements AutoCloseable {
 
     private void update() {
         boolean active = active();
-        if (!active) keys.clear();
+        if (!active) {
+            keys.clear();
+            n64StartPressedAt.clear();
+            pendingStartReleases.clear();
+        }
+        long now = System.nanoTime();
+        if (active) {
+            var releases = pendingStartReleases.entrySet().iterator();
+            while (releases.hasNext()) {
+                var release = releases.next();
+                if (release.getValue() <= now) {
+                    keys.remove(release.getKey());
+                    n64StartPressedAt.remove(release.getKey());
+                    releases.remove();
+                }
+            }
+        }
         List<GamepadBackend.Gamepad> pads = controls.gamepads();
         Set<Integer> reserved = new HashSet<>();
         for (Port port : ports) if (port.connected() && port.assignment >= 0) reserved.add(port.assignment);
-        long now = System.nanoTime();
         for (Port port : ports) {
             GamepadBackend.Gamepad pad = null;
             if (port.connected() && port.assignment == AUTO) {
@@ -220,6 +290,9 @@ final class ExperimentalControls implements AutoCloseable {
     @Override
     public void close() {
         timer.stop();
+        keys.clear();
+        n64StartPressedAt.clear();
+        pendingStartReleases.clear();
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dispatcher);
         window.removeWindowFocusListener(focus);
         for (Port port : ports) port.update(false, null, System.nanoTime());
@@ -241,7 +314,7 @@ final class ExperimentalControls implements AutoCloseable {
             this.number = number;
             this.input = input;
             this.settings = settings;
-            keyboard = settings.bindings(console.type(), number, null);
+            keyboard = settings.bindings(consoleType, number, null);
         }
 
         boolean connected() {
@@ -256,7 +329,7 @@ final class ExperimentalControls implements AutoCloseable {
                 keyboard.collectKeys(keys, actions);
                 if (pad != null) {
                     InputBindings profile = profiles.computeIfAbsent(pad.device().key(),
-                            ignored -> settings.bindings(console.type(), number, pad.device()));
+                            ignored -> settings.bindings(consoleType, number, pad.device()));
                     profile.collectPad(pad, actions);
                     axes = pad.axes();
                     deadZone = profile.deadZone();
@@ -273,12 +346,10 @@ final class ExperimentalControls implements AutoCloseable {
             previous.clear();
             previous.addAll(buttons);
             if (input instanceof N64Controller n64) {
-                int x = step(actions, STICK_RIGHT, STICK_LEFT);
-                int y = step(actions, STICK_UP, STICK_DOWN);
-                if (axes != null && axes.length >= 2) {
-                    if (x == 0) x = axis(axes[0], deadZone);
-                    if (y == 0) y = -axis(axes[1], deadZone);
-                }
+                float axisX = axes != null && axes.length >= 2 ? axes[0] : 0;
+                float axisY = axes != null && axes.length >= 2 ? axes[1] : 0;
+                int x = stickAxis(actions, STICK_RIGHT, STICK_LEFT, RIGHT, LEFT, axisX, deadZone, false);
+                int y = stickAxis(actions, STICK_UP, STICK_DOWN, UP, DOWN, axisY, deadZone, true);
                 n64.setStick(x, y);
                 int rumble = active && running.getAsBoolean() && pad != null && pad.rumble() && n64.rumbling() ? pad.id() : KEYBOARD_ONLY;
                 if (rumble != rumblingPad) {
@@ -297,6 +368,15 @@ final class ExperimentalControls implements AutoCloseable {
 
     private static int step(Set<ControlAction> actions, ControlAction plus, ControlAction minus) {
         return (actions.contains(plus) ? 80 : 0) - (actions.contains(minus) ? 80 : 0);
+    }
+
+    static int stickAxis(Set<ControlAction> actions, ControlAction stickPlus, ControlAction stickMinus,
+                         ControlAction dpadPlus, ControlAction dpadMinus, float axis, int deadZone, boolean invert) {
+        int digitalStick = step(actions, stickPlus, stickMinus);
+        if (digitalStick != 0) return digitalStick;
+        int analog = axis(axis, deadZone);
+        if (analog != 0) return invert ? -analog : analog;
+        return step(actions, dpadPlus, dpadMinus);
     }
 
     private static int axis(float value, int deadZone) {

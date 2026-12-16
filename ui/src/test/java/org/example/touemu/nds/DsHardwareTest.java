@@ -47,6 +47,19 @@ class DsHardwareTest {
     }
 
     @Test
+    void remappedOverlappingVramPagesKeepBitwiseOrReads() {
+        var bus = memory();
+        bus.write(0, 0x04000240, 1, 0x81); // Bank A -> BG A at offset zero.
+        bus.write(0, 0x04000242, 1, 0x82); // Bank C -> ARM7 VRAM.
+        bus.write(0, 0x06000000, 1, 0x35);
+        bus.video.arm7Write(0, 0xca);
+
+        bus.write(0, 0x04000242, 1, 0x81); // Bank C now overlaps bank A in BG A.
+
+        assertEquals(0xff, bus.video.readByte(0x06000000));
+    }
+
+    @Test
     void directBootCanWakeFromCp15WaitAndReturnFromVblankWithoutExternalBios() {
         var bus = memory();
         var cpu = new ArmCpu(bus, 0);
@@ -70,6 +83,27 @@ class DsHardwareTest {
         cpu.step();
         cpu.step();
         assertEquals(42, bus.read(0, entry, 4));
+    }
+
+    @Test
+    void armAndThumbUnconditionalSelfBranchesAreRecognizedAsIdleLoops() {
+        var armBus = memory();
+        int armEntry = 0x02000100;
+        armBus.write(0, armEntry, 4, 0xeafffffe); // ARM B .
+        var arm = new ArmCpu(armBus, 0);
+        arm.reset(armEntry);
+        arm.step();
+        assertTrue(arm.canFastForward());
+        armBus.pending[0] = true;
+        assertFalse(arm.canFastForward()); // An IRQ must return the core to the scheduler.
+
+        var thumbBus = memory();
+        int thumbEntry = 0x02000100;
+        thumbBus.write(0, thumbEntry, 2, 0xe7fe); // Thumb B .
+        var thumb = new ArmCpu(thumbBus, 0);
+        thumb.reset(thumbEntry | 1);
+        thumb.step();
+        assertTrue(thumb.canFastForward());
     }
 
     @Test
