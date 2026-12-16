@@ -77,7 +77,9 @@ final class DsSecureArea {
         private int a, b, c;
 
         Key1(byte[] bios, int gameCode) {
-            ByteBuffer.wrap(bios).order(ByteOrder.LITTLE_ENDIAN).position(0x30).asIntBuffer().get(table);
+            ByteBuffer tableBytes = ByteBuffer.wrap(bios).order(ByteOrder.LITTLE_ENDIAN);
+            tableBytes.position(0x30);
+            tableBytes.asIntBuffer().get(table);
             a = gameCode;
             b = gameCode >>> 1;
             c = gameCode << 1;

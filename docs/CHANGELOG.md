@@ -1,5 +1,10 @@
 # Histórico do projeto
 
+## Correção do build Android
+
+- Corrige a leitura da tabela da BIOS ARM7: usa uma referência tipada de `ByteBuffer` antes de criar o `IntBuffer`, compatível com os stubs Android do compilador.
+- As fontes do módulo `nds` passaram em compilação Java isolada. A validação do APK permanece pendente porque o ambiente local não tem Android SDK; confirmar no próximo workflow.
+
 ## Marco 3 · Nintendo 64 na janela principal
 
 - Abre o N64 diretamente na janela principal do desktop e mantém a prévia em modo desenvolvedor. Integra a pausa, o áudio, as capturas, o GameShark e os perfis das quatro portas.

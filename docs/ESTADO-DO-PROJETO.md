@@ -2,6 +2,13 @@
 
 Atualizado em 15 de dezembro de 2026.
 
+## Correção do build Android · tabela da BIOS ARM7
+
+**Correção aplicada, APK não verificado neste ambiente.** A leitura da tabela KEY1 em `DsSecureArea` separa a criação do `ByteBuffer`, o ajuste da posição e a criação da visão `IntBuffer`. Isso evita depender do tipo de retorno covariante de `position(int)`, que não está presente no stub Android usado pelo compilador do workflow.
+
+- A compilação isolada de todas as fontes do módulo `nds`, com `javac --release 21` e o `core` já compilado, passou.
+- `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon` baixou o Gradle 9.6, mas parou antes da compilação porque este ambiente não tem Android SDK nem `android.jar` configurado. Portanto, o APK e os testes Android continuam **não verificados localmente**; confirme no próximo workflow do GitHub Actions.
+
 ## Marco 3 · Nintendo 64 na janela principal
 
 **Parcial, verificado no Linux em 15/12/2026.** O desktop abre a ROM do N64 na janela principal com o tema Grafite. A execução usa uma thread própria. O avanço manual permanece em **Preferências → Modo desenvolvedor do N64**, desativado por padrão. O Android continua com a prévia.
