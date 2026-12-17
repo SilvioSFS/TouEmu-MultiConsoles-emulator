@@ -1,5 +1,9 @@
 # Histórico do projeto
 
+## Correção do build dos instaladores
+
+- Corrige a palavra de comando de Set Color Image no teste do RDP: o teste usava `0xfc` (opcode de Set Combine Mode) onde o correto é `0xff` (opcode `0x3f`, Set Color Image). Era um erro no próprio teste, que derrubava o `mvn verify` dos jobs de instalador de Linux e Windows. Nenhuma linha do emulador mudou. A suíte volta a passar em 121 testes.
+
 ## Revisão dos controles Bluetooth
 
 - Unifica controles listados ao mesmo tempo por USB e Bluetooth, usa a chave estável do dispositivo (GUID + série) para a atribuição de jogador e move o `poll()` para uma thread própria de polling.

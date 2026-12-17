@@ -78,12 +78,12 @@ class N64GraphicsTest {
     void unsupportedColorImageReportsFormatSizeAndCommandWords() {
         var ram = ByteBuffer.allocate(32);
         var rdp = new Rdp(ram.array());
-        ram.putInt(0xfc000000 | (2 << 21) | (2 << 19) | 319).putInt(512);
+        ram.putInt(0xff000000 | (2 << 21) | (2 << 19) | 319).putInt(512);
 
         var error = assertThrows(UnsupportedOperationException.class, () -> rdp.write(4, ram.position()));
 
         assertTrue(error.getMessage().contains("formato 2, 16 bits"));
-        assertTrue(error.getMessage().contains("fc50013f 00000200"));
+        assertTrue(error.getMessage().contains("ff50013f 00000200"));
     }
 
     @Test
