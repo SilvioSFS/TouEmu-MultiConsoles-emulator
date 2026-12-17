@@ -130,6 +130,11 @@ em hardware aparece como **não verificado** na [tabela de compatibilidade](#4-t
     e a direita aos eixos 2/3. Os perfis salvos com a chave antiga `deadZone` continuam válidos (ela
     passa a valer para os dois lados). Na tela **Configurar e testar…** há um valor para cada
     analógico.
+12. **Hot-plug com o emulador aberto.** `GamepadBackend.poll()` passou a chamar `SDL_PumpEvents()`
+    antes de `SDL_UpdateJoysticks()`. Sem essa chamada o SDL só listava os controles presentes
+    quando o emulador abriu; um controle conectado com o emulador já aberto só era reconhecido
+    reiniciando. Foi o sintoma relatado com o receptor USB do GameSir. Verificado no Linux com um
+    gamepad virtual em `/dev/uinput` e com a classe real `GamepadBackend`.
 
 ## 4. Tabela de compatibilidade
 

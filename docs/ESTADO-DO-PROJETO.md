@@ -20,15 +20,22 @@ GUID, botões, direcional e eixos em tempo real, com um relatório que pode ser 
 **Controles → Mapear controle…** conduz o mapeamento passo a passo e salva um perfil por
 dispositivo; um controle genérico sem mapeamento conhecido abre o assistente sozinho.
 
+**Controles conectados com o emulador aberto.** O `poll()` agora chama `SDL_PumpEvents()` antes de
+`SDL_UpdateJoysticks()`. Sem essa chamada o SDL só listava os controles presentes na abertura; um
+controle conectado com o emulador já aberto não era reconhecido até reiniciar. Era o sintoma relatado
+com o receptor USB do GameSir. A correção foi verificada no Linux com um gamepad virtual em
+`/dev/uinput` e com a classe real `GamepadBackend`: com o jar antigo a lista ficou vazia durante todo
+o teste e, com a correção, o controle apareceu assim que foi criado e permaneceu.
+
 **Android.** Os gatilhos analógicos `AXIS_LTRIGGER`/`AXIS_RTRIGGER` agora viram os ombros L e R em
 todos os consoles.
 
 - O build Maven compila todos os módulos e o teste de mapeamento roda com eventos simulados
   (objetos `Gamepad` montados à mão), sem depender de hardware. O controle virtual SDL continua
   exercitado pelos testes automatizados.
-- **Controle físico permanece não verificado.** Este ambiente não tem `/dev/input` nem o GameSir
-  Nova Lite, então os quatro modos (DS4, receptor/XInput, Switch e Android), a vibração real e a
-  reconexão **não foram testados**.
+- **Controle físico permanece não verificado.** Este ambiente não tem o GameSir Nova Lite, então os
+  quatro modos (DS4, receptor/XInput, Switch e Android), a vibração real e a reconexão **não foram
+  testados**. O hot-plug foi verificado com um controle virtual, não com o GameSir do usuário.
 - O Android **não foi compilado nem executado aqui** por falta do Android SDK; a correção dos
   gatilhos está **não verificada** em aparelho.
 
@@ -37,16 +44,20 @@ todos os consoles.
 1. Ligue o Nova Lite no modo desejado (DS4, receptor/XInput, Switch ou Android) e conecte por USB ou
    Bluetooth. Abra o emulador e vá em **Controles → Diagnóstico do controle…**; confira nome, tipo
    detectado e conexão.
-2. Abra uma ROM de GBA/NES e teste A/B/X/Y, o D-pad, os gatilhos e os analógicos. Confirme as
+2. Com o emulador já aberto, conecte (ou reconecte) o controle e volte ao **Diagnóstico do
+   controle…**: a lista deve atualizar sozinha, sem reiniciar o emulador.
+3. Abra uma ROM de GBA/NES e teste A/B/X/Y, o D-pad, os gatilhos e os analógicos. Confirme as
    posições de A e B.
-3. Em **Controles → Configurar e testar…**, ajuste a zona morta esquerda e a direita, o limiar de
+4. Em **Controles → Configurar e testar…**, ajuste a zona morta esquerda e a direita, o limiar de
    gatilho e a intensidade da vibração.
-4. Deixe o controle dormir e reconecte para confirmar que ele volta ao mesmo jogador, sem reiniciar
+5. Deixe o controle dormir e reconecte para confirmar que ele volta ao mesmo jogador, sem reiniciar
    o emulador.
-5. A lista completa de passos e a tabela de compatibilidade por modo estão em
+6. A lista completa de passos e a tabela de compatibilidade por modo estão em
    [CONTROLES-BLUETOOTH.md](CONTROLES-BLUETOOTH.md).
 
 **Commit:** `feat(controles): revisa entrada de gamepads, diagnóstico e mapeamento por GUID`
+
+**Commit do hot-plug:** `fix(controles): reconhece controle conectado com o emulador já aberto`
 
 ## Continuação da otimização de DS e N64 · parcial
 

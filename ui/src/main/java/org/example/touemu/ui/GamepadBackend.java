@@ -20,6 +20,7 @@ import java.util.Set;
 
 import static org.example.touemu.ui.PadControl.Kind.*;
 import static org.lwjgl.sdl.SDLError.SDL_GetError;
+import static org.lwjgl.sdl.SDLEvents.SDL_PumpEvents;
 import static org.lwjgl.sdl.SDLGUID.SDL_GUIDToString;
 import static org.lwjgl.sdl.SDLGamepad.*;
 import static org.lwjgl.sdl.SDLHints.SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS;
@@ -165,6 +166,9 @@ final class GamepadBackend implements InputController.Gamepads {
         if (!initialized) {
             return List.of();
         }
+        // Pumping events is what lets SDL notice a controller connected after the init,
+        // so the emulator can pick up a gamepad plugged in while it is already open.
+        SDL_PumpEvents();
         SDL_UpdateJoysticks();
         IntBuffer ids = SDL_GetJoysticks();
         Set<Integer> present = new HashSet<>();

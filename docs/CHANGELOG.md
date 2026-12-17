@@ -1,5 +1,11 @@
 # Histórico do projeto
 
+## Correção do hot-plug dos controles
+
+- O `poll()` do backend de gamepads passa a chamar `SDL_PumpEvents()` antes de `SDL_UpdateJoysticks()`. Sem essa chamada o SDL só listava os controles presentes quando o emulador abriu; um controle conectado com o emulador já aberto não era reconhecido até reiniciar. Era o sintoma relatado com o receptor USB do GameSir.
+- Validado no Linux com um gamepad virtual em `/dev/uinput` e com a classe real `GamepadBackend`: com o jar antigo a lista ficou vazia durante todo o teste e, com a correção, o controle apareceu assim que foi criado e permaneceu. Suíte Maven passou em 121 testes, sem falhas.
+- O GameSir físico do usuário permanece **não verificado** neste ambiente; o hot-plug foi exercitado com um controle virtual.
+
 ## Correção do build dos instaladores
 
 - Corrige a palavra de comando de Set Color Image no teste do RDP: o teste usava `0xfc` (opcode de Set Combine Mode) onde o correto é `0xff` (opcode `0x3f`, Set Color Image). Era um erro no próprio teste, que derrubava o `mvn verify` dos jobs de instalador de Linux e Windows. Nenhuma linha do emulador mudou. A suíte volta a passar em 121 testes.
