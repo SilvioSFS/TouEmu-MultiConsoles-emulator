@@ -197,7 +197,8 @@ final class EmulatorWindow extends JFrame {
         fitWindow();
         setLocationRelativeTo(null);
         Path inputSettings = Path.of(System.getProperty("user.home"), ".emulador", "controles.properties");
-        controls = new InputController(this, inputSettings, new GamepadBackend(), speedMenu::updateShortcuts,
+        Path mappingOverrides = DesktopFiles.directory().resolve("controles-sdl.txt");
+        controls = new InputController(this, inputSettings, new GamepadBackend(mappingOverrides), speedMenu::updateShortcuts,
                 this::handleShortcut);
         speedMenu.applySettings();
         housekeeping.start();
@@ -389,6 +390,12 @@ final class EmulatorWindow extends JFrame {
         JMenuItem configure = new JMenuItem("Configurar e testar…");
         configure.addActionListener(event -> new InputDialog(this, controls, theme.color(ACCENT)).showDialog());
         controlsMenu.add(configure);
+        JMenuItem diagnostics = new JMenuItem("Diagnóstico do controle…");
+        diagnostics.addActionListener(event -> new GamepadDiagnostics(this, controls).showDialog());
+        controlsMenu.add(diagnostics);
+        JMenuItem mapper = new JMenuItem("Mapear controle…");
+        mapper.addActionListener(event -> controls.mapController(this));
+        controlsMenu.add(mapper);
 
         JMenu screenMenu = new JMenu("Tela");
         fullscreen.addActionListener(event -> changeFullscreen());
@@ -1127,8 +1134,8 @@ final class EmulatorWindow extends JFrame {
             controls.assignN64();
             return;
         }
-        JComboBox<PadChoice> first = padChoices(true, controls.firstPad());
-        JComboBox<PadChoice> second = padChoices(false, controls.secondPad());
+        JComboBox<PadChoice> first = padChoices(true, controls.firstKey());
+        JComboBox<PadChoice> second = padChoices(false, controls.secondKey());
         JPanel panel = new JPanel(new GridLayout(2, 2, 8, 4));
         panel.add(new JLabel("Jogador 1"));
         panel.add(first);
@@ -1137,39 +1144,39 @@ final class EmulatorWindow extends JFrame {
         UiText.translate(panel);
         while (JOptionPane.showConfirmDialog(this, panel, UiText.text("Atribuir controles"),
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
-            Integer firstId = ((PadChoice) first.getSelectedItem()).id();
-            int secondId = ((PadChoice) second.getSelectedItem()).id();
-            if (secondId != 0 && Objects.equals(firstId, secondId)) {
+            String firstKey = ((PadChoice) first.getSelectedItem()).key();
+            String secondKey = ((PadChoice) second.getSelectedItem()).key();
+            if (secondKey != null && !secondKey.isEmpty() && Objects.equals(firstKey, secondKey)) {
                 JOptionPane.showMessageDialog(this, "Escolha um controle diferente para cada jogador.");
             } else {
-                controls.assignPads(firstId, secondId);
+                controls.assignPads(firstKey, secondKey);
                 return;
             }
         }
     }
 
-    private JComboBox<PadChoice> padChoices(boolean automatic, Integer selected) {
+    private JComboBox<PadChoice> padChoices(boolean automatic, String selected) {
         JComboBox<PadChoice> choices = new JComboBox<>();
         if (automatic) {
             choices.addItem(new PadChoice(null, "Teclado e controles sem atribuição"));
         }
-        choices.addItem(new PadChoice(0, "Teclado"));
+        choices.addItem(new PadChoice("", "Teclado"));
         for (GamepadBackend.Gamepad pad : controls.gamepads()) {
-            choices.addItem(new PadChoice(pad.id(), "Teclado e " + pad.device().name() + " (#" + pad.id() + ")"));
+            choices.addItem(new PadChoice(pad.device().key(), "Teclado e " + pad.describe()));
         }
         for (int i = 0; i < choices.getItemCount(); ++i) {
-            if (Objects.equals(choices.getItemAt(i).id(), selected)) {
+            if (Objects.equals(choices.getItemAt(i).key(), selected)) {
                 choices.setSelectedIndex(i);
                 return choices;
             }
         }
-        PadChoice disconnected = new PadChoice(selected, "Teclado e controle desconectado (#" + selected + ")");
+        PadChoice disconnected = new PadChoice(selected, "Teclado e controle desconectado");
         choices.addItem(disconnected);
         choices.setSelectedItem(disconnected);
         return choices;
     }
 
-    private record PadChoice(Integer id, String label) {
+    private record PadChoice(String key, String label) {
         @Override
         public String toString() {
             return UiText.text(label);

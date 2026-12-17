@@ -15,7 +15,7 @@ import static org.example.touemu.ui.ControlAction.*;
 import static org.lwjgl.sdl.SDLGamepad.SDL_GAMEPAD_BUTTON_COUNT;
 
 record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadControl> standard,
-                     Map<ControlAction, PadControl> raw, int deadZone, int triggerThreshold) {
+                     Map<ControlAction, PadControl> raw, int deadZoneLeft, int deadZoneRight, int triggerThreshold) {
     private static final String UNBOUND = "none";
     static final int DEFAULT_DEAD_ZONE = 20;
     static final int DEFAULT_TRIGGER_THRESHOLD = 35;
@@ -24,6 +24,11 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
         keys = Map.copyOf(keys);
         standard = Map.copyOf(standard);
         raw = Map.copyOf(raw);
+    }
+
+    /** Dead zone for a gamepad axis: 0 and 1 are the left stick, 2 and 3 the right one. */
+    int deadZoneFor(int axis) {
+        return axis == 2 || axis == 3 ? deadZoneRight : deadZoneLeft;
     }
 
     static InputBindings defaults(ConsoleType console, int player) {
@@ -63,12 +68,14 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
                 keys.put(C_RIGHT, KeyEvent.VK_H);
             }
         }
-        return new InputBindings(keys, standard, padBase.raw(), base.deadZone(), base.triggerThreshold());
+        return new InputBindings(keys, standard, padBase.raw(),
+                base.deadZoneLeft(), base.deadZoneRight(), base.triggerThreshold());
     }
 
     static InputBindings defaults(int player) {
         if (player > 2) {
-            return new InputBindings(Map.of(), Map.of(), Map.of(), DEFAULT_DEAD_ZONE, DEFAULT_TRIGGER_THRESHOLD);
+            return new InputBindings(Map.of(), Map.of(), Map.of(), DEFAULT_DEAD_ZONE, DEFAULT_DEAD_ZONE,
+                    DEFAULT_TRIGGER_THRESHOLD);
         }
         Map<ControlAction, Integer> keys = Map.ofEntries(
                 Map.entry(UP, KeyEvent.VK_UP), Map.entry(DOWN, KeyEvent.VK_DOWN),
@@ -104,7 +111,8 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
             SHORTCUTS.forEach(raw::remove);
             standard = second;
         }
-        return new InputBindings(keys, standard, raw, DEFAULT_DEAD_ZONE, DEFAULT_TRIGGER_THRESHOLD);
+        return new InputBindings(keys, standard, raw, DEFAULT_DEAD_ZONE, DEFAULT_DEAD_ZONE,
+                DEFAULT_TRIGGER_THRESHOLD);
     }
 
     static InputBindings read(Properties properties, String prefix, InputBindings inherited) {
@@ -118,8 +126,10 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
             putBound(raw, action, readPad(properties.getProperty(prefix + "gamepad.raw." + action),
                     inherited.raw.get(action), false));
         }
+        String legacy = properties.getProperty(prefix + "deadZone");
         return new InputBindings(keys, standard, raw,
-                percent(properties.getProperty(prefix + "deadZone"), inherited.deadZone),
+                percent(properties.getProperty(prefix + "deadZoneLeft"), percent(legacy, inherited.deadZoneLeft)),
+                percent(properties.getProperty(prefix + "deadZoneRight"), percent(legacy, inherited.deadZoneRight)),
                 percent(properties.getProperty(prefix + "triggerThreshold"), inherited.triggerThreshold));
     }
 
@@ -132,7 +142,8 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
             properties.setProperty(prefix + "gamepad.standard." + action, encode(standard.get(action)));
             properties.setProperty(prefix + "gamepad.raw." + action, encode(raw.get(action)));
         }
-        properties.setProperty(prefix + "deadZone", Integer.toString(deadZone));
+        properties.setProperty(prefix + "deadZoneLeft", Integer.toString(deadZoneLeft));
+        properties.setProperty(prefix + "deadZoneRight", Integer.toString(deadZoneRight));
         properties.setProperty(prefix + "triggerThreshold", Integer.toString(triggerThreshold));
     }
 

@@ -13,6 +13,8 @@ import java.util.Properties;
 
 final class ControlSettings {
     private static final String DEVICE_NAME = "deviceName.";
+    private static final String RUMBLE_INTENSITY = "rumbleIntensity";
+    static final int DEFAULT_RUMBLE_INTENSITY = 100;
     private final Properties properties = new Properties();
 
     record Device(String key, String name) {
@@ -69,6 +71,20 @@ final class ControlSettings {
         return properties.stringPropertyNames().stream()
                 .filter(key -> key.startsWith(DEVICE_NAME)).sorted()
                 .map(key -> new Device(key.substring(DEVICE_NAME.length()), properties.getProperty(key))).toList();
+    }
+
+    /** Global vibration strength in percent (0 disables it, 100 keeps the controller's own level). */
+    int rumbleIntensity() {
+        try {
+            int value = Integer.parseInt(properties.getProperty(RUMBLE_INTENSITY, ""));
+            return value >= 0 && value <= 100 ? value : DEFAULT_RUMBLE_INTENSITY;
+        } catch (NumberFormatException e) {
+            return DEFAULT_RUMBLE_INTENSITY;
+        }
+    }
+
+    void setRumbleIntensity(int intensity) {
+        properties.setProperty(RUMBLE_INTENSITY, Integer.toString(Math.max(0, Math.min(100, intensity))));
     }
 
     void save(Path path) throws IOException {

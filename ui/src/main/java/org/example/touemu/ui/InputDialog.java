@@ -67,7 +67,9 @@ final class InputDialog extends JDialog {
     private final JComboBox<Integer> players = new JComboBox<>(new Integer[] {1, 2, 3, 4});
     private final JComboBox<ControlSettings.Device> profiles = new JComboBox<>();
     private final JSpinner deadZone = new JSpinner(new SpinnerNumberModel(InputBindings.DEFAULT_DEAD_ZONE, 5, 95, 1));
+    private final JSpinner deadZoneRight = new JSpinner(new SpinnerNumberModel(InputBindings.DEFAULT_DEAD_ZONE, 5, 95, 1));
     private final JSpinner triggers = new JSpinner(new SpinnerNumberModel(InputBindings.DEFAULT_TRIGGER_THRESHOLD, 5, 95, 1));
+    private final JSpinner rumble = new JSpinner(new SpinnerNumberModel(ControlSettings.DEFAULT_RUMBLE_INTENSITY, 0, 100, 5));
     private final DefaultTableModel model = new DefaultTableModel(
             new String[] {"Ação", "Teclado", "Gamepad padrão", "Controle genérico"}, ACTIONS.length) {
         @Override
@@ -87,6 +89,7 @@ final class InputDialog extends JDialog {
         super(owner, "Controles", true);
         this.controller = controller;
         settings = controller.settings();
+        rumble.setValue(settings.rumbleIntensity());
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         table.setCellSelectionEnabled(true);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -126,8 +129,10 @@ final class InputDialog extends JDialog {
         addField(scope, "Jogador", players);
         addField(scope, "Perfil", profiles);
         JPanel axes = new JPanel(new FlowLayout(FlowLayout.LEADING));
-        addField(axes, "Zona morta (%)", deadZone);
+        addField(axes, "Zona morta esquerda (%)", deadZone);
+        addField(axes, "Zona morta direita (%)", deadZoneRight);
         addField(axes, "Limiar dos gatilhos (%)", triggers);
+        addField(axes, "Intensidade da vibração (%)", rumble);
         addButton(axes, "Testar vibração", this::testRumble);
         status.add(scope);
         status.add(axes);
@@ -150,7 +155,9 @@ final class InputDialog extends JDialog {
         players.addActionListener(event -> loadScope());
         profiles.addActionListener(event -> loadScope());
         deadZone.addChangeListener(event -> applyDraft());
+        deadZoneRight.addChangeListener(event -> applyDraft());
         triggers.addChangeListener(event -> applyDraft());
+        rumble.addChangeListener(event -> settings.setRumbleIntensity((Integer) rumble.getValue()));
         loadScope();
         refreshTest();
         UiText.translate(this);
@@ -204,7 +211,8 @@ final class InputDialog extends JDialog {
         standard.putAll(bindings.standard());
         raw.clear();
         raw.putAll(bindings.raw());
-        deadZone.setValue(bindings.deadZone());
+        deadZone.setValue(bindings.deadZoneLeft());
+        deadZoneRight.setValue(bindings.deadZoneRight());
         triggers.setValue(bindings.triggerThreshold());
         updating = false;
         stopCapture();
@@ -224,7 +232,8 @@ final class InputDialog extends JDialog {
     }
 
     private void updateRows() {
-        draft = new InputBindings(keys, standard, raw, (Integer) deadZone.getValue(), (Integer) triggers.getValue());
+        draft = new InputBindings(keys, standard, raw, (Integer) deadZone.getValue(),
+                (Integer) deadZoneRight.getValue(), (Integer) triggers.getValue());
         for (int row = 0; row < ACTIONS.length; row++) {
             ControlAction action = ACTIONS[row];
             Integer key = keys.get(action);
@@ -310,8 +319,8 @@ final class InputDialog extends JDialog {
 
     private void refreshTest() {
         refreshProfiles();
-        String names = controller.gamepads().stream().map(pad -> pad.device().name()
-                        + (pad.standardized() ? " (padrão)" : " (genérico)")).collect(Collectors.joining(", "));
+        String names = controller.gamepads().stream().map(GamepadBackend.Gamepad::describe)
+                .collect(Collectors.joining(", "));
         String deviceText = controller.backendError();
         if (deviceText == null) {
             deviceText = names.isEmpty()

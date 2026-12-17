@@ -1,6 +1,52 @@
 # Estado do projeto
 
-Atualizado em 16 de dezembro de 2026.
+Atualizado em 17 de dezembro de 2026.
+
+## Revisão dos controles Bluetooth · parcial
+
+**Revisão do subsistema de entrada no desktop e ajuste do Android.** O levantamento e os problemas
+encontrados estão em [CONTROLES-BLUETOOTH.md](CONTROLES-BLUETOOTH.md). Resumo das correções: a
+atribuição de jogador passou a usar a chave estável do dispositivo (GUID + série), então o controle
+que dorme e reconecta volta ao mesmo jogador; controles listados ao mesmo tempo por USB e Bluetooth
+são unificados; cada controle expõe o tipo detectado (Xbox, PlayStation, Switch ou genérico); o
+`poll()` roda em uma thread própria de polling; a vibração ganhou intensidade configurável; o nível
+de bateria é lido quando o SDL informa; e o mapeamento de um modelo pode ser sobrescrito por GUID em
+`~/.emulador/controles-sdl.txt`. A zona morta agora é configurada separadamente para o analógico
+esquerdo e o direito (`deadZoneLeft`/`deadZoneRight`); perfis com a chave antiga `deadZone` continuam
+válidos.
+
+**Novas telas.** **Controles → Diagnóstico do controle…** mostra nome, tipo detectado, conexão,
+GUID, botões, direcional e eixos em tempo real, com um relatório que pode ser copiado.
+**Controles → Mapear controle…** conduz o mapeamento passo a passo e salva um perfil por
+dispositivo; um controle genérico sem mapeamento conhecido abre o assistente sozinho.
+
+**Android.** Os gatilhos analógicos `AXIS_LTRIGGER`/`AXIS_RTRIGGER` agora viram os ombros L e R em
+todos os consoles.
+
+- O build Maven compila todos os módulos e o teste de mapeamento roda com eventos simulados
+  (objetos `Gamepad` montados à mão), sem depender de hardware. O controle virtual SDL continua
+  exercitado pelos testes automatizados.
+- **Controle físico permanece não verificado.** Este ambiente não tem `/dev/input` nem o GameSir
+  Nova Lite, então os quatro modos (DS4, receptor/XInput, Switch e Android), a vibração real e a
+  reconexão **não foram testados**.
+- O Android **não foi compilado nem executado aqui** por falta do Android SDK; a correção dos
+  gatilhos está **não verificada** em aparelho.
+
+### Como validar os controles
+
+1. Ligue o Nova Lite no modo desejado (DS4, receptor/XInput, Switch ou Android) e conecte por USB ou
+   Bluetooth. Abra o emulador e vá em **Controles → Diagnóstico do controle…**; confira nome, tipo
+   detectado e conexão.
+2. Abra uma ROM de GBA/NES e teste A/B/X/Y, o D-pad, os gatilhos e os analógicos. Confirme as
+   posições de A e B.
+3. Em **Controles → Configurar e testar…**, ajuste a zona morta esquerda e a direita, o limiar de
+   gatilho e a intensidade da vibração.
+4. Deixe o controle dormir e reconecte para confirmar que ele volta ao mesmo jogador, sem reiniciar
+   o emulador.
+5. A lista completa de passos e a tabela de compatibilidade por modo estão em
+   [CONTROLES-BLUETOOTH.md](CONTROLES-BLUETOOTH.md).
+
+**Commit:** `feat(controles): revisa entrada de gamepads, diagnóstico e mapeamento por GUID`
 
 ## Continuação da otimização de DS e N64 · parcial
 

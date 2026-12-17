@@ -1,5 +1,14 @@
 # Histórico do projeto
 
+## Revisão dos controles Bluetooth
+
+- Unifica controles listados ao mesmo tempo por USB e Bluetooth, usa a chave estável do dispositivo (GUID + série) para a atribuição de jogador e move o `poll()` para uma thread própria de polling.
+- Adiciona o tipo detectado (Xbox, PlayStation, Switch ou genérico) na lista e a tela **Controles → Diagnóstico do controle…**, com nome, GUID, conexão, botões, direcional e eixos em tempo real e um relatório que pode ser copiado.
+- Adiciona **Controles → Mapear controle…**, que abre sozinho para um controle genérico sem mapeamento conhecido, e a sobrescrita de mapeamento por GUID em `~/.emulador/controles-sdl.txt`.
+- Configura a intensidade da vibração (0–100%) e lê o nível de bateria quando o SDL informa. No Android, os gatilhos analógicos L2/R2 viram os ombros L e R.
+- Separa a zona morta do analógico esquerdo e do direito (`deadZoneLeft`/`deadZoneRight`), com a chave antiga `deadZone` ainda aceita nos perfis salvos.
+- O Maven compila todos os módulos e os testes de mapeamento passam com eventos simulados. Controle físico, reconexão e Android permanecem **não verificados**. [Levantamento, tabela e como testar](CONTROLES-BLUETOOTH.md)
+
 ## Otimização incremental de DS e N64 · parcial
 
 - DS: após o perfil destacar `DsVideo.mapped`, o mapeamento por página guarda referências aos bancos de VRAM para reduzir a resolução por pixel. N64: o cache de instruções RSP remove a consulta de um vetor booleano no caminho quente; invalidações de IMEM continuam ativas.

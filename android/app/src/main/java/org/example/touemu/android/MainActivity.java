@@ -348,6 +348,9 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 && event.getAction() == MotionEvent.ACTION_MOVE) {
             int mask = direction(event.getAxisValue(MotionEvent.AXIS_HAT_X), Button.LEFT, Button.RIGHT)
                     | direction(event.getAxisValue(MotionEvent.AXIS_HAT_Y), Button.UP, Button.DOWN);
+            // Analog triggers (L2/R2) act as the shoulder buttons on every console.
+            if (event.getAxisValue(MotionEvent.AXIS_LTRIGGER) > 0.5f) mask |= bit(Button.L);
+            if (event.getAxisValue(MotionEvent.AXIS_RTRIGGER) > 0.5f) mask |= bit(Button.R);
             float x = event.getAxisValue(MotionEvent.AXIS_X);
             float y = event.getAxisValue(MotionEvent.AXIS_Y);
             if (type == ConsoleType.N64) {
@@ -356,7 +359,6 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 publishStick();
                 mask |= direction(event.getAxisValue(MotionEvent.AXIS_Z), Button.C_LEFT, Button.C_RIGHT)
                         | direction(event.getAxisValue(MotionEvent.AXIS_RZ), Button.C_UP, Button.C_DOWN);
-                if (event.getAxisValue(MotionEvent.AXIS_LTRIGGER) > 0.5f) mask |= bit(Button.Z);
             } else {
                 mask |= direction(x, Button.LEFT, Button.RIGHT) | direction(y, Button.UP, Button.DOWN);
             }

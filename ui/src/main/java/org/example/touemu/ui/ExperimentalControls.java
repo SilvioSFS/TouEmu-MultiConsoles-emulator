@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.BooleanSupplier;
@@ -33,8 +34,9 @@ import java.util.function.BooleanSupplier;
 import static org.example.touemu.ui.ControlAction.*;
 
 final class ExperimentalControls implements AutoCloseable {
-    private static final int AUTO = -1;
-    private static final int KEYBOARD_ONLY = -2;
+    private static final String AUTO = null;
+    private static final String KEYBOARD_ONLY = "";
+    private static final int NO_PAD = -1;
     private static final long N64_START_MIN_PRESS_NANOS = 40_000_000L;
     private final Window window;
     private final ConsoleType consoleType;
@@ -140,17 +142,17 @@ final class ExperimentalControls implements AutoCloseable {
             var chooser = new JComboBox<Choice>();
             chooser.addItem(new Choice(AUTO, "Automático + teclado"));
             chooser.addItem(new Choice(KEYBOARD_ONLY, "Somente teclado"));
-            for (var pad : pads) chooser.addItem(new Choice(pad.id(), pad.device().name() + " (#" + pad.id() + ")"));
+            for (var pad : pads) chooser.addItem(new Choice(pad.device().key(), pad.describe()));
             boolean found = false;
             for (int index = 0; index < chooser.getItemCount(); index++) {
-                if (chooser.getItemAt(index).id() == port.assignment) {
+                if (Objects.equals(chooser.getItemAt(index).key(), port.assignment)) {
                     chooser.setSelectedIndex(index);
                     found = true;
                     break;
                 }
             }
             if (!found) {
-                var choice = new Choice(port.assignment, "Controle desconectado (#" + port.assignment + ")");
+                var choice = new Choice(port.assignment, "Controle desconectado");
                 chooser.addItem(choice);
                 chooser.setSelectedItem(choice);
             }
@@ -168,17 +170,17 @@ final class ExperimentalControls implements AutoCloseable {
         }
         if (JOptionPane.showConfirmDialog(window, panel, "Atribuir controles",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
-        Set<Integer> selected = new HashSet<>();
+        Set<String> selected = new HashSet<>();
         for (var chooser : choices) {
-            int id = ((Choice) chooser.getSelectedItem()).id();
-            if (id >= 0 && !selected.add(id)) {
+            String key = ((Choice) chooser.getSelectedItem()).key();
+            if (key != null && !key.isEmpty() && !selected.add(key)) {
                 JOptionPane.showMessageDialog(window, "Atribua cada controle físico a apenas um jogador.");
                 return;
             }
         }
         for (int index = 0; index < ports.size(); index++) {
             Port port = ports.get(index);
-            port.assignment = ((Choice) choices.get(index).getSelectedItem()).id();
+            port.assignment = ((Choice) choices.get(index).getSelectedItem()).key();
             if (port.input instanceof N64Controller n64) {
                 n64.setAccessory((N64Controller.Accessory) accessories.get(index).getSelectedItem());
                 n64.setConnected(connected.get(index).isSelected());
@@ -255,15 +257,16 @@ final class ExperimentalControls implements AutoCloseable {
             }
         }
         List<GamepadBackend.Gamepad> pads = controls.gamepads();
-        Set<Integer> reserved = new HashSet<>();
-        for (Port port : ports) if (port.connected() && port.assignment >= 0) reserved.add(port.assignment);
+        Set<String> reserved = new HashSet<>();
+        for (Port port : ports) if (port.connected() && port.assigned()) reserved.add(port.assignment);
         for (Port port : ports) {
             GamepadBackend.Gamepad pad = null;
             if (port.connected() && port.assignment == AUTO) {
-                pad = pads.stream().filter(device -> !reserved.contains(device.id())).findFirst().orElse(null);
-                if (pad != null) reserved.add(pad.id());
-            } else if (port.connected() && port.assignment >= 0) {
-                pad = pads.stream().filter(device -> device.id() == port.assignment).findFirst().orElse(null);
+                pad = pads.stream().filter(device -> !reserved.contains(device.device().key())).findFirst().orElse(null);
+                if (pad != null) reserved.add(pad.device().key());
+            } else if (port.connected() && port.assigned()) {
+                String key = port.assignment;
+                pad = pads.stream().filter(device -> device.device().key().equals(key)).findFirst().orElse(null);
             }
             var actions = port.update(active, pad, now);
             if (port.number == 1) {
@@ -306,8 +309,8 @@ final class ExperimentalControls implements AutoCloseable {
         final TurboButtons turbo = new TurboButtons();
         final Map<String, InputBindings> profiles = new HashMap<>();
         final EnumSet<Input.Button> previous = EnumSet.noneOf(Input.Button.class);
-        int assignment = AUTO;
-        int rumblingPad = KEYBOARD_ONLY;
+        String assignment = AUTO;
+        int rumblingPad = NO_PAD;
         long renewRumble;
 
         Port(int number, Input input, ControlSettings settings) {
@@ -321,10 +324,15 @@ final class ExperimentalControls implements AutoCloseable {
             return !(input instanceof N64Controller pad) || pad.connected();
         }
 
+        /** True when a specific device key (not automatic and not keyboard only) is assigned. */
+        boolean assigned() {
+            return assignment != null && !assignment.isEmpty();
+        }
+
         EnumSet<ControlAction> update(boolean active, GamepadBackend.Gamepad pad, long now) {
             var actions = EnumSet.noneOf(ControlAction.class);
             float[] axes = null;
-            int deadZone = keyboard.deadZone();
+            int deadZone = keyboard.deadZoneLeft();
             if (active) {
                 keyboard.collectKeys(keys, actions);
                 if (pad != null) {
@@ -332,7 +340,7 @@ final class ExperimentalControls implements AutoCloseable {
                             ignored -> settings.bindings(consoleType, number, pad.device()));
                     profile.collectPad(pad, actions);
                     axes = pad.axes();
-                    deadZone = profile.deadZone();
+                    deadZone = profile.deadZoneLeft();
                 }
             }
             if (!connected() || speed != null && !running.getAsBoolean()) {
@@ -351,13 +359,13 @@ final class ExperimentalControls implements AutoCloseable {
                 int x = stickAxis(actions, STICK_RIGHT, STICK_LEFT, RIGHT, LEFT, axisX, deadZone, false);
                 int y = stickAxis(actions, STICK_UP, STICK_DOWN, UP, DOWN, axisY, deadZone, true);
                 n64.setStick(x, y);
-                int rumble = active && running.getAsBoolean() && pad != null && pad.rumble() && n64.rumbling() ? pad.id() : KEYBOARD_ONLY;
+                int rumble = active && running.getAsBoolean() && pad != null && pad.rumble() && n64.rumbling() ? pad.id() : NO_PAD;
                 if (rumble != rumblingPad) {
-                    if (rumblingPad != KEYBOARD_ONLY) controls.rumblePad(rumblingPad, 0, 0);
+                    if (rumblingPad != NO_PAD) controls.rumblePad(rumblingPad, 0, 0);
                     rumblingPad = rumble;
                     renewRumble = 0;
                 }
-                if (rumble != KEYBOARD_ONLY && now >= renewRumble) {
+                if (rumble != NO_PAD && now >= renewRumble) {
                     controls.rumblePad(rumble, 0x5000, 140);
                     renewRumble = now + 80_000_000L;
                 }
@@ -385,7 +393,7 @@ final class ExperimentalControls implements AutoCloseable {
         return Math.round(Math.copySign(scaled, value) * 80);
     }
 
-    private record Choice(int id, String name) {
+    private record Choice(String key, String name) {
         @Override public String toString() { return name; }
     }
 }

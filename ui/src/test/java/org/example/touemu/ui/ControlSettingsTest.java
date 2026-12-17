@@ -23,12 +23,13 @@ class ControlSettingsTest {
     @Test
     void defaultN64GamepadSensitivityRecognizesModerateStickTravel() {
         var defaults = InputBindings.defaults(ConsoleType.N64, 1);
-        assertEquals(20, defaults.deadZone());
+        assertEquals(20, defaults.deadZoneLeft());
+        assertEquals(20, defaults.deadZoneRight());
         assertEquals(35, defaults.triggerThreshold());
         assertEquals(30, ExperimentalControls.stickAxis(Set.of(), STICK_RIGHT, STICK_LEFT,
-                RIGHT, LEFT, 0.5f, defaults.deadZone(), false));
+                RIGHT, LEFT, 0.5f, defaults.deadZoneLeft(), false));
         assertEquals(30, ExperimentalControls.stickAxis(Set.of(), STICK_UP, STICK_DOWN,
-                UP, DOWN, -0.5f, defaults.deadZone(), true));
+                UP, DOWN, -0.5f, defaults.deadZoneLeft(), true));
     }
 
     @Test
@@ -75,14 +76,15 @@ class ControlSettingsTest {
         assertEquals(KeyEvent.VK_F6, legacy.keys().get(FAST));
 
         settings.setBindings(ConsoleType.NES, 2, device, new InputBindings(Map.of(),
-                Map.of(A, new PadControl(AXIS_POSITIVE, 4), PAUSE, new PadControl(BUTTON, 9)), Map.of(), 20, 70));
+                Map.of(A, new PadControl(AXIS_POSITIVE, 4), PAUSE, new PadControl(BUTTON, 9)), Map.of(), 20, 25, 70));
         settings.save(path);
         ControlSettings persisted = ControlSettings.load(path);
         assertEquals(legacy, persisted.bindings(ConsoleType.GBC, 1, other));
         assertTrue(!persisted.bindings(ConsoleType.GBA, 2, device).standard().containsKey(PAUSE));
         assertTrue(!persisted.bindings(ConsoleType.NES, 2, other).standard().containsKey(PAUSE));
         var selected = persisted.bindings(ConsoleType.NES, 2, device);
-        assertEquals(20, selected.deadZone());
+        assertEquals(20, selected.deadZoneLeft());
+        assertEquals(25, selected.deadZoneRight());
         assertEquals(70, selected.triggerThreshold());
         assertEquals(new PadControl(BUTTON, 9), selected.standard().get(PAUSE));
         assertEquals(device, persisted.savedDevices().get(0));
@@ -93,16 +95,32 @@ class ControlSettingsTest {
         var axis = new PadControl(AXIS_POSITIVE, 4);
         var hat = new PadControl(HAT_LEFT, 0);
         var settings = new InputBindings(Map.of(A, KeyEvent.VK_F6, FAST, KeyEvent.VK_F6), Map.of(),
-                Map.of(A, axis, REWIND, axis, LEFT, hat), 35, 75);
+                Map.of(A, axis, REWIND, axis, LEFT, hat), 35, 35, 75);
         var gamepad = new GamepadBackend.Gamepad(1, new ControlSettings.Device("test", "Controle"),
-                false, false, Set.of(hat), new float[] {0.5f, -0.1f, 0, 0, 0.70f}, 1 << 4);
+                "test", GamepadBackend.Model.GENERIC, GamepadBackend.Connection.UNKNOWN,
+                false, false, -1, false, Set.of(hat), new float[] {0.5f, -0.1f, 0, 0, 0.70f}, 1 << 4);
         assertTrue(gamepad.controls(settings).contains(new PadControl(AXIS_POSITIVE, 0)));
         assertFalse(gamepad.controls(settings).contains(axis));
-        settings = new InputBindings(settings.keys(), Map.of(), settings.raw(), 35, 65);
+        settings = new InputBindings(settings.keys(), Map.of(), settings.raw(), 35, 35, 65);
         var pressed = EnumSet.noneOf(ControlAction.class);
         settings.collectKeys(Set.of(KeyEvent.VK_F6), pressed);
         settings.collectPad(gamepad, pressed);
         assertEquals(EnumSet.of(A, LEFT), pressed);
+    }
+
+    @Test
+    void leftAndRightSticksUseTheirOwnDeadZone() {
+        var settings = new InputBindings(Map.of(), Map.of(), Map.of(), 30, 60, 35);
+        assertEquals(30, settings.deadZoneFor(0));
+        assertEquals(30, settings.deadZoneFor(1));
+        assertEquals(60, settings.deadZoneFor(2));
+        assertEquals(60, settings.deadZoneFor(3));
+        // Same 0.40 travel: past the left zone (30%), below the right one (60%).
+        var gamepad = gamepad(GamepadBackend.Model.XBOX, GamepadBackend.Connection.WIRELESS, true,
+                Set.of(), new float[] {0.40f, 0, 0.40f, 0}, 0);
+        var controls = gamepad.controls(settings);
+        assertTrue(controls.contains(new PadControl(AXIS_POSITIVE, 0)));
+        assertFalse(controls.contains(new PadControl(AXIS_POSITIVE, 2)));
     }
 
     @Test
@@ -113,5 +131,55 @@ class ControlSettingsTest {
         assertEquals(EnumSet.of(Button.A, Button.B), turbo.buttons(Set.of(A, TURBO_A, TURBO_B), 60_000_100));
         assertTrue(turbo.buttons(Set.of(), 70_000_100).isEmpty());
         assertEquals(EnumSet.of(Button.A), turbo.buttons(Set.of(TURBO_A), 75_000_100));
+    }
+
+    @Test
+    void standardizedGamepadUsesLibraryLayoutForDpadAndN64Triggers() {
+        var pad = gamepad(GamepadBackend.Model.XBOX, GamepadBackend.Connection.WIRELESS, true,
+                Set.of(new PadControl(BUTTON, 0), new PadControl(BUTTON, 11), new PadControl(BUTTON, 12),
+                        new PadControl(BUTTON, 13), new PadControl(BUTTON, 14)),
+                new float[] {0, 0, 0, 0, 0.70f, 0}, (1 << 4) | (1 << 5));
+        var pressed = EnumSet.noneOf(ControlAction.class);
+        InputBindings.defaults(ConsoleType.N64, 1).collectPad(pad, pressed);
+        assertEquals(EnumSet.of(A, UP, RIGHT, DOWN, LEFT, Z), pressed);
+    }
+
+    @Test
+    void genericGamepadFallsBackToRawButtonsAndHat() {
+        var pad = gamepad(GamepadBackend.Model.GENERIC, GamepadBackend.Connection.WIRELESS, false,
+                Set.of(new PadControl(BUTTON, 0), new PadControl(HAT_UP, 0), new PadControl(HAT_RIGHT, 0)),
+                new float[0], 0);
+        var pressed = EnumSet.noneOf(ControlAction.class);
+        InputBindings.defaults(ConsoleType.GBA, 1).collectPad(pad, pressed);
+        assertEquals(EnumSet.of(A, UP, RIGHT), pressed);
+    }
+
+    @Test
+    void gamepadFamilyAndDescriptionTellWhichModeTheControllerIsIn() {
+        assertEquals("Xbox", gamepad(GamepadBackend.Model.XBOX, GamepadBackend.Connection.WIRED, true,
+                Set.of(), new float[0], 0).family());
+        assertEquals("PlayStation", gamepad(GamepadBackend.Model.PLAYSTATION, GamepadBackend.Connection.WIRELESS, true,
+                Set.of(), new float[0], 0).family());
+        assertEquals("Switch", gamepad(GamepadBackend.Model.SWITCH, GamepadBackend.Connection.WIRELESS, true,
+                Set.of(), new float[0], 0).family());
+        assertEquals("Genérico (sem mapeamento)", gamepad(GamepadBackend.Model.GENERIC,
+                GamepadBackend.Connection.UNKNOWN, false, Set.of(), new float[0], 0).family());
+        assertEquals("Genérico (mapeado)", gamepad(GamepadBackend.Model.GENERIC,
+                GamepadBackend.Connection.UNKNOWN, true, Set.of(), new float[0], 0).family());
+
+        var described = new GamepadBackend.Gamepad(1, new ControlSettings.Device("guid", "Nova Lite"),
+                "guid", GamepadBackend.Model.PLAYSTATION, GamepadBackend.Connection.WIRELESS,
+                true, true, 50, false, Set.of(), new float[0], 0).describe();
+        assertTrue(described.contains("Nova Lite"));
+        assertTrue(described.contains("PlayStation"));
+        assertTrue(described.contains("Bluetooth"));
+        assertTrue(described.contains("bateria 50%"));
+        assertFalse(described.contains("carregando"));
+    }
+
+    private static GamepadBackend.Gamepad gamepad(GamepadBackend.Model model, GamepadBackend.Connection connection,
+                                                  boolean standardized, Set<PadControl> digital, float[] axes, int triggers) {
+        return new GamepadBackend.Gamepad(1, new ControlSettings.Device("guid", "Controle"), "guid", model,
+                connection, standardized, false, -1, false, digital, axes, triggers);
     }
 }
