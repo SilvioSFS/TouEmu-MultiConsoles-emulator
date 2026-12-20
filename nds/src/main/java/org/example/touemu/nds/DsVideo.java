@@ -33,6 +33,9 @@ final class DsVideo implements Video {
     private final int[] engineB = new int[WIDTH * HEIGHT];
     private final DsGeometry geometry = new DsGeometry(this);
     private boolean rendered;
+    private boolean renderedAOnTop;
+    private boolean timingEnabled;
+    private long renderNanos;
     private NdsConsole.Layout layout = NdsConsole.Layout.VERTICAL;
     private boolean inverted;
 
@@ -76,10 +79,109 @@ final class DsVideo implements Video {
 
     void invalidate() { rendered = false; }
 
+    void setTimingEnabled(boolean enabled) {
+        timingEnabled = enabled;
+        renderNanos = 0;
+    }
+
+    long takeRenderNanos() {
+        long nanos = renderNanos;
+        renderNanos = 0;
+        return nanos;
+    }
+
+    void onVBlank() {
+        if (timingEnabled) {
+            long t0 = System.nanoTime();
+            render();
+            captureFrame();
+            geometry.flushSwap();
+            renderNanos += System.nanoTime() - t0;
+        } else {
+            render();
+            captureFrame();
+            geometry.flushSwap();
+        }
+    }
+
+    void captureFrame() {
+        int cap = memory.videoRegister(0x64, 4);
+        if (cap >= 0) return;
+        memory.clearDisplayCapture();
+        int dstBank = (cap >>> 16) & 3;
+        int dstCtrl = bankControl(dstBank);
+        if ((dstCtrl & 0x87) != 0x80) return;
+        byte[] dst = banks[dstBank];
+        int size = (cap >>> 20) & 3;
+        int capW = size == 0 ? 128 : 256;
+        int capH = size == 1 ? 64 : size == 3 ? 192 : 128;
+        int dstOff = ((cap >>> 18) & 3) * 0x8000;
+        int srcMode = (cap >>> 29) & 3;
+        boolean srcA3d = (cap & 0x01000000) != 0;
+        int[] srcA = null;
+        if (srcMode != 1) {
+            if (srcA3d) srcA = geometry.frontBuffer();
+            else {
+                if (!rendered || (layout == NdsConsole.Layout.SINGLE && renderedAOnTop == inverted)) {
+                    drawEngine(0, engineA);
+                }
+                srcA = engineA;
+            }
+        }
+        byte[] srcB = null;
+        int srcBOff = 0;
+        if (srcMode != 0 && (cap & 0x02000000) == 0) {
+            int dispA = memory.videoRegister(0, 4);
+            int srcBank = (dispA >>> 18) & 3;
+            if ((bankControl(srcBank) & 0x87) == 0x80) {
+                srcB = banks[srcBank];
+                srcBOff = ((dispA >>> 16) & 3) == 2 ? 0 : ((cap >>> 26) & 3) * 0x8000;
+            }
+        }
+        int eva = Math.min(16, cap & 31);
+        int evb = Math.min(16, (cap >>> 8) & 31);
+        int mask = dst.length - 1;
+        for (int y = 0; y < capH; y++) {
+            int row = y * WIDTH;
+            for (int x = 0; x < capW; x++) {
+                int out;
+                if (srcMode == 0) {
+                    int argb = srcA[row + x];
+                    out = (srcA3d && argb == 0) ? 0 : toBgr555(argb);
+                } else if (srcMode == 1) {
+                    out = srcB == null ? 0 : rgb(srcB, (srcBOff + ((row + x) << 1)) & mask);
+                } else {
+                    int argb = srcA[row + x];
+                    int a = (srcA3d && argb == 0) ? 0 : toBgr555(argb);
+                    int b = srcB == null ? 0 : rgb(srcB, (srcBOff + ((row + x) << 1)) & mask);
+                    int aOn = (a & 0x8000) != 0 && eva > 0 ? 1 : 0;
+                    int bOn = (b & 0x8000) != 0 && evb > 0 ? 1 : 0;
+                    if ((aOn | bOn) == 0) {
+                        out = 0;
+                    } else {
+                        int ea = aOn != 0 ? eva : 0;
+                        int eb = bOn != 0 ? evb : 0;
+                        int r = Math.min(31, ((a & 31) * ea + (b & 31) * eb) >>> 4);
+                        int g = Math.min(31, (((a >>> 5) & 31) * ea + ((b >>> 5) & 31) * eb) >>> 4);
+                        int bl = Math.min(31, (((a >>> 10) & 31) * ea + ((b >>> 10) & 31) * eb) >>> 4);
+                        out = 0x8000 | r | (g << 5) | (bl << 10);
+                    }
+                }
+                int addr = (dstOff + ((y * capW + x) << 1)) & mask;
+                dst[addr] = (byte) out;
+                dst[addr + 1] = (byte) (out >>> 8);
+            }
+        }
+    }
+
+    private static int toBgr555(int argb) {
+        return 0x8000 | ((argb >>> 19) & 31) | (((argb >>> 11) & 31) << 5) | (((argb >>> 3) & 31) << 10);
+    }
+
     void render() {
+        renderedAOnTop = (memory.videoRegister(0x304, 2) & 0x8000) != 0;
         if (layout == NdsConsole.Layout.SINGLE) {
-            boolean aOnTop = (memory.videoRegister(0x304, 2) & 0x8000) != 0;
-            drawEngine(aOnTop != inverted ? 0 : 1, aOnTop != inverted ? engineA : engineB);
+            drawEngine(renderedAOnTop != inverted ? 0 : 1, renderedAOnTop != inverted ? engineA : engineB);
         } else {
             drawEngine(0, engineA);
             drawEngine(1, engineB);
@@ -87,10 +189,17 @@ final class DsVideo implements Video {
         rendered = true;
     }
 
+    void ensureRendered() {
+        if (!rendered) {
+            geometry.flushSwap();
+            render();
+        }
+    }
+
     @Override
     public void copyArgbTo(int[] destination) {
-        if (!rendered) render();
-        boolean aOnTop = (memory.videoRegister(0x304, 2) & 0x8000) != 0;
+        ensureRendered();
+        boolean aOnTop = renderedAOnTop;
         int[] first = aOnTop != inverted ? engineA : engineB;
         int[] second = first == engineA ? engineB : engineA;
         if (layout == NdsConsole.Layout.HORIZONTAL) {
@@ -119,7 +228,7 @@ final class DsVideo implements Video {
         if (enabled && mode == 1) {
             Arrays.fill(pixels, color(rgb(palette, engine * 1024)));
             boolean objects = (display & 4096) != 0;
-            if (objects) drawSprites(engine, display);
+            int spriteMask = objects ? drawSprites(engine, display) : 0;
             int bgMode = display & 7;
             for (int priority = 3; priority >= 0; priority--) {
                 for (int bg = 3; bg >= 0; bg--) {
@@ -130,7 +239,7 @@ final class DsVideo implements Video {
                         drawText(engine, bg, display, control, pixels);
                     } else drawAffine(engine, bg, display, control, pixels, bgMode >= 3 && (bg == 3 || bgMode == 5));
                 }
-                if (objects) {
+                if ((spriteMask & (1 << priority)) != 0) {
                     for (int i = 0; i < pixels.length; i++) {
                         if (spritePriority[i] == priority) pixels[i] = spriteColor[i];
                     }
@@ -175,25 +284,71 @@ final class DsVideo implements Video {
         boolean eightBit = (control & 0x80) != 0;
         int slot = bg < 2 && (control & 8192) != 0 ? bg + 2 : bg;
         boolean extended = eightBit && (display & 0x40000000) != 0;
+        int pageBase = engine == 0 ? BG_A : BG_B;
+        int addrMask = engine == 0 ? 0x7ffff : 0x1ffff;
+        byte[][] directPages = this.direct;
+        int[] masks = directMasks;
+        int[] pageFlags = pages;
+        byte[] pal = palette;
+        int[] lut = COLOR_LUT;
         for (int y = 0; y < HEIGHT; y++) {
             int sy = (y + scrollY) & (height - 1);
             int row = screenBase + (sy >>> 8) * (width >>> 8) * 2048 + (sy >>> 3 & 31) * 64;
             int rowBase = y * WIDTH;
-            // Resolve the tilemap and palette once per visible run of up to eight pixels.
+            // Resolve the tilemap and VRAM bank once per visible run of up to eight pixels.
             for (int x = 0; x < WIDTH;) {
                 int sx = (x + scrollX) & (width - 1);
-                int map = row + (sx >>> 8) * 2048 + (sx >>> 3 & 31) * 2;
-                int tile = bgByte(engine, map) | (bgByte(engine, map + 1) << 8);
+                int map = (row + (sx >>> 8) * 2048 + (sx >>> 3 & 31) * 2) & addrMask;
+                int mapSlot = pageBase + (map >>> 14);
+                byte[] mapBank = directPages[mapSlot];
+                int tile;
+                if (mapBank != null) {
+                    int mOff = map & masks[mapSlot];
+                    tile = (mapBank[mOff] & 255) | ((mapBank[mOff + 1] & 255) << 8);
+                } else if (pageFlags[mapSlot] == 0) {
+                    tile = 0;
+                } else {
+                    tile = bgByte(engine, map) | (bgByte(engine, map + 1) << 8);
+                }
                 int py = ((tile & 0x800) == 0 ? sy : ~sy) & 7;
-                int start = tileBase + ((tile & 1023) * 8 + py) * (eightBit ? 8 : 4);
+                int start = (tileBase + ((tile & 1023) * 8 + py) * (eightBit ? 8 : 4)) & addrMask;
+                int tileSlot = pageBase + (start >>> 14);
+                byte[] tileBank = directPages[tileSlot];
+                int iStart = sx & 7;
+                if (tileBank == null && pageFlags[tileSlot] == 0) {
+                    x += 8 - iStart;
+                    continue;
+                }
                 int colors = engine * 1024 + (eightBit ? 0 : (tile >>> 12) * 32);
                 int flip = (tile & 0x400) == 0 ? 0 : 7;
-                for (int i = sx & 7; i < 8 && x < WIDTH; i++, x++) {
-                    int px = i ^ flip;
-                    int entry = bgByte(engine, start + (eightBit ? px : px >>> 1));
-                    if (!eightBit) entry = (entry >>> ((px & 1) * 4)) & 15;
-                    if (entry != 0) pixels[rowBase + x] = extended ? extended(engine, slot, tile >>> 12, entry)
-                            : color(rgb(palette, colors + entry * 2));
+                if (tileBank != null && !extended) {
+                    int tOff = start & masks[tileSlot];
+                    if (!eightBit) {
+                        for (int i = iStart; i < 8 && x < WIDTH; i++, x++) {
+                            int px = i ^ flip;
+                            int entry = (tileBank[tOff + (px >>> 1)] >>> ((px & 1) << 2)) & 15;
+                            if (entry != 0) {
+                                int po = colors + (entry << 1);
+                                pixels[rowBase + x] = lut[((pal[po] & 255) | ((pal[po + 1] & 255) << 8)) & 0x7fff];
+                            }
+                        }
+                    } else {
+                        for (int i = iStart; i < 8 && x < WIDTH; i++, x++) {
+                            int entry = tileBank[tOff + (i ^ flip)] & 255;
+                            if (entry != 0) {
+                                int po = colors + (entry << 1);
+                                pixels[rowBase + x] = lut[((pal[po] & 255) | ((pal[po + 1] & 255) << 8)) & 0x7fff];
+                            }
+                        }
+                    }
+                } else {
+                    for (int i = iStart; i < 8 && x < WIDTH; i++, x++) {
+                        int px = i ^ flip;
+                        int entry = bgByte(engine, start + (eightBit ? px : px >>> 1));
+                        if (!eightBit) entry = (entry >>> ((px & 1) * 4)) & 15;
+                        if (entry != 0) pixels[rowBase + x] = extended ? extended(engine, slot, tile >>> 12, entry)
+                                : color(rgb(pal, colors + entry * 2));
+                    }
                 }
             }
         }
@@ -235,32 +390,74 @@ final class DsVideo implements Video {
             map += (display >>> 27 & 7) * 65536;
             tiles += (display >>> 24 & 7) * 65536;
         }
+        int pageBase = engine == 0 ? BG_A : BG_B;
+        int addrMask = engine == 0 ? 0x7ffff : 0x1ffff;
+        byte[][] directPages = this.direct;
+        int[] masks = directMasks;
+        int[] pageFlags = pages;
+        byte[] pal = palette;
+        int[] lut = COLOR_LUT;
+        boolean wrapAround = (control & 8192) != 0;
+        boolean useExtPal = ext && !bitmap && (display & 0x40000000) != 0;
+        int palBase = engine * 1024;
         for (int y = 0; y < HEIGHT; y++, x0 += b, y0 += d) {
-            for (int x = 0; x < WIDTH; x++) {
-                int u = (x0 + a * x) >> 8, v = (y0 + c * x) >> 8;
-                if ((control & 8192) == 0 && (u < 0 || u >= width || v < 0 || v >= height)) continue;
+            int rowBase = y * WIDTH;
+            int px0 = x0, py0 = y0;
+            for (int x = 0; x < WIDTH; x++, px0 += a, py0 += c) {
+                int u = px0 >> 8, v = py0 >> 8;
+                if (!wrapAround && (u < 0 || u >= width || v < 0 || v >= height)) continue;
                 u &= width - 1;
                 v &= height - 1;
                 int index, number = 0;
                 if (bitmap) {
-                    int addr = map + (v * width + u) * (direct ? 2 : 1);
-                    index = bgByte(engine, addr);
+                    int addr = (map + (v * width + u) * (direct ? 2 : 1)) & addrMask;
+                    int slot = pageBase + (addr >>> 14);
+                    byte[] bank = directPages[slot];
                     if (direct) {
-                        int pixel = index | bgByte(engine, addr + 1) << 8;
-                        if ((pixel & 32768) != 0) pixels[y * WIDTH + x] = color(pixel);
+                        int pixel;
+                        if (bank != null) {
+                            int bo = addr & masks[slot];
+                            pixel = (bank[bo] & 255) | ((bank[bo + 1] & 255) << 8);
+                        } else if (pageFlags[slot] == 0) {
+                            continue;
+                        } else {
+                            pixel = bgByte(engine, addr) | (bgByte(engine, addr + 1) << 8);
+                        }
+                        if ((pixel & 32768) != 0) pixels[rowBase + x] = lut[pixel & 0x7fff];
                         continue;
                     }
+                    index = bank != null ? bank[addr & masks[slot]] & 255
+                            : pageFlags[slot] == 0 ? 0 : bgByte(engine, addr);
                 } else {
-                    int addr = map + ((v >>> 3) * (width >>> 3) + (u >>> 3)) * (ext ? 2 : 1);
-                    int tile = bgByte(engine, addr);
-                    if (ext) tile |= bgByte(engine, addr + 1) << 8;
+                    int addr = (map + ((v >>> 3) * (width >>> 3) + (u >>> 3)) * (ext ? 2 : 1)) & addrMask;
+                    int mSlot = pageBase + (addr >>> 14);
+                    byte[] mBank = directPages[mSlot];
+                    int tile;
+                    if (mBank != null) {
+                        int mo = addr & masks[mSlot];
+                        tile = ext ? ((mBank[mo] & 255) | ((mBank[mo + 1] & 255) << 8)) : (mBank[mo] & 255);
+                    } else if (pageFlags[mSlot] == 0) {
+                        tile = 0;
+                    } else {
+                        tile = bgByte(engine, addr);
+                        if (ext) tile |= bgByte(engine, addr + 1) << 8;
+                    }
                     if ((tile & 1024) != 0) u ^= 7;
                     if ((tile & 2048) != 0) v ^= 7;
                     number = tile >>> 12;
-                    index = bgByte(engine, tiles + (tile & 1023) * 64 + (v & 7) * 8 + (u & 7));
+                    int tAddr = (tiles + (tile & 1023) * 64 + (v & 7) * 8 + (u & 7)) & addrMask;
+                    int tSlot = pageBase + (tAddr >>> 14);
+                    byte[] tBank = directPages[tSlot];
+                    index = tBank != null ? tBank[tAddr & masks[tSlot]] & 255
+                            : pageFlags[tSlot] == 0 ? 0 : bgByte(engine, tAddr);
                 }
-                if (index != 0) pixels[y * WIDTH + x] = ext && !bitmap && (display & 0x40000000) != 0
-                        ? extended(engine, bg, number, index) : color(rgb(palette, engine * 1024 + index * 2));
+                if (index != 0) {
+                    if (useExtPal) pixels[rowBase + x] = extended(engine, bg, number, index);
+                    else {
+                        int po = palBase + (index << 1);
+                        pixels[rowBase + x] = lut[((pal[po] & 255) | ((pal[po + 1] & 255) << 8)) & 0x7fff];
+                    }
+                }
             }
         }
     }
@@ -268,9 +465,24 @@ final class DsVideo implements Video {
     private static final int[] WIDTHS = {8,16,32,64,16,32,32,64,8,8,16,32};
     private static final int[] HEIGHTS = {8,16,32,64,8,8,16,32,16,32,32,64};
 
-    private void drawSprites(int engine, int display) {
+    private int drawSprites(int engine, int display) {
         Arrays.fill(spritePriority, (byte) 4);
         int base = engine * 1024;
+        int priorityMask = 0;
+        int pageBase = engine == 0 ? OBJ_A : OBJ_B;
+        int addrMask = engine == 0 ? 0x3ffff : 0x1ffff;
+        byte[][] directPages = direct;
+        int[] masks = directMasks;
+        int[] pageFlags = pages;
+        byte[] pal = palette;
+        int[] lut = COLOR_LUT;
+        byte[] sprPrio = spritePriority;
+        int[] sprCol = spriteColor;
+        boolean linear = (display & 16) != 0;
+        int linearShift = 5 + (linear ? display >>> 20 & 3 : 0);
+        boolean bmp1d = (display & 64) != 0;
+        int bmpShift = engine == 0 ? 7 + ((display >>> 22) & 1) : 7;
+        boolean bmpWide = (display & 32) != 0;
         for (int sprite = 0; sprite < 128; sprite++) {
             int addr = base + sprite * 8;
             int attr = rgb(oam, addr), pos = rgb(oam, addr + 2), tile = rgb(oam, addr + 4);
@@ -279,51 +491,84 @@ final class DsVideo implements Video {
             if (shape >= 12 || (attr & 768) == 512 || (attr & 3072) == 2048) continue;
             int w = WIDTHS[shape], h = HEIGHTS[shape];
             boolean doubled = affine && (attr & 512) != 0;
-            int dw = doubled ? 2*w : w, dh = doubled ? 2*h : h;
+            int dw = doubled ? 2 * w : w, dh = doubled ? 2 * h : h;
             int left = pos << 23 >> 23, top = attr & 255;
             if (top >= HEIGHT) top -= 256;
+            int yMin = Math.max(0, -top), yMax = Math.min(dh, HEIGHT - top);
+            int xMin = Math.max(0, -left), xMax = Math.min(dw, WIDTH - left);
+            if (yMin >= yMax || xMin >= xMax) continue;
             boolean eight = (attr & 8192) != 0;
             boolean bitmap = (attr & 3072) == 3072;
-            boolean linear = (display & 16) != 0;
-            int first = (tile & 1023) << (5 + (linear ? display >>> 20 & 3 : 0));
+            if (bitmap && (tile >>> 12) == 0) continue;
+            int first = (tile & 1023) << linearShift;
             int matrix = base + (pos >>> 9 & 31) * 32;
             int a = (short) rgb(oam, matrix + 6), b = (short) rgb(oam, matrix + 14);
             int c = (short) rgb(oam, matrix + 22), d = (short) rgb(oam, matrix + 30);
             int priority = tile >>> 10 & 3;
-            for (int y = Math.max(0, -top); y < dh && top + y < HEIGHT; y++) {
-                for (int x = Math.max(0, -left); x < dw && left + x < WIDTH; x++) {
-                    int dest = (top+y)*WIDTH+left+x;
-                    if (spritePriority[dest] <= priority) continue;
+            int stride = linear ? w * (eight ? 8 : 4) : 1024;
+            int palOffset = base + 512 + (eight ? 0 : (tile >>> 12) * 32);
+            boolean extPal = eight && display < 0;
+            boolean hFlip = !affine && (pos & 4096) != 0;
+            boolean vFlip = !affine && (pos & 8192) != 0;
+            int bmpBase1d = (tile & 1023) << bmpShift;
+            int bmpTileX = (tile & (bmpWide ? 31 : 15)) * 8;
+            int bmpTileY = ((tile & 1023) >>> (bmpWide ? 5 : 4)) * 8;
+            int bmpStride = bmpWide ? 256 : 128;
+            for (int y = yMin; y < yMax; y++) {
+                int rowDest = (top + y) * WIDTH + left;
+                for (int x = xMin; x < xMax; x++) {
+                    int dest = rowDest + x;
+                    if (sprPrio[dest] <= priority) continue;
                     int u = x, v = y;
                     if (affine) {
-                        u = ((a*(x-dw/2) + b*(y-dh/2)) >> 8) + w/2;
-                        v = ((c*(x-dw/2) + d*(y-dh/2)) >> 8) + h/2;
+                        u = ((a * (x - dw / 2) + b * (y - dh / 2)) >> 8) + w / 2;
+                        v = ((c * (x - dw / 2) + d * (y - dh / 2)) >> 8) + h / 2;
                         if (u < 0 || u >= w || v < 0 || v >= h) continue;
                     } else {
-                        if ((pos & 4096) != 0) u = w - x - 1;
-                        if ((pos & 8192) != 0) v = h - y - 1;
+                        if (hFlip) u = w - x - 1;
+                        if (vFlip) v = h - y - 1;
                     }
                     int pixel;
                     if (bitmap) {
-                        int offset = ((tile & 1023) << (7 + (display >>> 22 & 1))) + (v*w+u)*2;
-                        pixel = objByte(engine, offset) | objByte(engine, offset+1) << 8;
-                        if ((pixel & 32768) == 0 || tile >>> 12 == 0) continue;
-                        pixel = color(pixel);
+                        int offset = (bmp1d ? bmpBase1d + (v * w + u) * 2
+                                : ((bmpTileY + v) * bmpStride + (bmpTileX + u)) * 2) & addrMask;
+                        int slot = pageBase + (offset >>> 14);
+                        byte[] bank = directPages[slot];
+                        if (bank != null) {
+                            int bo = offset & masks[slot];
+                            pixel = (bank[bo] & 255) | ((bank[bo + 1] & 255) << 8);
+                        } else if (pageFlags[slot] == 0) {
+                            continue;
+                        } else {
+                            pixel = objByte(engine, offset) | (objByte(engine, offset + 1) << 8);
+                        }
+                        if ((pixel & 32768) == 0) continue;
+                        pixel = lut[pixel & 0x7fff];
                     } else {
-                        int stride = linear ? w * (eight ? 8 : 4) : 1024;
-                        int offset = first + (v >>> 3)*stride + (u >>> 3)*(eight ? 64 : 32);
-                        int px = (v & 7)*8 + (u & 7);
-                        int index = objByte(engine, offset + (eight ? px : px >>> 1));
-                        if (!eight) index = index >>> ((px & 1) * 4) & 15;
+                        int px = (v & 7) * 8 + (u & 7);
+                        int offset = (first + (v >>> 3) * stride + (u >>> 3) * (eight ? 64 : 32)
+                                + (eight ? px : px >>> 1)) & addrMask;
+                        int slot = pageBase + (offset >>> 14);
+                        byte[] bank = directPages[slot];
+                        int index;
+                        if (bank != null) index = bank[offset & masks[slot]] & 255;
+                        else if (pageFlags[slot] == 0) continue;
+                        else index = objByte(engine, offset);
+                        if (!eight) index = (index >>> ((px & 1) << 2)) & 15;
                         if (index == 0) continue;
-                        pixel = eight && display < 0 ? extended(engine, 4, tile >>> 12, index)
-                                : color(rgb(palette, base + 512 + (eight ? 0 : (tile >>> 12)*32) + index*2));
+                        if (extPal) pixel = extended(engine, 4, tile >>> 12, index);
+                        else {
+                            int po = palOffset + (index << 1);
+                            pixel = lut[((pal[po] & 255) | ((pal[po + 1] & 255) << 8)) & 0x7fff];
+                        }
                     }
-                    spritePriority[dest] = (byte) priority;
-                    spriteColor[dest] = pixel;
+                    sprPrio[dest] = (byte) priority;
+                    sprCol[dest] = pixel;
+                    priorityMask |= 1 << priority;
                 }
             }
         }
+        return priorityMask;
     }
 
     private int bankControl(int i) {
@@ -509,6 +754,12 @@ final class DsVideo implements Video {
         out.writeBytes(oam);
         out.writeBytes(palette);
         geometry.saveState(out);
+        out.writeBoolean(rendered);
+        out.writeBoolean(renderedAOnTop);
+        if (rendered) {
+            out.writeSparseInts(engineA, 0);
+            out.writeSparseInts(engineB, 0);
+        }
     }
 
     void loadState(StateCodec.Reader in) {
@@ -517,6 +768,11 @@ final class DsVideo implements Video {
         in.readBytes(palette);
         geometry.loadState(in);
         mapBanks();
-        invalidate();
+        rendered = in.readBoolean();
+        renderedAOnTop = in.readBoolean();
+        if (rendered) {
+            in.readSparseInts(engineA, 0);
+            in.readSparseInts(engineB, 0);
+        }
     }
 }

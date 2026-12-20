@@ -116,8 +116,13 @@ Esta política vale para **toda nova integração de console** e para **toda gra
     Dois ciclos de ARM9 por ciclo de ARM7; interpretação de ARM e Thumb com cobertura parcial; CP15,
     TCM e cache de instruções/dados na RAM principal.
   - **Escalonador:** `runFrame()` avança 263 scanlines de 2.130 ciclos de barramento (~59,83 Hz),
-    usando fatias limitadas ao próximo evento (`HBlank`/`VBlank`/timer) quando não há timers ativos
-    e calculando PCM por linha com saldo fracionário entre quadros.
+    usando fatias limitadas ao próximo evento (`HBlank`/`VBlank`/timer, mesmo com timers ativos) com
+    absorção interna de stalls de I/D-cache, drenagem completa de DMA repetitivo de cartucho e
+    cálculo de PCM por linha com saldo fracionário entre quadros.
+  - **Renderização 2D/3D e captura:** composição sincronizada no início do VBlank (linha 192) com
+    suporte a `DISPCAPCNT` (`0x04000064`), troca adiada de buffers 3D (`SWAP_BUFFERS`), sprites
+    bitmap 1D e 2D (`DISPCNT` bit 6), resolução direta de páginas VRAM em `drawText`/`drawSprites`/
+    `drawAffine` e rasterizador 3D com span horizontal exato e interpolação incremental.
   - **Renderização:** renderização por software dos motores 2D A/B, sprites e motor 3D com matrizes,
     profundidade e texturas; composição das telas adiada até a exibição ou gravação (com opção de
     pular quadros de exibição no Modo desempenho); tabelas de páginas de VRAM com referências

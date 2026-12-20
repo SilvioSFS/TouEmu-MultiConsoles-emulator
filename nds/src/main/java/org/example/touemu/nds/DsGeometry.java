@@ -19,6 +19,7 @@ final class DsGeometry {
     private final float[] depth = new float[WIDTH * HEIGHT];
     private int color, count, primitive, x, y, z, tex, palette, attributes, material;
     private float s, t;
+    private boolean swapPending;
 
     DsGeometry(DsVideo video) { this.video = video; }
 
@@ -35,6 +36,7 @@ final class DsGeometry {
         x = y = z = tex = palette = 0;
         s = t = 0;
         primitive = -1;
+        swapPending = false;
         viewport = 0xbfff0000;
         color = material = 0xffffffff;
         attributes = 31 << 16;
@@ -119,11 +121,8 @@ final class DsGeometry {
             case 0x40 -> { primitive = a & 3; count = 0; }
             case 0x41 -> primitive = -1;
             case 0x50 -> {
-                int[] swap = front;
-                front = back;
-                back = swap;
-                Arrays.fill(back, 0);
-                Arrays.fill(depth, Float.POSITIVE_INFINITY);
+                if (swapPending) performSwap();
+                swapPending = true;
             }
             case 0x60 -> viewport = a;
             default -> { }
@@ -223,103 +222,219 @@ final class DsGeometry {
         }
     }
 
+    int[] frontBuffer() { return front; }
+
+    void flushSwap() {
+        if (!swapPending) return;
+        performSwap();
+        swapPending = false;
+    }
+
+    private void performSwap() {
+        int[] swap = front;
+        front = back;
+        back = swap;
+        Arrays.fill(back, 0);
+        Arrays.fill(depth, Float.POSITIVE_INFINITY);
+    }
+
     private void triangle(Vertex a, Vertex b, Vertex c) {
         if (a.w <= 0 || b.w <= 0 || c.w <= 0) return;
         float area = edge(a, b, c.x, c.y);
         if (!Float.isFinite(area) || Math.abs(area) < 0.001f) return;
-        float inverse = 1 / area;
+        float inverse = 1f / area;
         int minX = Math.max(0, (int) Math.min(a.x, Math.min(b.x, c.x)));
         int maxX = Math.min(WIDTH - 1, (int) Math.max(a.x, Math.max(b.x, c.x)));
         int minY = Math.max(0, (int) Math.min(a.y, Math.min(b.y, c.y)));
         int maxY = Math.min(HEIGHT - 1, (int) Math.max(a.y, Math.max(b.y, c.y)));
+        if (minX > maxX || minY > maxY) return;
         int format = (tex >>> 26) & 7;
-        float invAW = 1f / a.w, invBW = 1f / b.w, invCW = 1f / c.w;
         float duDx = (c.y - b.y) * inverse;
         float dvDx = (a.y - c.y) * inverse;
+        float dwDx = -duDx - dvDx;
+        float dzDx = (a.z - c.z) * duDx + (b.z - c.z) * dvDx;
         float startPx = minX + 0.5f;
+        int spanMax = maxX - minX;
+        int aColor = a.color;
+        float[] zBuf = depth;
+        int[] outBuf = back;
+
+        float invAW = 0f, invBW = 0f, invCW = 0f;
+        float aS = 0f, bS = 0f, cS = 0f, aT = 0f, bT = 0f, cT = 0f;
+        float dsNumDx = 0f, dtNumDx = 0f, dDenDx = 0f;
+        int texW = 0, texH = 0, texBase = 0, palBase = 0, wrapX = 0, wrapY = 0;
+        boolean transparent0 = false, modulateTex = false;
+        boolean flatColor = false;
+        if (format != 0) {
+            invAW = 1f / a.w;
+            invBW = 1f / b.w;
+            invCW = 1f / c.w;
+            aS = a.s * invAW;
+            bS = b.s * invBW;
+            cS = c.s * invCW;
+            aT = a.t * invAW;
+            bT = b.t * invBW;
+            cT = c.t * invCW;
+            dsNumDx = (aS - cS) * duDx + (bS - cS) * dvDx;
+            dtNumDx = (aT - cT) * duDx + (bT - cT) * dvDx;
+            dDenDx = (invAW - invCW) * duDx + (invBW - invCW) * dvDx;
+            texW = 8 << ((tex >>> 20) & 7);
+            texH = 8 << ((tex >>> 23) & 7);
+            texBase = (tex & 65535) << 3;
+            wrapX = tex >>> 16;
+            wrapY = tex >>> 17;
+            transparent0 = (tex & (1 << 29)) != 0;
+            palBase = palette * (format == 2 ? 8 : 16);
+            modulateTex = (attributes & 48) == 0 && aColor != -1;
+        } else {
+            flatColor = aColor == b.color && aColor == c.color;
+        }
+
         for (int py = minY; py <= maxY; py++) {
             float fy = py + 0.5f;
-            float u = edge(b, c, startPx, fy) * inverse;
-            float v = edge(c, a, startPx, fy) * inverse;
-            int rowBase = py * WIDTH;
-            for (int px = minX; px <= maxX; px++, u += duDx, v += dvDx) {
-                float w = 1f - u - v;
-                if (u < 0 || v < 0 || w < -0.00001f) continue;
-                int index = rowBase + px;
-                float z = a.z * u + b.z * v + c.z * w;
-                if (z > depth[index]) continue;
-                int result = a.color;
-                if (format != 0) {
-                    float uw = u * invAW, vw = v * invBW, ww = w * invCW;
-                    float scale = 1f / (uw + vw + ww);
-                    int tx = (int) Math.floor((a.s * uw + b.s * vw + c.s * ww) * scale);
-                    int ty = (int) Math.floor((a.t * uw + b.t * vw + c.t * ww) * scale);
-                    result = sample(format, tx, ty);
-                    if (result == 0) continue;
-                    if ((attributes & 48) == 0 && a.color != -1) result = modulate(result, a.color);
-                } else if (a.color != b.color || a.color != c.color) {
-                    result = 0xff000000;
-                    for (int shift = 0; shift <= 16; shift += 8) {
-                        result |= Math.round((a.color >> shift & 255) * u + (b.color >> shift & 255) * v
-                                + (c.color >> shift & 255) * w) << shift;
-                    }
+            float u0 = edge(b, c, startPx, fy) * inverse;
+            float v0 = edge(c, a, startPx, fy) * inverse;
+            float w0 = 1f - u0 - v0;
+            int dxMin = 0, dxMax = spanMax;
+            if (duDx == 0f) {
+                if (u0 < 0f) continue;
+            } else if (duDx > 0f) {
+                if (u0 < 0f) {
+                    int req = (int) (-u0 / duDx);
+                    if (req > dxMin) dxMin = req;
                 }
-                depth[index] = z;
-                back[index] = result;
+            } else {
+                if (u0 < 0f) continue;
+                int lim = (int) (-u0 / duDx) + 1;
+                if (lim < dxMax) dxMax = lim;
+            }
+            if (dvDx == 0f) {
+                if (v0 < 0f) continue;
+            } else if (dvDx > 0f) {
+                if (v0 < 0f) {
+                    int req = (int) (-v0 / dvDx);
+                    if (req > dxMin) dxMin = req;
+                }
+            } else {
+                if (v0 < 0f) continue;
+                int lim = (int) (-v0 / dvDx) + 1;
+                if (lim < dxMax) dxMax = lim;
+            }
+            if (dwDx == 0f) {
+                if (w0 < -0.00001f) continue;
+            } else if (dwDx > 0f) {
+                if (w0 < -0.00001f) {
+                    int req = (int) ((-0.00001f - w0) / dwDx);
+                    if (req > dxMin) dxMin = req;
+                }
+            } else {
+                if (w0 < -0.00001f) continue;
+                int lim = (int) ((-0.00001f - w0) / dwDx) + 1;
+                if (lim < dxMax) dxMax = lim;
+            }
+            if (dxMin > dxMax) continue;
+            float u = u0 + dxMin * duDx;
+            float v = v0 + dxMin * dvDx;
+            float w = w0 + dxMin * dwDx;
+            float z = a.z * u + b.z * v + c.z * w;
+            int index = py * WIDTH + minX + dxMin;
+            int countPx = dxMax - dxMin + 1;
+            if (format != 0) {
+                float sNum = aS * u + bS * v + cS * w;
+                float tNum = aT * u + bT * v + cT * w;
+                float den = invAW * u + invBW * v + invCW * w;
+                for (int k = 0; k < countPx; k++, index++, u += duDx, v += dvDx, w += dwDx, z += dzDx,
+                        sNum += dsNumDx, tNum += dtNumDx, den += dDenDx) {
+                    if (u < 0f || v < 0f || w < -0.00001f) continue;
+                    if (z > zBuf[index]) continue;
+                    float scale = 1f / den;
+                    float sf = sNum * scale;
+                    int tx = (int) sf;
+                    if (sf < tx) tx--;
+                    float tf = tNum * scale;
+                    int ty = (int) tf;
+                    if (tf < ty) ty--;
+                    int result = sampleFast(format, tx, ty, texW, texH, texBase, wrapX, wrapY, transparent0, palBase);
+                    if (result == 0) continue;
+                    if (modulateTex) result = modulate(result, aColor);
+                    zBuf[index] = z;
+                    outBuf[index] = result;
+                }
+            } else if (flatColor) {
+                for (int k = 0; k < countPx; k++, index++, u += duDx, v += dvDx, w += dwDx, z += dzDx) {
+                    if (u < 0f || v < 0f || w < -0.00001f) continue;
+                    if (z > zBuf[index]) continue;
+                    zBuf[index] = z;
+                    outBuf[index] = aColor;
+                }
+            } else {
+                int ar = aColor >>> 16 & 255, ag = aColor >>> 8 & 255, ab = aColor & 255;
+                int br = b.color >>> 16 & 255, bg = b.color >>> 8 & 255, bb = b.color & 255;
+                int cr = c.color >>> 16 & 255, cg = c.color >>> 8 & 255, cb = c.color & 255;
+                for (int k = 0; k < countPx; k++, index++, u += duDx, v += dvDx, w += dwDx, z += dzDx) {
+                    if (u < 0f || v < 0f || w < -0.00001f) continue;
+                    if (z > zBuf[index]) continue;
+                    int r = (int) (ar * u + br * v + cr * w + 0.5f);
+                    int g = (int) (ag * u + bg * v + cg * w + 0.5f);
+                    int bl = (int) (ab * u + bb * v + cb * w + 0.5f);
+                    zBuf[index] = z;
+                    outBuf[index] = 0xff000000 | (r << 16) | (g << 8) | bl;
+                }
             }
         }
     }
 
     private static int modulate(int a, int b) {
-        int color = 0xff000000;
-        for (int shift = 0; shift <= 16; shift += 8) {
-            color |= ((a >> shift & 255) * (b >> shift & 255) / 255) << shift;
-        }
-        return color;
+        int r = ((a >>> 16) & 255) * ((b >>> 16) & 255);
+        int g = ((a >>> 8) & 255) * ((b >>> 8) & 255);
+        int bl = (a & 255) * (b & 255);
+        r = (r + (r >>> 8) + 1) >>> 8;
+        g = (g + (g >>> 8) + 1) >>> 8;
+        bl = (bl + (bl >>> 8) + 1) >>> 8;
+        return 0xff000000 | (r << 16) | (g << 8) | bl;
     }
 
     private static int wrap(int value, int size, int flags) {
-        if ((flags & 1) == 0) return Math.max(0, Math.min(size - 1, value));
+        if ((flags & 1) == 0) return value < 0 ? 0 : value >= size ? size - 1 : value;
         if ((flags & 4) != 0 && (value & size) != 0) value = ~value;
         return value & (size - 1);
     }
 
-    private int sample(int format, int tx, int ty) {
-        int width = 8 << (tex >>> 20 & 7);
-        int height = 8 << (tex >>> 23 & 7);
-        tx = wrap(tx, width, tex >>> 16);
-        ty = wrap(ty, height, tex >>> 17);
-        int base = (tex & 65535) << 3;
+    private int sampleFast(int format, int tx, int ty, int width, int height, int base,
+            int wrapX, int wrapY, boolean transparent0, int palBase) {
+        tx = wrap(tx, width, wrapX);
+        ty = wrap(ty, height, wrapY);
         int pixel = ty * width + tx;
         if (format == 7) {
-            int direct = textureWord(base + pixel * 2);
+            int direct = textureWord(base + (pixel << 1));
             return direct < 32768 ? 0 : DsVideo.color(direct);
         }
         if (format == 5) {
-            int block = base + ((ty >>> 2) * (width >>> 2) + (tx >>> 2)) * 4;
-            int code = video.textureByte(block + (ty & 3)) >> ((tx & 3) * 2) & 3;
+            int block = base + (((ty >>> 2) * (width >>> 2) + (tx >>> 2)) << 2);
+            int code = (video.textureByte(block + (ty & 3)) >>> ((tx & 3) << 1)) & 3;
             int info = textureWord(0x20000 + ((block & 0x40000) >>> 2) + ((block & 0x1ffff) >>> 1));
-            int address = palette * 16 + (info & 0x3fff) * 4;
+            int address = palBase + ((info & 0x3fff) << 2);
             if (code == 3 && info < 0x8000) return 0;
             if (code >= 2 && (info & 0x4000) != 0) {
                 int a = video.texturePalette(address), b = video.texturePalette(address + 2);
                 int weight = info < 0x8000 ? 4 : code == 2 ? 5 : 3;
-                int mixed = 0xff000000;
-                for (int shift = 0; shift <= 16; shift += 8) {
-                    mixed |= (((a >> shift & 255) * weight + (b >> shift & 255) * (8 - weight)) >> 3) << shift;
-                }
-                return mixed;
+                int invW = 8 - weight;
+                int r = (((a >>> 16 & 255) * weight + (b >>> 16 & 255) * invW) >>> 3);
+                int g = (((a >>> 8 & 255) * weight + (b >>> 8 & 255) * invW) >>> 3);
+                int bl = (((a & 255) * weight + (b & 255) * invW) >>> 3);
+                return 0xff000000 | (r << 16) | (g << 8) | bl;
             }
-            return video.texturePalette(address + code * 2);
+            return video.texturePalette(address + (code << 1));
         }
         int bits = format == 2 ? 2 : format == 3 ? 4 : 8;
-        int code = video.textureByte(base + (pixel * bits >>> 3)) >>> (pixel * bits & 7) & ((1 << bits) - 1);
+        int bitPos = pixel * bits;
+        int code = (video.textureByte(base + (bitPos >>> 3)) >>> (bitPos & 7)) & ((1 << bits) - 1);
         if (format == 1 || format == 6) {
             int mask = format == 1 ? 31 : 7;
             if (code <= mask) return 0;
             code &= mask;
-        } else if (code == 0 && (tex & (1 << 29)) != 0) return 0;
-        return video.texturePalette(palette * (format == 2 ? 8 : 16) + code * 2);
+        } else if (code == 0 && transparent0) return 0;
+        return video.texturePalette(palBase + (code << 1));
     }
 
     private int textureWord(int address) {
@@ -365,7 +480,7 @@ final class DsGeometry {
         out.writeSparseFloats(depth, Float.POSITIVE_INFINITY);
         out.writeInt(color);
         out.writeInt(count);
-        out.writeInt(primitive);
+        out.writeInt((primitive & 0xff) | (swapPending ? 0x100 : 0));
         out.writeInt(x);
         out.writeInt(y);
         out.writeInt(z);
@@ -412,7 +527,14 @@ final class DsGeometry {
         color = in.readInt();
         count = in.readInt();
         if (count < 0 || count > vertices.length) throw new IllegalArgumentException("Vértices 3D DS inválidos.");
-        primitive = in.readInt();
+        int prim = in.readInt();
+        if (prim == -1) {
+            primitive = -1;
+            swapPending = false;
+        } else {
+            swapPending = (prim & 0x100) != 0;
+            primitive = (byte) prim;
+        }
         x = in.readInt();
         y = in.readInt();
         z = in.readInt();

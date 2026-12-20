@@ -55,6 +55,7 @@ final class DsMemory {
     boolean syncEvent;
 
     Arm9Cache codeCache() { return codeCache; }
+    Arm9Cache dataCache() { return dataCache; }
 
     DsMemory(byte[] rom, Input input, DsFirmware files, int capacity) {
         eeprom = new Eeprom(capacity);
@@ -258,6 +259,10 @@ final class DsMemory {
         return get(io[0], address, size);
     }
 
+    void clearDisplayCapture() {
+        io[0][0x67] &= 0x7f;
+    }
+
     void touch(int x, int y, boolean pressed) {
         serial.touch(x, y, pressed);
     }
@@ -293,9 +298,7 @@ final class DsMemory {
             if (core == 0 && !dma) {
                 if (Integer.compareUnsigned(address - dataBase, dataSize) < 0) return get(dtcm, address & 16383, size);
                 if ((attributes[(address >>> 12) & 4095] & 2) != 0) {
-                    int value = dataCache.read(address, size);
-                    if (dataCache.stalls != 0) syncEvent = true;
-                    return value;
+                    return dataCache.read(address, size);
                 }
             }
             return get(main, address & 0x3fffff, size);
@@ -342,6 +345,7 @@ final class DsMemory {
         if (address == 0x040001a2 && size <= 2) return spiResponse;
         if (address == 0x04100010 && size == 4) return readCard(core);
         if (address >= 0x04000100 && address < 0x04000110 && (address & 3) < 2) {
+            if (timers != 0) syncEvent = true;
             flushTimers();
             int count = timerCount[core][(address & 15) >>> 2];
             if (size == 1) return count >>> ((address & 1) * 8) & 255;
@@ -380,9 +384,7 @@ final class DsMemory {
                 }
                 int flags = attributes[(address >>> 12) & 4095];
                 if ((flags & 2) != 0) {
-                    boolean handled = dataCache.write(address, size, value, (flags & 4) != 0);
-                    if (dataCache.stalls != 0) syncEvent = true;
-                    if (handled) return;
+                    if (dataCache.write(address, size, value, (flags & 4) != 0)) return;
                 }
             }
             put(main, address & 0x3fffff, size, value);
@@ -552,6 +554,7 @@ final class DsMemory {
             if (offset + size == base + 12) {
                 transferDma(core, channel, base, 0);
                 if (core == 0) transferDma(0, channel, base, 7);
+                if (cardRemaining[core] > 0) drainCardDma(core);
             }
         }
         if (offset >= 0x1a4 && offset + size == 0x1a8) startCard(core);
@@ -656,6 +659,7 @@ final class DsMemory {
         } else if (dot == 2130) {
             dot = 0;
             line = (line + 1) % 263;
+            if (line == 192) video.onVBlank();
             for (int i = 0; i < 2; i++) {
                 byte[] regs = io[i];
                 put(regs, 6, 2, line);
@@ -764,7 +768,20 @@ final class DsMemory {
         int block = (control >>> 24) & 7;
         cardRemaining[core] = block == 0 ? 0 : block == 7 ? 4 : 0x100 << block;
         put(registers, 0x1a4, 4, cardRemaining[core] == 0 ? control & 0x7f7fffff : control | 0x00800000);
-        if (cardRemaining[core] > 0) triggerDma(core, core == 0 ? 5 : 2);
+        if (cardRemaining[core] == 0) {
+            if ((get(registers, 0x1a0, 2) & 0x4000) != 0) requestInterrupt(core, 19);
+        } else {
+            drainCardDma(core);
+        }
+    }
+
+    private void drainCardDma(int core) {
+        int event = core == 0 ? 5 : 2;
+        while (cardRemaining[core] > 0) {
+            int before = cardRemaining[core];
+            triggerDma(core, event);
+            if (cardRemaining[core] == before) break;
+        }
     }
 
     private int readCard(int core) {

@@ -21,7 +21,7 @@ public final class NdsConsole extends ExperimentalConsole {
     private boolean componentTiming;
     private long audioAdvanceNanos;
     private static final int STATE_MAGIC = 0x3153444E; // "NDS1"
-    private static final int STATE_VERSION = 1;
+    private static final int STATE_VERSION = 2;
     private static final int LINES = 263;
     private static final int CLOCKS_PER_LINE = 2130;
     private static final int BUS_RATE = 33_513_982;
@@ -80,12 +80,17 @@ public final class NdsConsole extends ExperimentalConsole {
     public void setComponentTiming(boolean enabled) {
         componentTiming = enabled;
         audioAdvanceNanos = 0;
+        memory.video.setTimingEnabled(enabled);
     }
 
     public long takeAudioAdvanceNanos() {
         long nanos = audioAdvanceNanos;
         audioAdvanceNanos = 0;
         return nanos;
+    }
+
+    public long takeVideoRenderNanos() {
+        return memory.video.takeRenderNanos();
     }
 
     public long cpuStateHash() {
@@ -115,36 +120,40 @@ public final class NdsConsole extends ExperimentalConsole {
                     clock += skip;
                     continue;
                 }
-                // Run ARM9 and ARM7 in short event-bounded slices when no timers are active,
-                // amortizing scheduler overhead while breaking immediately on IPC/IRQ/halt/stalls.
-                if (!memory.hasActiveTimers() && arm9Wait == 0) {
-                    int limit = memory.clocksUntilEvent(CLOCKS_PER_LINE - clock);
-                    int slice = Math.min(limit, idle7 ? 256 : 32);
-                    if (slice >= 2) {
+                // Run ARM9 and ARM7 in event-bounded slices up to the next timer/HBlank/VBlank deadline,
+                // amortizing scheduler overhead while breaking immediately on IPC/IRQ/halt/timer I/O.
+                int limit = memory.clocksUntilEvent(CLOCKS_PER_LINE - clock);
+                int slice = Math.min(limit, idle7 ? 256 : 32);
+                if (slice >= 4) {
+                    int avail9 = slice * 2 - arm9Wait;
+                    int ranBus;
+                    if (idle9) {
+                        ranBus = slice;
+                        arm9Wait = Math.max(0, arm9Wait - slice * 2);
+                    } else if (avail9 <= 0) {
+                        ranBus = slice;
+                        arm9Wait -= slice * 2;
+                    } else {
                         memory.syncEvent = false;
-                        int ran9 = idle9 ? slice * 2 : cpu9.runSlice(slice * 2);
-                        int stalls = memory.hasCacheStalls() ? memory.cacheStalls() : 0;
-                        int ranBus;
-                        if (idle9) {
-                            ranBus = slice;
-                        } else {
-                            int total9 = ran9 + stalls;
-                            ranBus = total9 >>> 1;
-                            arm9Wait = total9 & 1;
-                        }
-                        if (ranBus > 0) {
-                            int ran7 = idle7 ? ranBus : cpu7.runSlice(ranBus);
-                            if (!idle7 && ran7 < ranBus) {
-                                // ARM7 stopped early (halt/IRQ/sync): finish remaining bus clocks safely.
+                        int ran9 = cpu9.runSlice(avail9);
+                        int total9 = ran9 + arm9Wait;
+                        ranBus = Math.min(slice, total9 >>> 1);
+                        arm9Wait = total9 - (ranBus << 1);
+                    }
+                    if (ranBus > 0) {
+                        if (!idle7) {
+                            memory.syncEvent = false;
+                            int ran7 = cpu7.runSlice(ranBus);
+                            if (ran7 < ranBus) {
                                 int extra = ranBus - ran7;
                                 for (int k = 0; k < extra; k++) {
                                     if (!(halted[1] && !pending[1]) && !cpu7.canFastForward()) cpu7.step();
                                 }
                             }
-                            memory.advanceClocks(ranBus);
-                            clock += ranBus;
-                            continue;
                         }
+                        memory.advanceClocks(ranBus);
+                        clock += ranBus;
+                        continue;
                     }
                 }
                 clock++;
@@ -171,7 +180,7 @@ public final class NdsConsole extends ExperimentalConsole {
     }
 
     /** Prepare the latest image on the emulation thread before handing it to the UI. */
-    public void prepareVideoFrame() { memory.video.render(); }
+    public void prepareVideoFrame() { memory.video.ensureRendered(); }
 
     @Override
     public int step() {

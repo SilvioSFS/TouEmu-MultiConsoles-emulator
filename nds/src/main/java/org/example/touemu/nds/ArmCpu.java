@@ -46,6 +46,7 @@ final class ArmCpu {
     private final byte[] arm7Ram;
     private final byte[] cacheAttrs;
     private final Arm9Cache codeCache;
+    private final Arm9Cache dataCache;
     private final boolean[] busPending;
     private final boolean[] busHalted;
     private final int core;
@@ -62,6 +63,7 @@ final class ArmCpu {
         this.arm7Ram = bus.arm7Ram();
         this.cacheAttrs = bus.cacheAttributes();
         this.codeCache = bus.codeCache();
+        this.dataCache = bus.dataCache();
         this.busPending = bus.pending;
         this.busHalted = bus.halted;
         this.core = core;
@@ -80,7 +82,7 @@ final class ArmCpu {
         exchange(entry);
     }
 
-    /** Runs up to {@code maxSteps} instructions without returning to the bus scheduler unless an event occurs. */
+    /** Runs up to {@code maxSteps} cycles without returning to the bus scheduler unless an event occurs. */
     int runSlice(int maxSteps) {
         int[] regs = r;
         byte[] main = mainRam;
@@ -90,6 +92,7 @@ final class ArmCpu {
         boolean[] haltedArr = busHalted;
         int cIdx = core;
         Arm9Cache icache = codeCache;
+        Arm9Cache dcache = dataCache;
         int ran = 0;
         while (ran < maxSteps) {
             if (directIrqs > 0 || pendingArr[cIdx] || haltedArr[cIdx] || idleLoop) {
@@ -102,7 +105,6 @@ final class ArmCpu {
                 if (region == 2) {
                     if (cIdx == 0 && (attrs[(pc >>> 12) & 4095] & 1) != 0) {
                         instruction = icache.read32(pc);
-                        if (icache.stalls != 0) bus.syncEvent = true;
                     } else {
                         instruction = (int) DsMemory.LE_INT.get(main, pc & 0x3ffffc);
                     }
@@ -120,7 +122,6 @@ final class ArmCpu {
                 if (region == 2) {
                     if (cIdx == 0 && (attrs[(pc >>> 12) & 4095] & 1) != 0) {
                         instruction = icache.read16(pc);
-                        if (icache.stalls != 0) bus.syncEvent = true;
                     } else {
                         instruction = ((short) DsMemory.LE_SHORT.get(main, pc & 0x3ffffe)) & 0xffff;
                     }
@@ -133,6 +134,13 @@ final class ArmCpu {
                 executeThumb(instruction, pc);
             }
             ran++;
+            if (cIdx == 0) {
+                int stalls = icache.stalls + dcache.stalls;
+                if (stalls != 0) {
+                    ran += stalls;
+                    icache.stalls = dcache.stalls = 0;
+                }
+            }
             if (bus.syncEvent) {
                 break;
             }

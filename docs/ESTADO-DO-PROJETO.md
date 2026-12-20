@@ -1,56 +1,104 @@
 # Estado do projeto
 
-Atualizado em 19 de dezembro de 2026.
+Atualizado em 20 de dezembro de 2026.
 
-## Desempenho profundo de DS e N64 (2ª rodada — perfil JFR em jogos reais) · verificado em benchmark
+## Paridade completa do aplicativo Android com Windows e Linux · parcial (sem Android SDK neste ambiente)
+
+O aplicativo Android em `android/app/` recebeu todas as funcionalidades presentes nas versões desktop (Windows e Linux), organizadas em módulos Java 17 puros testáveis na JVM e integradas na interface nativa Material (`MainActivity`, `AndroidDialogs`, `GameSession`, `GameSurface`):
+
+- **Arquivo, Biblioteca e BIOS (`AndroidLibrary`, `AndroidBiosManager`):** biblioteca persistente com busca, filtro por console, favoritos, tempo jogado e recentes (com cópia privada opcional para ROMs de até 32 MiB e permissão persistente SAF); importação e validação de BIOS/firmware para GBA (16 KiB), GBC (2.304 B), DS (`bios9`/`bios7`/`firmware.bin` ou `.zip`) e N64 (`pif.rom`), além de relatório completo de BIOS.
+- **Save states, Rewind, Velocidade, Turbo e Trapaças (`AndroidStateStore`, `AndroidRewind`, `AndroidSpeed`, `AndroidCheats`):** estado rápido em memória, 5 slots persistentes com miniatura 120×80 ARGB e verificação SHA-256, estado automático (`auto.state`) ao pausar/fechar e retomada ao abrir, rebobinagem com intervalo adaptativo (4 quadros GBA/GBC/NES, 12 quadros DS/N64, 0–64 MiB), velocidades (`0,5×`, `1×`, `2×`, `4×`, `8×`, `Sem limite`), Turbo A/B (12 Hz) e editor/aplicação de trapaças em `cheats.txt` para todos os 5 consoles.
+- **Controles Bluetooth, GameSir Nova Lite e Multiplayer (`AndroidGamepadRegistry`, `AndroidGamepadMapper`):** classificação por modelo (Xbox, PlayStation, Switch com troca natural A↔B/X↔Y, 8BitDo, GameSir Nova Lite nos 4 modos e genéricos), reconexão estável por `descriptor` preservando o mesmo jogador (1–4), perfis personalizados persistentes, assistente passo a passo **Mapear controle** (disparado automaticamente para controles genéricos desconhecidos), tela de **Diagnóstico em tempo real** (nome, `descriptor`, `VID:PID`, tipo, bateria via `InputDevice.getBatteryState()`, eixos/botões e botão **Copiar relatório**), zonas mortas separadas esquerda/direita, limiar de gatilhos, vibração configurável (`0–100%` via `InputDevice.getVibratorManager()` com fallback do aparelho) e ocultação/opacidade dos botões virtuais.
+- **Áudio, Tela, Captura, Desempenho, Temas, Idioma, Link e Netplay (`GameSurface`, `AndroidMediaCapture`, `AndroidTheme`, `AndroidText`, `AndroidNetplay`, `AndroidSettings`):** volume (0–100%), mudo, taxa 44,1/48 kHz e canais individuais; filtros Pixel/Suavizado/Scanlines/LCD/CRT, proporção Original/4:3/Esticar, escala inteira, paletas GB/GBC, layouts DS (Auto/Vertical/Horizontal/Uma tela + Inverter), N64 320×240 vs 640×480 + 16:9 + acessórios portas 1–4 + seletor de memória DS/N64; captura PNG e gravação assíncrona WAV/AVI; Modo desempenho + pulo de quadros (0–2) + HUD `FPS · % · ms`; temas por console e idioma PT/EN; Cabo Link GBA/GBC (`LinkedConsole`), 2º DS sem fio local (`openLocalPeer`) e Netplay TCP experimental (`TOUN` rev 2).
+- **Manifesto e R8:** adicionadas permissões `INTERNET` e `VIBRATE` em `AndroidManifest.xml` e regra `-keepclassmembers enum` em `proguard-rules.pro`.
+
+**Verificação e itens não verificados:**
+
+- **Verificado:**
+  - Todos os 14 módulos Java 17 puros do Android compilaram sem erros com `javac --release 17` junto com `core`, `gba`, `gbc`, `nes`, `nds` e `n64`.
+  - Todos os **9 testes unitários** de [PreviewTest.java](../android/app/src/test/java/org/example/touemu/android/PreviewTest.java) passaram na JVM (cobrindo toque DS em todos os layouts, analógico N64, mapeamento/classificação/reconexão/perfis de controles, save states + rewind + rejeição de corrupção, trapaças, biblioteca, importação de BIOS/ZIP, temas, idioma, gravação WAV/AVI e protocolo Netplay).
+  - Todas as 5 classes de UI/plataforma Android (`MainActivity`, `AndroidDialogs`, `GameSession`, `GameSurface`, `VirtualStick`) passaram na checagem de compilação `--release 17` contra stubs da API 33+.
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **132 testes** (0 falhas, 0 erros) no desktop sem regressões.
+- **Não verificado:** build Gradle/APK (`./gradlew :app:testDebugUnitTest :app:assembleDebug` / `assembleRelease` com R8) e execução/testes em aparelho Android real ou emulador Android (sem Android SDK instalado neste ambiente; validação completa ocorrerá via Android Studio ou GitHub Actions + aparelho real).
+
+### Como validar o aplicativo Android
+
+1. Em um ambiente com Android SDK (API 37.2, NDK 28.2, CMake 3.31.6) ou via workflow do GitHub Actions, execute:
+   `cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebug`
+2. Instale `android/app/build/outputs/apk/debug/app-debug.apk` em um aparelho Android 13+ e teste:
+   - **Arquivo:** abrir ROM/ZIP, reabrir pela **Biblioteca** e **Recentes**, importar BIOS do DS/GBA/GBC/N64.
+   - **Emulação:** estado rápido, 5 slots com miniatura, estado automático, **Rebobinar (⏪)**, avanço rápido **(⏩)**, Turbo A/B e **Códigos de trapaça**.
+   - **Controles:** parear o GameSir Nova Lite (nos modos DS4, XInput, Switch e Android), abrir **Controles → Diagnóstico**, testar reconexão após hibernação, vibração e o assistente **Mapear controle**.
+   - **Tela, Áudio, Preferências e Multiplayer:** filtros/proporção/paleta GB, telas do DS (Vertical/Horizontal/Uma tela/Inverter), captura PNG e gravação WAV/AVI, Modo desempenho + HUD `FPS · % · ms`, temas por console, Cabo Link local e Netplay TCP.
+
+**Commit sugerido:** `feat(android): implementa paridade completa de recursos com desktop no app Android`
+
+## Correção de vídeo do DS (*Metroid Prime Hunters*) e desempenho de DS/N64 (2ª rodada) · verificado em benchmark
 
 Após testar e descartar um protótipo de JIT por classes ocultas (`defineHiddenClass`) — que mostrou
 regressão em testes A/B em jogos reais devido a verificação de classes, despacho megamórfico e
-barreiras de escrita frente ao interpretador compilado pelo HotSpot C2 — aplicamos otimizações
-diretamente nos gargalos reais revelados pelos perfis JFR de *New Super Mario Bros.*, *Metroid Prime
-Hunters* e *Zelda: Ocarina of Time* (detalhes completos em [DESEMPENHO.md](DESEMPENHO.md#4-rodada-2--avaliação-de-jit-em-bytecode-jvm-e-otimizações-guiadas-por-jfr-em-jogos-reais)):
+barreiras de escrita frente ao interpretador compilado pelo HotSpot C2 — corrigimos três falhas de
+hardware DS que bloqueavam o vídeo de *Metroid Prime Hunters* e otimizamos os gargalos reais
+apontados pelo JFR em *New Super Mario Bros.*, *Metroid Prime Hunters* e *Zelda: Ocarina of Time*
+(detalhes completos em [DESEMPENHO.md](DESEMPENHO.md#4-rodada-2--avaliação-de-jit-em-bytecode-jvm-e-otimizações-guiadas-por-jfr-em-jogos-reais)):
 
-- **Nintendo DS (`Arm9Cache`, `ArmCpu`, `DsVideo`):**
-  - Cache MRU de 1 entrada (`lastBase`/`lastLineOffset`) e leituras diretas `read32`/`read16` via
-    `VarHandle` em `Arm9Cache`; busca direta em `ArmCpu.step()` e `runSlice()`; saída rápida para
-    páginas VRAM não mapeadas em `DsVideo.mapped()`.
+- **Nintendo DS — correções de vídeo e cartucho (verificadas visualmente em *Metroid Prime Hunters* até o quadro 3000):**
+  - **DMA repetitivo do slot de cartucho (`DsMemory.drainCardDma`):** drena todo o bloco de 512 bytes
+    quando o jogo usa DMA modo 5 (ARM9) / modo 2 (ARM7) com `Repeat=1` e contagem de 1 palavra por
+    disparo, disparando a IRQ 19 ao final (e também em comandos de 0 bytes com `AUXSPICNT` bit 14).
+    Destravou o congelamento em tela preta logo após o aviso da ESRB em *Metroid Prime Hunters*.
+  - **Sprites bitmap 2D (`DsVideo.drawSprites`):** implementa o mapeamento 2D (`DISPCNT` bit 6 = 0,
+    largura 128 px ou 256 px via bit 5), eliminando as faixas horizontais na tela inferior durante a
+    cutscene Actimagine.
+  - **Captura de tela (`DISPCAPCNT` / `0x04000064`), composição no VBlank e `SWAP_BUFFERS` adiado:**
+    renderiza os motores 2D/3D, executa `DISPCAPCNT` para VRAM LCDC e troca os buffers 3D (`0x50`)
+    no início do VBlank (linha 192), antes que as rotinas de VBlank alterem `POWCNT1`/VRAM para o
+    próximo quadro. Restaurada a renderização 3D correta nas duas telas (tela de título *Touch to
+    Start* e menu *Select a Game Mode* verificados por captura de quadro). Versão do snapshot DS
+    atualizada para `STATE_VERSION = 2` preservando o quadro renderizado no VBlank.
+- **Nintendo DS — otimizações JFR (`Arm9Cache`, `ArmCpu`, `NdsConsole`, `DsVideo`, `DsGeometry`):**
+  - Cache MRU de 1 entrada (`read32`/`read16`/`write`) em `Arm9Cache`; execução em fatias
+    (`ArmCpu.runSlice`) ativa também com timers ligados e absorvendo stalls de I/D-cache internamente;
+    rasterizador 3D `DsGeometry.triangle()` com intervalo horizontal exato por scanline, passo
+    incremental `z`/`s`/`t`/`1/w` e `modulate()` sem divisões; acesso direto à página de VRAM em
+    `DsVideo.drawText()`/`drawSprites()`/`drawAffine()` e `spriteMask` por prioridade.
   - ***New Super Mario Bros. (USA)* (1.200 quadros):** subiu de **70,48 FPS** (Bloco 10: 43 FPS) para
-    **86,33 FPS (+22,5%)**, com os blocos 1–9 acima de 60 FPS (`124 · 126 · 139 · 137 · 99 · 78 · 78 ·
-    70 · 63 FPS`) e Bloco 10 em **51,60 FPS** (`CPU 8,81 ms/q`, `Vídeo 2,47 ms/q`).
-  - ***Metroid Prime - Hunters (USA, Rev 1)* (1.200 quadros):** **419,23 FPS** (`CPU 1,99 ms/q`,
-    `Vídeo 0,33 ms/q`).
-- **Nintendo 64 (`Rsp`, `Rdp`, `N64Video`):**
+    **99,49 FPS (+41,2%)**, com os blocos 1–9 entre **72 e 173 FPS** e Bloco 10 em **58,75 FPS**
+    (`CPU 7,79 ms/q`, `Vídeo 1,95 ms/q`, `Áudio 0,30 ms/q`).
+  - ***Metroid Prime - Hunters (USA, Rev 1)* (1.200 quadros, 3D real):** subiu de **124,37 FPS**
+    (pós-fix de vídeo) para **176,20 FPS (+41,7%)**, com todos os 10 blocos entre **114 e 506 FPS**
+    (blocos 3D 4–10 entre 148 e 174 FPS; `CPU 5,08 ms/q`, `Vídeo 0,41 ms/q`, `Áudio 0,18 ms/q`).
+- **Nintendo 64 — otimizações JFR (`Rsp`, `Rdp`, `N64Video`):**
   - Unificação de `Rsp.runCounted()` com `Rsp.run()` (`runInternal`) e inline dos opcodes escalares
-    quentes (`LW`/`SW`/`LH`/`LHU`/`SH`/`LUI`/`ANDI`/`ORI`/`XORI`/`J`/`JAL`/`JR`/`BLEZ`/`BGTZ`/R-type),
-    reduzindo `Rsp.step()` de 12,59% para 0,40% no JFR do Zelda.
-  - **Early Z-test** em `Rdp.triangle()` antes da divisão de perspectiva e amostragem de textura,
-    preenchimento 64 bits (`BE_LONG`) em `Rdp.fill()`, desenrolamento RGB em `CombineCycle.apply()` e
-    alpha blending 16 bits com LUT `EXPAND_5` em `Rdp.pixel()`.
-  - Pré-cálculo das colunas `colSx`/`colSub` por quadro em `N64Video.copyArgbTo()` (sem alocações por
-    quadro), reduzindo o tempo de vídeo no Zelda de **0,60 ms/q para 0,25 ms/q**.
+    quentes (`Rsp.step()` caiu de 12,59% para 0,40% no JFR do Zelda); **early Z-test** em
+    `Rdp.triangle()`, preenchimento 64 bits em `Rdp.fill()`, desenrolamento RGB + LUT `EXPAND_5` em
+    `Rdp.pixel()`/`CombineCycle` e pré-cálculo de colunas `colSx`/`colSub` em `N64Video.copyArgbTo()`.
   - ***Zelda: Ocarina of Time (USA, Rev 2)* (1.200 quadros):** subiu de **50,31 FPS** (Bloco 10: 42
-    FPS) para **77,27 FPS (+53,6% / 1,54×)**, com **todos os 10 blocos acima de 64,9 FPS**
-    (`294 · 87 · 87 · 71 · 71 · 67 · 67 · 69 · 66 · 65 FPS`), checksum (`0x97b65c00`) e estado da CPU
+    FPS) para **78,75 FPS (+56,5% / 1,57×)**, com **todos os 10 blocos acima de 65,5 FPS**
+    (`289 · 90 · 87 · 72 · 72 · 69 · 71 · 71 · 66 · 66 FPS`), checksum (`0x97b65c00`) e estado da CPU
     (`0x5cf6b5c1afdd81f7`) 100% idênticos bit a bit.
 
 **Verificação e itens não verificados:**
 
-- **Verificado:** `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **129 testes** (0
-  falhas, 0 erros, 0 ignorados); compilação `--release 17` dos fontes compartilhados com o Android
-  (`core`, `nds`, `n64`, `Preview`, `AndroidGamepadMapper`) passou sem erros; benchmarks `--benchmark`
-  de 1.200 quadros validados no Linux x86-64 (OpenJDK 27.0.1.0.3) nas três ROMs reais do usuário
-  (externas ao repositório) e nas duas ROMs sintéticas (`ds_stress.nds` 44,63 FPS, `n64_stress.z64`
-  57,72 FPS, hashes idênticos).
-- **Não verificado:** jogabilidade interativa na janela desktop Swing, Windows, e build Gradle/APK +
-  execução em aparelho Android real (sem Android SDK neste ambiente).
+- **Verificado:** `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **132 testes** (0
+  falhas, 0 erros, 0 ignorados), incluindo 3 novos testes em `DsHardwareTest` cobrindo DMA repetitivo
+  de cartucho + IRQ 19, sprites bitmap 2D de 256 px e captura de tela `DISPCAPCNT` no VBlank;
+  compilação `--release 17` dos fontes compartilhados com o Android (`core`, `nds`, `n64`, `Preview`,
+  `AndroidGamepadMapper`) passou sem erros; benchmarks `--benchmark` de 1.200 quadros e capturas
+  visuais de *Metroid Prime Hunters* validados no Linux x86-64 (OpenJDK 27.0.1.0.3) nas três ROMs
+  reais do usuário (externas ao repositório).
+- **Não verificado:** jogabilidade interativa na janela desktop Swing (incluindo gameplay 3D dentro
+  das fases de *Metroid Prime Hunters*), Windows, e build Gradle/APK + execução em aparelho Android
+  real (sem Android SDK neste ambiente).
 
 ### Como validar esta rodada
 
-1. Abra a janela desktop com o novo JAR e teste *New Super Mario Bros.*, *Metroid Prime Hunters* e
-   *Zelda: Ocarina of Time* (incluindo menus, áudio, save states `F5`/`F7` e rewind `F9`):
+1. Abra a janela desktop com o novo JAR e teste *Metroid Prime Hunters* (cutscene, *Touch to Start*,
+   menu 3D nas duas telas e entrada em fase), *New Super Mario Bros.* e *Zelda: Ocarina of Time*
+   (incluindo menus, áudio, save states `F5`/`F7` e rewind `F9`):
    `java -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:+TieredCompilation -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
 
-**Commit sugerido:** `perf(ds,n64): otimiza Arm9Cache, DsVideo, RSP, early-Z/fill do RDP e scanout VI do N64`
+**Commit sugerido:** `fix(nds): corrige DMA de cartucho, bitmap OBJ 2D e DISPCAPCNT, e otimiza DS/N64 com JFR`
 
 ## Save states e rebobinagem (rewind) para Nintendo DS e Nintendo 64 · parcial
 

@@ -110,12 +110,16 @@ Seguindo a regra de manter apenas otimizações justificadas por medição real,
 de JIT de classes ocultas e suas barreiras de escrita**, e atacamos diretamente os gargalos apontados
 pelos perfis JFR dos jogos reais:
 
-- **DS (`Arm9Cache`, `ArmCpu`, `DsVideo`):**
-  - Cache MRU de 1 entrada (`lastBase`/`lastLineOffset`) e caminhos diretos `read32`/`read16` via
-    `VarHandle` em `Arm9Cache` (aproveitando buscas sequenciais na mesma linha de 32 bytes de I-cache).
-  - Busca direta no `codeCache` e `LE_INT`/`LE_SHORT` em `ArmCpu.step()` e `runSlice()`.
-  - Saída imediata em páginas VRAM sem banco mapeado (`if (pages[slot] == 0) return 0;`) em
-    `DsVideo.mapped()`, eliminando 4,2% de chamadas inúteis a `overlapping()`.
+- **DS (`Arm9Cache`, `ArmCpu`, `DsMemory`, `NdsConsole`, `DsVideo`, `DsGeometry`):**
+  - **Correções de hardware DS (que destravaram o vídeo completo em *Metroid Prime Hunters*):**
+    - Drenagem completa do DMA repetitivo do slot de cartucho (`drainCardDma` em `DsMemory`, modo 5 no ARM9 / modo 2 no ARM7 com `Repeat=1` e 1 palavra por disparo), disparando a IRQ 19 ao final do bloco de 512 bytes (e também em comandos de 0 bytes com `AUXSPICNT` bit 14 ativo). Sem isso, *Metroid Prime Hunters* travava em tela preta logo após o aviso da ESRB (`cardRemaining = 508` infinito, dando falso 419/1040 FPS ocioso).
+    - Mapeamento 2D de sprites bitmap (`DISPCNT` bit 6 = 0, largura 128 px ou 256 px conforme bit 5) em `DsVideo.drawSprites()`, eliminando faixas horizontais na tela inferior durante a cutscene Actimagine.
+    - Renderização sincronizada no início do VBlank (linha 192), captura de exibição (`DISPCAPCNT` / `0x04000064`) para VRAM LCDC e troca adiada de buffers 3D (`SWAP_BUFFERS` / `0x50`) em `DsVideo`/`DsGeometry`, corrigindo a alternância de 3D em duas telas (tela de título *Touch to Start* e menu *Select a Game Mode* verificados visualmente).
+  - **Otimizações guiadas por JFR:**
+    - Cache MRU de 1 entrada (`lastBase`/`lastLineOffset`) com leituras/escritas diretas via `VarHandle` (`read32`/`read16`/`write`) em `Arm9Cache` e busca direta em `ArmCpu.step()`/`runSlice()`.
+    - Execução em fatias (`ArmCpu.runSlice`) ativa **também com timers ligados** (até o próximo evento `clocksUntilEvent`), contabilizando stalls de I-cache e D-cache dentro da fatia em vez de quebrar para `step()` a cada miss — reduzindo `NdsConsole.runFrame()` de **10,31% para 1,84%** e `ArmCpu.step()` de **7,87% para 1,44%** no JFR do NSMB.
+    - Rasterizador 3D `DsGeometry.triangle()` com cálculo exato do intervalo horizontal `[dxMin, dxMax]` por scanline, passo incremental de `z`/`s`/`t`/`1/w`, hoisting de parâmetros de textura fora do laço e `modulate()` desenrolado sem divisões (`(n + (n >>> 8) + 1) >>> 8`), acelerando os blocos 3D do Metroid em **+40%**.
+    - Resolução direta de banco de VRAM por linha de tile em `DsVideo.drawText()`, caminho rápido em `drawSprites()`/`drawAffine()`, saída imediata em páginas VRAM vazias e máscara de prioridades de sprites (`spriteMask`).
 - **N64 (`Rsp`, `Rdp`, `N64Video`):**
   - Unificação de `Rsp.runCounted()` com `Rsp.run()` (`runInternal`) e inline dos opcodes escalares
     quentes de microcódigos F3DZEX/áudio (`LW`/`SW`/`LH`/`LHU`/`SH`/`LUI`/`ANDI`/`ORI`/`XORI`/`J`/
@@ -134,28 +138,30 @@ pelos perfis JFR dos jogos reais:
 
 *(ROMs e BIOS externos ao repositório, executados da pasta de testes do usuário.)*
 
-| Console e ROM | Linha de base anterior (17/12) | Rodada 2 final (19/12) | Ganho | Blocos de 120 quadros (Rodada 2) | Tempo CPU / Vídeo / Áudio |
+| Console e ROM | Linha de base anterior (17/12) | Pós-fix / Rodada 2 final (20/12) | Ganho | Blocos de 120 quadros (final) | Tempo CPU / Vídeo / Áudio |
 | --- | ---: | ---: | ---: | --- | --- |
-| **DS · New Super Mario Bros. (USA)** | 70,48 FPS (Bloco 10: 43) | **86,33 FPS** (Bloco 10: **51,60**) | **+22,5%** | `124 · 126 · 139 · 137 · 99 · 78 · 78 · 70 · 63 · 52` | 8,81 / 2,47 / 0,30 ms/q |
-| **DS · Metroid Prime - Hunters (USA, Rev 1)** | — | **419,23 FPS** | — | `86 · 316 · 445 · 1015 · 1031 · 1038 · 1046 · 1037 · 1039 · 1024` | 1,99 / 0,33 / 0,06 ms/q |
-| **N64 · Zelda: Ocarina of Time (USA, Rev 2)** | 50,31 FPS (Bloco 10: 42) | **77,27 FPS** (Bloco 10: **64,93**) | **+53,6% (1,54×)** | `294 · 87 · 87 · 71 · 71 · 67 · 67 · 69 · 66 · 65` | 12,66 / 0,25 / 0,02 ms/q |
+| **DS · New Super Mario Bros. (USA)** | 70,48 FPS (Bloco 10: 43) | **99,49 FPS** (Bloco 10: **58,75**) | **+41,2%** | `151 · 134 · 173 · 170 · 117 · 85 · 88 · 82 · 72 · 59` | 7,79 / 1,95 / 0,30 ms/q |
+| **DS · Metroid Prime - Hunters (USA, Rev 1)** | 124,37 FPS* (pós-fix de vídeo) | **176,20 FPS** (3D real nas duas telas) | **+41,7%** | `114 · 422 · 506 · 163 · 174 · 157 · 167 · 166 · 152 · 148` | 5,08 / 0,41 / 0,18 ms/q |
+| **N64 · Zelda: Ocarina of Time (USA, Rev 2)** | 50,31 FPS (Bloco 10: 42) | **78,75 FPS** (Bloco 10: **65,50**) | **+56,5% (1,57×)** | `289 · 90 · 87 · 72 · 72 · 69 · 71 · 71 · 66 · 66` | 12,38 / 0,29 / 0,02 ms/q |
 
-- **Precisão verificada no Zelda:** checksum dos quadros (`0x97b65c00`) e estado final da CPU
-  (`0x5cf6b5c1afdd81f7`) permaneceram **100% idênticos bit a bit** em todas as variantes testadas;
-  todos os 10 blocos ficaram **acima de 64,9 FPS** (acima da cadência nativa de 59,94 Hz).
-- **ROMs sintéticas de carga contínua (240 quadros):** `ds_stress.nds` subiu de **22,19** (base
-  inicial) → **43,00** (R1) → **44,63 FPS** (R2, hashes `0x64b17e76` / `0x2b7e91b6c72668f1`
-  idênticos); `n64_stress.z64` subiu de **37,91** (base inicial) → **55,42** (R1) → **57,72 FPS**
-  (R2, hashes `0x012a5084` / `0x20df5af61a16be40` idênticos).
+*\*Antes da correção do DMA repetitivo de cartucho, Metroid travava em tela preta ociosa (falso 419 FPS). Com o vídeo real restaurado (logos 3D, cutscene Actimagine e menu 3D em duas telas), a linha de base pós-fix era 124,37 FPS e subiu para **176,20 FPS** com todos os blocos 3D entre 148 e 174 FPS.*
+
+- **Precisão verificada:** no Zelda, checksum dos quadros (`0x97b65c00`) e estado final da CPU
+  (`0x5cf6b5c1afdd81f7`) permaneceram **100% idênticos bit a bit**, com **todos os 10 blocos acima
+  de 65,5 FPS** (acima da cadência nativa de 59,94 Hz). No Metroid, o estado final da CPU
+  (`0x404c37136cf247df`) e a saída visual até o quadro 3000 (cutscene FMV, *Touch to Start* e menu
+  *Select a Game Mode* em 3D nas duas telas) foram verificados quadro a quadro.
 
 ### Gargalos restantes após a Rodada 2
 
-- **DS:** em *New Super Mario Bros.*, os blocos 1–9 já ficam acima de 60 FPS (63–139 FPS), e o bloco
-  10 (cena mais carregada) subiu de 43 para 51,60 FPS (`CPU 8,81 ms/q`, `Vídeo 2,47 ms/q`). Os
-  próximos ganhos dependem de otimizar `ArmCpu.executeArm` / `ArmCpu.step` e `DsVideo` 2D/3D (ex.:
-  renderização 3D por faixas ou paralelismo entre `DsVideo` e emulação).
+- **DS:** em *Metroid Prime Hunters* (3D), todos os blocos já ficam entre **114 e 506 FPS** (média
+  **176,20 FPS**). Em *New Super Mario Bros.*, os blocos 1–9 ficam entre **72 e 173 FPS** (média
+  **99,49 FPS**) e o bloco 10 (mais pesado) chegou a **58,75 FPS** (`CPU 7,79 ms/q`, `Vídeo 1,95
+  ms/q`). Os maiores custos restantes são `ArmCpu.runSlice`/`executeArm`/`transfer` (~39,5%) e
+  `DsVideo` 2D (~17%); paralelizar os motores 2D A/B ou renderizar 2D por faixas fica como próxima
+  frente se necessário.
 - **N64:** em *Zelda: Ocarina of Time*, todos os 10 blocos do trecho medido já superam 60 FPS
-  (64,9–294,5 FPS, média 77,27 FPS). Os maiores custos restantes ficam em `MipsCpu` (~21%),
+  (65,5–289,1 FPS, média **78,75 FPS**). Os maiores custos restantes ficam em `MipsCpu` (~21%),
   aritmética vetorial 8 pistas em `RspVectors` (~18%) e rasterização RDP em `Rdp.pixel` /
   `RdpTextures` (~16%) — que poderão ser acelerados futuramente com HLE opcional de microcódigos ou
   rasterizador RDP multithread/OpenGL se cenas ainda mais pesadas precisarem de folga adicional.

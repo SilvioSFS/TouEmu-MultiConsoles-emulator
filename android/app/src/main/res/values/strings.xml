@@ -1,9 +1,10 @@
 <resources>
     <string name="app_name">TouEmu</string>
-    <string name="open_rom">Abrir ROM</string>
-    <string name="consoles">GBA · GB/GBC · NES\nDS · N64 (experimental)</string>
-    <string name="ds_title">DS experimental · direto\n%1$s</string>
-    <string name="n64_title">N64 experimental · HLE\n%1$s</string>
+    <string name="open_rom">Abrir</string>
+    <string name="menu">Menu</string>
+    <string name="consoles">GBA · GB/GBC · NES\nDS · N64</string>
+    <string name="ds_title">DS · %1$s</string>
+    <string name="n64_title">N64 · %1$s</string>
     <string name="about">Sobre</string>
     <string name="audio_unavailable">%1$s · Áudio indisponível</string>
     <string name="save_failed">Falha ao gravar o save: %1$s</string>

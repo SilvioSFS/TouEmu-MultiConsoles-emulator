@@ -122,9 +122,10 @@ final class Benchmark {
             }
             long t3 = System.nanoTime();
             long internalAudio = takeInternalAudioNanos(console);
+            long internalVideo = takeInternalVideoNanos(console);
             long runNanos = t1 - t0;
-            cpuComponentNanos += Math.max(0L, runNanos - internalAudio);
-            videoComponentNanos += t2 - t1;
+            cpuComponentNanos += Math.max(0L, runNanos - internalAudio - internalVideo);
+            videoComponentNanos += internalVideo + (t2 - t1);
             audioComponentNanos += internalAudio + (t3 - t2);
             inBlock++;
             if (inBlock == BLOCK_FRAMES || frameNumber == measuredFrames) {
@@ -176,6 +177,11 @@ final class Benchmark {
     private static long takeInternalAudioNanos(Console console) {
         if (console instanceof NdsConsole ds) return ds.takeAudioAdvanceNanos();
         if (console instanceof N64Console n64) return n64.takeAudioAdvanceNanos();
+        return 0L;
+    }
+
+    private static long takeInternalVideoNanos(Console console) {
+        if (console instanceof NdsConsole ds) return ds.takeVideoRenderNanos();
         return 0L;
     }
 

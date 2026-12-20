@@ -85,9 +85,13 @@ final class Arm9Cache {
     }
 
     boolean write(int address, int size, int value, boolean writeBack) {
-        int line = find(address);
+        int base = address & ~31;
+        int line = base == lastBase ? lastLineOffset >>> 5 : find(address);
         if (line < 0) return false; // A write miss bypasses the cache.
-        DsMemory.put(lines, line * 32 + (address & 31), size, value);
+        int off = (line << 5) + (address & 31);
+        if (size == 4) DsMemory.LE_INT.set(lines, off, value);
+        else if (size == 2) DsMemory.LE_SHORT.set(lines, off, (short) value);
+        else lines[off] = (byte) value;
         dirty[line] |= writeBack;
         return writeBack;
     }

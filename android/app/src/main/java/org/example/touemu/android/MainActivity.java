@@ -4,14 +4,18 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.graphics.Color;
+import android.hardware.BatteryState;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.util.SparseIntArray;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowInsets;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -24,20 +28,36 @@ import java.util.List;
 
 public final class MainActivity extends Activity implements InputManager.InputDeviceListener, GameSession.Listener {
     private static final int OPEN_ROM = 1;
+    private static final int OPEN_LINK_ROM = 2;
+    private static final int OPEN_BIOS = 3;
+
     private final SparseIntArray keys = new SparseIntArray();
     private final SparseIntArray axes = new SparseIntArray();
+    private final Preview.Point[] physicalSticks = {
+            Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER
+    };
     private int touch;
     private int accessible;
+
+    private LinearLayout root;
+    private LinearLayout toolbar;
     private GameSession game;
     private GameSurface surface;
     private LinearLayout controls;
     private ConsoleType type;
     private VirtualStick analog;
-    private Preview.Point physicalStick = Preview.Point.CENTER;
-    private int stickDevice = -1;
     private InputManager inputManager;
-    private android.widget.Button open;
+    private AndroidGamepadRegistry pads;
+    private AndroidDialogs dialogs;
+    private ConsoleType pendingBiosType;
+
+    private android.widget.Button openBtn;
+    private android.widget.Button menuBtn;
+    private android.widget.Button pauseBtn;
+    private android.widget.Button ffBtn;
+    private android.widget.Button rewindBtn;
     private TextView status;
+
     private boolean closing;
     private boolean choosingEntry;
     private boolean active;
@@ -45,52 +65,155 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        var root = new LinearLayout(this);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(30, 28, 42));
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });
 
-        var toolbar = new LinearLayout(this);
+        toolbar = new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        open = new android.widget.Button(this);
-        open.setText(R.string.open_rom);
-        open.setOnClickListener(view -> {
-            var picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            picker.addCategory(Intent.CATEGORY_OPENABLE);
-            picker.setType("*/*");
-            startActivityForResult(picker, OPEN_ROM);
+        toolbar.setPadding(dp(4), dp(2), dp(4), dp(2));
+
+        openBtn = compactButton(R.string.open_rom);
+        openBtn.setOnClickListener(v -> launchRomPicker());
+        toolbar.addView(openBtn);
+
+        menuBtn = compactButton(R.string.menu);
+        menuBtn.setOnClickListener(v -> dialogs.showMainMenu());
+        toolbar.addView(menuBtn);
+
+        pauseBtn = compactButtonText("⏸");
+        pauseBtn.setContentDescription("Pausar ou continuar");
+        pauseBtn.setOnClickListener(v -> {
+            if (game != null && game.hasConsole()) game.setPaused(!game.isPaused());
         });
-        toolbar.addView(open);
+        toolbar.addView(pauseBtn);
+
+        ffBtn = compactButtonText("⏩");
+        ffBtn.setContentDescription("Avanço rápido");
+        ffBtn.setOnClickListener(v -> {
+            if (game != null && game.hasConsole()) game.toggleFastForward();
+        });
+        toolbar.addView(ffBtn);
+
+        rewindBtn = compactButtonText("⏪");
+        rewindBtn.setContentDescription("Rebobinar (segure)");
+        rewindBtn.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                v.setPressed(true);
+                if (game != null) game.setRewinding(true);
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                v.setPressed(false);
+                if (game != null) game.setRewinding(false);
+                if (action == MotionEvent.ACTION_UP) v.performClick();
+                return true;
+            }
+            return false;
+        });
+        toolbar.addView(rewindBtn);
+
         status = new TextView(this);
         status.setText(R.string.consoles);
-        status.setTextColor(Color.WHITE);
         status.setMaxLines(2);
-        toolbar.addView(status, new LinearLayout.LayoutParams(0, dp(48), 1));
+        status.setTextSize(12);
+        status.setPadding(dp(6), 0, dp(4), 0);
         status.setGravity(Gravity.CENTER_VERTICAL);
-        var about = new android.widget.Button(this);
-        about.setText(R.string.about);
-        about.setOnClickListener(view -> new AlertDialog.Builder(this).setTitle("TouEmu")
-                .setMessage("TouEmu e binjnes usam licença MIT. mGBA 0.10.5 usa MPL 2.0.\n\n"
-                        + "Fontes do mGBA: https://github.com/mgba-emu/mgba/tree/0.10.5\n"
-                        + "Fontes do binjnes: https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd")
-                .setPositiveButton("Fechar", null).show());
-        toolbar.addView(about);
+        toolbar.addView(status, new LinearLayout.LayoutParams(0, dp(44), 1));
+
         root.addView(toolbar);
 
         surface = new GameSurface(this);
         root.addView(surface, new LinearLayout.LayoutParams(-1, 0, 1));
         controls = new LinearLayout(this);
         root.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+
+        pads = new AndroidGamepadRegistry(getFilesDir().toPath().resolve("gamepads.properties"));
+        game = new GameSession(surface, getContentResolver(), getCacheDir().toPath(), getFilesDir().toPath(), this);
+        dialogs = new AndroidDialogs(this, game, pads);
+
         configureControls();
+        applyTheme();
+        refreshUiLabels();
         setContentView(root);
 
         inputManager = getSystemService(InputManager.class);
         inputManager.registerInputDeviceListener(this, null);
-        game = new GameSession(surface, getContentResolver(), getCacheDir().toPath(), getFilesDir().toPath(), this);
+        refreshConnectedGamepads();
+        applyTouchOverlayPreferences();
+    }
+
+    private android.widget.Button compactButton(int resId) {
+        return compactButtonText(getString(resId));
+    }
+
+    private android.widget.Button compactButtonText(String label) {
+        var btn = new android.widget.Button(this);
+        btn.setText(label);
+        btn.setAllCaps(false);
+        btn.setMinWidth(0);
+        btn.setMinimumWidth(0);
+        btn.setPadding(dp(8), dp(2), dp(8), dp(2));
+        btn.setTextSize(13);
+        return btn;
+    }
+
+    void launchRomPicker() {
+        var picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        picker.setType("*/*");
+        startActivityForResult(picker, OPEN_ROM);
+    }
+
+    void launchLinkRomPicker() {
+        var picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("*/*");
+        startActivityForResult(picker, OPEN_LINK_ROM);
+    }
+
+    void launchBiosPicker(ConsoleType targetType) {
+        pendingBiosType = targetType;
+        var picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("*/*");
+        startActivityForResult(picker, OPEN_BIOS);
+    }
+
+    void applyTheme() {
+        AndroidTheme.Palette palette = AndroidTheme.resolve(type, game == null ? null : game.settings);
+        root.setBackgroundColor(palette.desk());
+        toolbar.setBackgroundColor(palette.shell());
+        controls.setBackgroundColor(palette.panel());
+        status.setTextColor(palette.ink());
+        surface.setThemeColors(palette.desk(), palette.accent());
+    }
+
+    void refreshUiLabels() {
+        openBtn.setText(AndroidText.text("Abrir ROM").equals("Open ROM") ? "Open" : "Abrir");
+        menuBtn.setText(AndroidText.text("Menu"));
+        updateToolbarStates();
+    }
+
+    void applyTouchOverlayPreferences() {
+        if (game == null) return;
+        boolean hide = game.settings.flag("controls.hideTouchWithGamepad", false) && pads.hasConnectedGamepad();
+        controls.setVisibility(hide ? View.GONE : View.VISIBLE);
+        int opacity = game.settings.number("controls.touchOpacity", 100, 20, 100);
+        controls.setAlpha(opacity / 100f);
+    }
+
+    private void updateToolbarStates() {
+        if (game == null) return;
+        pauseBtn.setText(game.isPaused() ? "▶" : "⏸");
+        ffBtn.setAlpha(game.currentSpeed().isFast() ? 1.0f : 0.72f);
+        rewindBtn.setEnabled(game.supportsSnapshots());
     }
 
     private void configureControls() {
@@ -102,7 +225,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         analog = null;
         if (type == ConsoleType.N64) {
             analog = new VirtualStick(this);
-            analog.setOnChange(this::publishStick);
+            analog.setOnChange(this::publishSticks);
             controls.addView(analog, new LinearLayout.LayoutParams(dp(96), dp(144)));
             buttons.addView(row(new String[]{"L", "▲", "R", "Start", "Z"},
                     Button.L, Button.UP, Button.R, Button.START, Button.Z));
@@ -122,6 +245,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                     Button.LEFT, Button.DOWN, Button.RIGHT, Button.B, Button.A));
         }
         controls.addView(buttons, new LinearLayout.LayoutParams(0, -2, 1));
+        applyTouchOverlayPreferences();
     }
 
     private LinearLayout row(String[] names, Button... actions) {
@@ -202,6 +326,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     protected void onResume() {
         super.onResume();
         active = true;
+        refreshConnectedGamepads();
         updatePlaying();
     }
 
@@ -222,7 +347,9 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     private void updatePlaying() {
-        game.playing(active && hasWindowFocus() && !choosingEntry);
+        boolean pauseOnBlur = game == null || game.settings.flag("pauseOnBlur", true);
+        boolean focusedOk = !pauseOnBlur || hasWindowFocus();
+        game.playing(active && focusedOk && !choosingEntry);
     }
 
     @Override
@@ -237,22 +364,35 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     @Override
     protected void onActivityResult(int requestCode, int result, Intent data) {
         super.onActivityResult(requestCode, result, data);
-        if (requestCode == OPEN_ROM && result == RESULT_OK && data != null && data.getData() != null) {
-            open.setEnabled(false);
-            game.open(data.getData());
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        var uri = data.getData();
+        if (requestCode == OPEN_ROM) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException ignored) { }
+            openBtn.setEnabled(false);
+            game.open(uri);
+        } else if (requestCode == OPEN_LINK_ROM) {
+            game.openLink(uri);
+        } else if (requestCode == OPEN_BIOS && pendingBiosType != null) {
+            game.importBios(pendingBiosType, uri);
+            pendingBiosType = null;
         }
     }
 
+    // --- GameSession.Listener callbacks ---
+
     @Override
-    public void chooseEntry(List<String> entries) {
+    public void chooseEntry(List<String> entries, boolean forLink) {
         runOnUiThread(() -> {
             if (closing) return;
             choosingEntry = true;
             updatePlaying();
-            var dialog = new AlertDialog.Builder(this).setTitle("Escolher ROM do ZIP")
+            var dialog = new AlertDialog.Builder(this)
+                    .setTitle(forLink ? "Escolher 2ª ROM do ZIP" : "Escolher ROM do ZIP")
                     .setItems(entries.toArray(String[]::new), (window, position) ->
                             game.selectEntry(entries.get(position)))
-                    .setNegativeButton("Cancelar", (window, which) -> cancelArchive())
+                    .setNegativeButton(AndroidText.text("Cancelar"), (window, which) -> cancelArchive())
                     .setOnCancelListener(window -> cancelArchive())
                     .create();
             dialog.setOnDismissListener(window -> {
@@ -266,24 +406,25 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private void cancelArchive() {
         if (!closing) {
             game.selectEntry(null);
-            open.setEnabled(true);
+            openBtn.setEnabled(true);
         }
     }
 
     @Override
-    public void opened(String title, ConsoleType console) {
+    public void opened(String title, ConsoleType console, boolean linked) {
         runOnUiThread(() -> {
             if (closing) return;
             clearInputs();
             type = console;
             configureControls();
-            open.setEnabled(true);
-            status.setTextSize(type.experimental() ? 12 : 14);
-            status.setText(switch (type) {
+            applyTheme();
+            openBtn.setEnabled(true);
+            status.setText((linked ? "[Link] " : "") + switch (type) {
                 case NDS -> getString(R.string.ds_title, title);
                 case N64 -> getString(R.string.n64_title, title);
                 default -> title;
             });
+            updateToolbarStates();
         });
     }
 
@@ -291,9 +432,16 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     public void failed(String error) {
         runOnUiThread(() -> {
             if (closing) return;
-            open.setEnabled(true);
+            openBtn.setEnabled(true);
             new AlertDialog.Builder(this).setTitle("Falha na emulação")
-                    .setMessage(error).setPositiveButton("Fechar", null).show();
+                    .setMessage(error).setPositiveButton(AndroidText.text("Fechar"), null).show();
+        });
+    }
+
+    @Override
+    public void notice(String message) {
+        runOnUiThread(() -> {
+            if (!closing) Toast.makeText(getApplicationContext(), message, Toast.LENGTH_SHORT).show();
         });
     }
 
@@ -311,35 +459,103 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     @Override
+    public void stateChanged() {
+        runOnUiThread(() -> {
+            if (!closing) updateToolbarStates();
+        });
+    }
+
+    @Override
+    public void rumbleChanged(boolean activeRumble) {
+        int intensity = game == null ? 100 : game.settings.number("controls.vibrationIntensity", 100, 0, 100);
+        if (intensity <= 0) return;
+        int amplitude = Math.max(1, Math.min(255, Math.round(255f * intensity / 100f)));
+        boolean vibratedController = false;
+        for (AndroidGamepadRegistry.DeviceInfo info : pads.connectedDevices()) {
+            if (info.player != 1) continue;
+            InputDevice device = InputDevice.getDevice(info.deviceId);
+            if (device != null) {
+                VibratorManager vm = device.getVibratorManager();
+                Vibrator vib = vm == null ? null : vm.getDefaultVibrator();
+                if (vib != null && vib.hasVibrator()) {
+                    if (activeRumble) {
+                        vib.vibrate(VibrationEffect.createOneShot(180, amplitude));
+                    } else {
+                        vib.cancel();
+                    }
+                    vibratedController = true;
+                }
+            }
+        }
+        if (!vibratedController) {
+            VibratorManager sysVm = getSystemService(VibratorManager.class);
+            Vibrator vib = sysVm == null ? null : sysVm.getDefaultVibrator();
+            if (vib != null && vib.hasVibrator()) {
+                if (activeRumble) vib.vibrate(VibrationEffect.createOneShot(120, amplitude));
+                else vib.cancel();
+            }
+        }
+    }
+
+    // --- Gamepad Discovery, Hot-Plug, KeyEvent & MotionEvent ---
+
+    void refreshConnectedGamepads() {
+        if (inputManager == null) return;
+        for (int id : inputManager.getInputDeviceIds()) {
+            registerIfGamepad(id, false);
+        }
+        applyTouchOverlayPreferences();
+    }
+
+    private void registerIfGamepad(int deviceId, boolean allowAutoWizard) {
+        InputDevice device = InputDevice.getDevice(deviceId);
+        if (device == null || device.isVirtual()) return;
+        int sources = device.getSources();
+        boolean isPad = (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+        if (!isPad) return;
+        int battery = readBatteryPercent(device);
+        String conn = device.isExternal() ? "Externo (Bluetooth/USB)" : "Integrado";
+        AndroidGamepadRegistry.DeviceInfo info = pads.register(
+                deviceId, device.getDescriptor(), device.getName(),
+                device.getVendorId(), device.getProductId(), conn, battery);
+        if (allowAutoWizard && pads.needsAutoWizard(info) && !closing && active) {
+            runOnUiThread(() -> {
+                if (!closing) {
+                    Toast.makeText(getApplicationContext(),
+                            "Controle genérico detectado (" + info.name + "). Abrindo assistente de mapeamento…",
+                            Toast.LENGTH_SHORT).show();
+                    dialogs.showMappingWizardDialog(info);
+                }
+            });
+        }
+    }
+
+    private static int readBatteryPercent(InputDevice device) {
+        BatteryState state = device.getBatteryState();
+        if (state == null || !state.isPresent()) return -1;
+        float cap = state.getCapacity();
+        if (Float.isNaN(cap) || cap < 0f) return -1;
+        return Math.max(0, Math.min(100, Math.round(cap * 100f)));
+    }
+
+    @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        Button mapped = switch (event.getKeyCode()) {
-            case KeyEvent.KEYCODE_DPAD_UP -> Button.UP;
-            case KeyEvent.KEYCODE_DPAD_DOWN -> Button.DOWN;
-            case KeyEvent.KEYCODE_DPAD_LEFT -> Button.LEFT;
-            case KeyEvent.KEYCODE_DPAD_RIGHT -> Button.RIGHT;
-            case KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_1 -> Button.A;
-            case KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_2 -> Button.B;
-            case KeyEvent.KEYCODE_BUTTON_X -> type == ConsoleType.NDS ? Button.X : null;
-            case KeyEvent.KEYCODE_BUTTON_Y -> type == ConsoleType.NDS ? Button.Y : null;
-            case KeyEvent.KEYCODE_BUTTON_L2 -> type == ConsoleType.N64 ? Button.Z : Button.L;
-            case KeyEvent.KEYCODE_BUTTON_R2 -> Button.R;
-            case KeyEvent.KEYCODE_BUTTON_Z -> type == ConsoleType.N64 ? Button.Z : null;
-            case KeyEvent.KEYCODE_BUTTON_L1 -> Button.L;
-            case KeyEvent.KEYCODE_BUTTON_R1 -> Button.R;
-            case KeyEvent.KEYCODE_BUTTON_START -> Button.START;
-            case KeyEvent.KEYCODE_BUTTON_SELECT -> Button.SELECT;
-            default -> null;
-        };
-        if (!choosingEntry && mapped != null && game != null
-                && (event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_DPAD)
-                || event.isFromSource(InputDevice.SOURCE_JOYSTICK))) {
+        boolean fromPad = event.isFromSource(InputDevice.SOURCE_GAMEPAD)
+                || event.isFromSource(InputDevice.SOURCE_DPAD)
+                || event.isFromSource(InputDevice.SOURCE_JOYSTICK);
+        if (!choosingEntry && fromPad && game != null) {
             int id = event.getDeviceId();
-            int mask = keys.get(id);
-            if (event.getAction() == KeyEvent.ACTION_DOWN) mask |= bit(mapped);
-            if (event.getAction() == KeyEvent.ACTION_UP) mask &= ~bit(mapped);
-            keys.put(id, mask);
-            publishButtons();
-            return true;
+            if (pads.byDeviceId(id) == null) registerIfGamepad(id, true);
+            Button mapped = pads.mapKey(id, type, event.getKeyCode());
+            if (mapped != null) {
+                int mask = keys.get(id);
+                if (event.getAction() == KeyEvent.ACTION_DOWN) mask |= bit(mapped);
+                if (event.getAction() == KeyEvent.ACTION_UP) mask &= ~bit(mapped);
+                keys.put(id, mask);
+                publishButtons();
+                return true;
+            }
         }
         return super.dispatchKeyEvent(event);
     }
@@ -348,28 +564,35 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     public boolean onGenericMotionEvent(MotionEvent event) {
         if (!choosingEntry && game != null && event.isFromSource(InputDevice.SOURCE_JOYSTICK)
                 && event.getAction() == MotionEvent.ACTION_MOVE) {
+            int id = event.getDeviceId();
+            if (pads.byDeviceId(id) == null) registerIfGamepad(id, true);
             InputDevice device = event.getDevice();
+            float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+            float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            float leftX = event.getAxisValue(MotionEvent.AXIS_X);
+            float leftY = event.getAxisValue(MotionEvent.AXIS_Y);
+            float rightX = axisOrFallback(event, device, MotionEvent.AXIS_Z, MotionEvent.AXIS_RX);
+            float rightY = axisOrFallback(event, device, MotionEvent.AXIS_RZ, MotionEvent.AXIS_RY);
             float leftTrigger = Math.max(
                     triggerAxis(event, device, MotionEvent.AXIS_LTRIGGER),
                     triggerAxis(event, device, MotionEvent.AXIS_BRAKE));
             float rightTrigger = Math.max(
                     triggerAxis(event, device, MotionEvent.AXIS_RTRIGGER),
                     triggerAxis(event, device, MotionEvent.AXIS_GAS));
-            float rightX = axisOrFallback(event, device, MotionEvent.AXIS_Z, MotionEvent.AXIS_RX);
-            float rightY = axisOrFallback(event, device, MotionEvent.AXIS_RZ, MotionEvent.AXIS_RY);
+            double dzL = game.settings.number("controls.deadZoneLeft", 20, 0, 50) / 100.0;
+            double dzR = game.settings.number("controls.deadZoneRight", 20, 0, 50) / 100.0;
+            float trig = game.settings.number("controls.triggerThreshold", 35, 10, 80) / 100f;
+
             AndroidGamepadMapper.MotionResult mapped = AndroidGamepadMapper.mapMotion(
-                    type,
-                    event.getAxisValue(MotionEvent.AXIS_HAT_X),
-                    event.getAxisValue(MotionEvent.AXIS_HAT_Y),
-                    event.getAxisValue(MotionEvent.AXIS_X),
-                    event.getAxisValue(MotionEvent.AXIS_Y),
-                    rightX, rightY, leftTrigger, rightTrigger);
+                    type, hatX, hatY, leftX, leftY, rightX, rightY, leftTrigger, rightTrigger, dzL, dzR, trig);
+            int playerIdx = Math.max(0, Math.min(3, pads.playerForDevice(id) - 1));
             if (type == ConsoleType.N64) {
-                stickDevice = event.getDeviceId();
-                physicalStick = mapped.stick();
-                publishStick();
+                physicalSticks[playerIdx] = mapped.stick();
+                publishSticks();
             }
-            axes.put(event.getDeviceId(), mapped.buttonMask());
+            axes.put(id, mapped.buttonMask());
+            pads.updateMotionDiagnostics(id, hatX, hatY, leftX, leftY, rightX, rightY,
+                    leftTrigger, rightTrigger, keys.get(id) | mapped.buttonMask());
             publishButtons();
             return true;
         }
@@ -381,9 +604,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             return AndroidGamepadMapper.normalizeTrigger(event.getAxisValue(axis), 0f, 1f);
         }
         InputDevice.MotionRange range = device.getMotionRange(axis, event.getSource());
-        if (range == null) {
-            return 0f;
-        }
+        if (range == null) return 0f;
         return AndroidGamepadMapper.normalizeTrigger(event.getAxisValue(axis), range.getMin(), range.getMax());
     }
 
@@ -401,14 +622,26 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     }
 
     private void publishButtons() {
-        int mask = touch | accessible;
-        for (int i = 0; i < keys.size(); i++) mask |= keys.valueAt(i);
-        for (int i = 0; i < axes.size(); i++) mask |= axes.valueAt(i);
-        game.buttons(mask);
+        int[] masks = new int[4];
+        masks[0] = touch | accessible;
+        for (int i = 0; i < keys.size(); i++) {
+            int p = Math.max(0, Math.min(3, pads.playerForDevice(keys.keyAt(i)) - 1));
+            masks[p] |= keys.valueAt(i);
+        }
+        for (int i = 0; i < axes.size(); i++) {
+            int p = Math.max(0, Math.min(3, pads.playerForDevice(axes.keyAt(i)) - 1));
+            masks[p] |= axes.valueAt(i);
+        }
+        for (int p = 0; p < 4; p++) {
+            game.setPlayerButtons(p, masks[p]);
+        }
     }
 
-    private void publishStick() {
-        game.stick(analog != null && analog.isPressed() ? analog.position() : physicalStick);
+    private void publishSticks() {
+        game.setPlayerStick(0, analog != null && analog.isPressed() ? analog.position() : physicalSticks[0]);
+        for (int p = 1; p < 4; p++) {
+            game.setPlayerStick(p, physicalSticks[p]);
+        }
     }
 
     private void clearInputs() {
@@ -417,23 +650,37 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         keys.clear();
         axes.clear();
         surface.clearTouch();
-        stickDevice = -1;
-        physicalStick = Preview.Point.CENTER;
+        for (int p = 0; p < 4; p++) physicalSticks[p] = Preview.Point.CENTER;
         if (analog != null) analog.release();
-        publishStick();
+        publishSticks();
         publishButtons();
     }
 
-    @Override public void onInputDeviceAdded(int id) { }
-    @Override public void onInputDeviceChanged(int id) { onInputDeviceRemoved(id); }
-    @Override public void onInputDeviceRemoved(int id) {
+    @Override
+    public void onInputDeviceAdded(int id) {
+        registerIfGamepad(id, true);
+        applyTouchOverlayPreferences();
+    }
+
+    @Override
+    public void onInputDeviceChanged(int id) {
+        onInputDeviceRemoved(id);
+        registerIfGamepad(id, false);
+        applyTouchOverlayPreferences();
+    }
+
+    @Override
+    public void onInputDeviceRemoved(int id) {
+        AndroidGamepadRegistry.DeviceInfo removed = pads.byDeviceId(id);
+        int playerIdx = removed == null ? -1 : removed.player - 1;
+        pads.unregister(id);
         keys.delete(id);
         axes.delete(id);
-        if (id == stickDevice) {
-            physicalStick = Preview.Point.CENTER;
-            stickDevice = -1;
-            publishStick();
+        if (playerIdx >= 0 && playerIdx < 4) {
+            physicalSticks[playerIdx] = Preview.Point.CENTER;
+            publishSticks();
         }
         publishButtons();
+        applyTouchOverlayPreferences();
     }
 }

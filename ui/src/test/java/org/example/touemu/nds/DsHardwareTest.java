@@ -198,4 +198,75 @@ class DsHardwareTest {
         assertEquals(123, restored.contents()[0x20005]);
         assertThrows(IllegalArgumentException.class, () -> restored.restore(new byte[3000]));
     }
+
+    @Test
+    void cartridgeRepeatDmaDrainsFull512ByteBlockAndRaisesCardIrq() {
+        var rom = ByteBuffer.allocate(0x1000).order(ByteOrder.LITTLE_ENDIAN);
+        for (int offset : new int[]{0x20, 0x30}) {
+            int address = offset == 0x20 ? 0x02000000 : 0x03800000;
+            rom.putInt(offset, 0x200).putInt(offset + 4, address).putInt(offset + 8, address).putInt(offset + 12, 4);
+        }
+        for (int i = 0; i < 512; i += 4) {
+            rom.putInt(0x800 + i, 0x10000000 + i);
+        }
+        var none = BootRom.notRequired();
+        var bus = new DsMemory(rom.array(), new InputState(), new DsFirmware(none, none, none, ""), 512);
+        bus.reset();
+
+        // Configure ARM9 DMA1 in DS cartridge slot mode (5), repeat, 32-bit, 1 word per trigger.
+        bus.write(0, 0x040000bc, 4, 0x04100010);
+        bus.write(0, 0x040000c0, 4, 0x02010000);
+        bus.write(0, 0x040000c4, 4, 0xaf000001);
+
+        // Enable card completion IRQ (AUXSPICNT bit 14) and issue 512-byte B7 read from 0x00000800.
+        bus.write(0, 0x040001a0, 2, 0xc000);
+        bus.write(0, 0x040001a8, 4, 0x080000b7); // cmd=B7, addr=00 00 08 00 (big-endian at 0x1a9..0x1ac)
+        bus.write(0, 0x040001ac, 4, 0);
+        bus.write(0, 0x040001a4, 4, 0xa1416017); // bit 31 busy, block size 1 (512 bytes)
+
+        assertEquals(0, bus.read(0, 0x040001a4, 4) & 0x80800000);
+        assertEquals(1 << 19, bus.read(0, 0x04000214, 4) & (1 << 19));
+        assertEquals(0x10000000, bus.read(0, 0x02010000, 4));
+        assertEquals(0x100001fc, bus.read(0, 0x020101fc, 4));
+    }
+
+    @Test
+    void twoDimensionalBitmapSpriteUses256PixelStrideWhenBit6IsZero() {
+        var bus = memory();
+        bus.write(0, 0x04000304, 2, 0x820f); // Engine A on top, both 2D engines on.
+        bus.write(0, 0x04000240, 1, 0x82);   // Bank A -> OBJ A.
+        bus.write(0, 0x04000000, 4, 0x00011020); // Mode 0, display mode 1, OBJ on, 2D 256px bitmap (bit5=1, bit6=0).
+
+        // OAM entry 0: 8x8 bitmap OBJ at (0,0), tile index 1 (tileX=8, tileY=0), alpha=15.
+        bus.write(0, 0x07000000, 2, 0x0c00);
+        bus.write(0, 0x07000002, 2, 0x0000);
+        bus.write(0, 0x07000004, 2, 0xf001);
+
+        // Row 0, col 8 -> green (0x83e0); Row 1, col 8 (256px stride = +512 bytes) -> red (0x801f).
+        bus.write(0, 0x06400000 + 8 * 2, 2, 0x83e0);
+        bus.write(0, 0x06400000 + (256 + 8) * 2, 2, 0x801f);
+
+        int[] pixels = new int[256 * 384];
+        bus.video.copyArgbTo(pixels);
+        assertEquals(0xff00ff00, pixels[0]);
+        assertEquals(0xffff0000, pixels[256]);
+    }
+
+    @Test
+    void displayCaptureCopiesEngineAToLcdcVramAtVblankAndClearsEnableBit() {
+        var bus = memory();
+        bus.write(0, 0x04000304, 2, 0x820f); // Engine A on top.
+        bus.write(0, 0x04000000, 4, 0x00010000); // Normal display, backdrop color from palette 0.
+        bus.write(0, 0x05000000, 2, 0x001f); // Pure red backdrop.
+        bus.write(0, 0x04000242, 1, 0x80);   // Bank C -> LCDC.
+        bus.write(0, 0x04000064, 4, 0x80320010); // Capture 256x192 Source A -> Bank C, EVA=16.
+
+        // Advance to line 192 (VBlank).
+        for (int i = 0; i < 192 * 2; i++) bus.idle(2130);
+
+        assertEquals(0, bus.read(0, 0x04000064, 4) & 0x80000000); // Bit 31 cleared at VBlank.
+        // Bank C LCDC starts at 0x06840000; pixel (0,0) should be BGR555 red with bit 15 set (0x801f).
+        int captured = bus.video.readByte(0x06840000) | (bus.video.readByte(0x06840001) << 8);
+        assertEquals(0x801f, captured);
+    }
 }

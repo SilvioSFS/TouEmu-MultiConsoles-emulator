@@ -5,3 +5,9 @@
 -keepclasseswithmembernames class org.example.touemu.nes.NesConsole {
     native <methods>;
 }
+
+# Settings and themes resolve enum names via Enum.valueOf at runtime.
+-keepclassmembers enum org.example.touemu.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
