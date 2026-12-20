@@ -45,6 +45,7 @@ final class ArmCpu {
     private final byte[] mainRam;
     private final byte[] arm7Ram;
     private final byte[] cacheAttrs;
+    private final Arm9Cache codeCache;
     private final boolean[] busPending;
     private final boolean[] busHalted;
     private final int core;
@@ -60,6 +61,7 @@ final class ArmCpu {
         this.mainRam = bus.mainRam();
         this.arm7Ram = bus.arm7Ram();
         this.cacheAttrs = bus.cacheAttributes();
+        this.codeCache = bus.codeCache();
         this.busPending = bus.pending;
         this.busHalted = bus.halted;
         this.core = core;
@@ -87,6 +89,7 @@ final class ArmCpu {
         boolean[] pendingArr = busPending;
         boolean[] haltedArr = busHalted;
         int cIdx = core;
+        Arm9Cache icache = codeCache;
         int ran = 0;
         while (ran < maxSteps) {
             if (directIrqs > 0 || pendingArr[cIdx] || haltedArr[cIdx] || idleLoop) {
@@ -96,8 +99,13 @@ final class ArmCpu {
             int instruction;
             if (!thumb) {
                 int region = pc >>> 24;
-                if (region == 2 && (cIdx != 0 || (attrs[(pc >>> 12) & 4095] & 1) == 0)) {
-                    instruction = (int) DsMemory.LE_INT.get(main, pc & 0x3ffffc);
+                if (region == 2) {
+                    if (cIdx == 0 && (attrs[(pc >>> 12) & 4095] & 1) != 0) {
+                        instruction = icache.read32(pc);
+                        if (icache.stalls != 0) bus.syncEvent = true;
+                    } else {
+                        instruction = (int) DsMemory.LE_INT.get(main, pc & 0x3ffffc);
+                    }
                 } else if (cIdx == 1 && region == 3 && (pc >= 0x03800000 || bus.wramControl() == 0)) {
                     instruction = (int) DsMemory.LE_INT.get(wram7, pc & 0xfffc);
                 } else {
@@ -109,8 +117,13 @@ final class ArmCpu {
                 else if (cond == 15) executeArmUnconditional(instruction, pc);
             } else {
                 int region = pc >>> 24;
-                if (region == 2 && (cIdx != 0 || (attrs[(pc >>> 12) & 4095] & 1) == 0)) {
-                    instruction = ((short) DsMemory.LE_SHORT.get(main, pc & 0x3ffffe)) & 0xffff;
+                if (region == 2) {
+                    if (cIdx == 0 && (attrs[(pc >>> 12) & 4095] & 1) != 0) {
+                        instruction = icache.read16(pc);
+                        if (icache.stalls != 0) bus.syncEvent = true;
+                    } else {
+                        instruction = ((short) DsMemory.LE_SHORT.get(main, pc & 0x3ffffe)) & 0xffff;
+                    }
                 } else if (cIdx == 1 && region == 3 && (pc >= 0x03800000 || bus.wramControl() == 0)) {
                     instruction = ((short) DsMemory.LE_SHORT.get(wram7, pc & 0xfffe)) & 0xffff;
                 } else {
@@ -155,10 +168,12 @@ final class ArmCpu {
         int instruction;
         if (!thumb) {
             int region = pc >>> 24;
-            if (region == 2 && (core != 0 || (cacheAttrs[(pc >>> 12) & 4095] & 1) == 0)) {
-                instruction = DsMemory.get(mainRam, pc & 0x3fffff, 4);
+            if (region == 2) {
+                instruction = (core == 0 && (cacheAttrs[(pc >>> 12) & 4095] & 1) != 0)
+                        ? codeCache.read32(pc)
+                        : (int) DsMemory.LE_INT.get(mainRam, pc & 0x3ffffc);
             } else if (core == 1 && region == 3 && (pc >= 0x03800000 || bus.wramControl() == 0)) {
-                instruction = DsMemory.get(arm7Ram, pc & 0xffff, 4);
+                instruction = (int) DsMemory.LE_INT.get(arm7Ram, pc & 0xfffc);
             } else {
                 instruction = bus.fetch(core, pc, 4);
             }
@@ -168,10 +183,12 @@ final class ArmCpu {
             else if (cond == 15) executeArmUnconditional(instruction, pc);
         } else {
             int region = pc >>> 24;
-            if (region == 2 && (core != 0 || (cacheAttrs[(pc >>> 12) & 4095] & 1) == 0)) {
-                instruction = DsMemory.get(mainRam, pc & 0x3fffff, 2);
+            if (region == 2) {
+                instruction = (core == 0 && (cacheAttrs[(pc >>> 12) & 4095] & 1) != 0)
+                        ? codeCache.read16(pc)
+                        : ((short) DsMemory.LE_SHORT.get(mainRam, pc & 0x3ffffe)) & 0xffff;
             } else if (core == 1 && region == 3 && (pc >= 0x03800000 || bus.wramControl() == 0)) {
-                instruction = DsMemory.get(arm7Ram, pc & 0xffff, 2);
+                instruction = ((short) DsMemory.LE_SHORT.get(arm7Ram, pc & 0xfffe)) & 0xffff;
             } else {
                 instruction = bus.fetch(core, pc, 2);
             }

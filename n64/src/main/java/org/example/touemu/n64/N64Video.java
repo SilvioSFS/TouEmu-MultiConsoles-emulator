@@ -8,6 +8,8 @@ import java.util.Arrays;
 final class N64Video implements Video {
     private final Rdp rdp;
     private final int[] vi;
+    private final int[] colSx = new int[640];
+    private final int[] colSub = new int[640];
 
     N64Video(Rdp rdp, int[] vi) {
         this.rdp = rdp;
@@ -44,29 +46,56 @@ final class N64Video implements Video {
             copyNative(samples[0], destination, origin, stride, bytes, width, height);
             return;
         }
+        boolean singleSample = samples.length == 1;
+        for (int x = 0; x < width; x++) {
+            int column = x * sourceWidth * 1024 / width + xOffset;
+            colSx[x] = column >>> 10;
+            if (!singleSample) colSub[x] = (column >>> 9) & 1;
+        }
+        byte[] ram0 = samples[0];
         for (int y = 0; y < height; y++) {
             int row = y * sourceHeight * 1024 / height + yOffset;
             int sy = row >>> 10;
             int half = (row >>> 8) & 2;
             long line = origin + (long) sy * stride * bytes;
-            for (int x = 0; x < width; x++) {
-                int column = x * sourceWidth * 1024 / width + xOffset;
-                int sx = column >>> 10;
-                byte[] ram = samples.length == 1 ? samples[0] : samples[half | ((column >>> 9) & 1)];
-                long address = line + sx * bytes;
-                int color = 0xff000000;
-                if (sx < stride && address <= ram.length - bytes) {
-                    int p = (int) address;
-                    int red = ram[p] & 255;
-                    int green = ram[p + 1] & 255;
-                    if (type == 3) color |= (red << 16) | (green << 8) | (ram[p + 2] & 255);
-                    else {
-                        int packed = (red << 8) | green;
-                        color |= (expand(packed >>> 11) << 16) | (expand((packed >>> 6) & 31) << 8)
-                                | expand((packed >>> 1) & 31);
+            int outRow = y * width;
+            if (singleSample) {
+                for (int x = 0; x < width; x++) {
+                    int sx = colSx[x];
+                    long address = line + (long) sx * bytes;
+                    int color = 0xff000000;
+                    if (sx < stride && address <= ram0.length - bytes) {
+                        int p = (int) address;
+                        int red = ram0[p] & 255;
+                        int green = ram0[p + 1] & 255;
+                        if (type == 3) color |= (red << 16) | (green << 8) | (ram0[p + 2] & 255);
+                        else {
+                            int packed = (red << 8) | green;
+                            color |= (expand(packed >>> 11) << 16) | (expand((packed >>> 6) & 31) << 8)
+                                    | expand((packed >>> 1) & 31);
+                        }
                     }
+                    destination[outRow + x] = color;
                 }
-                destination[y * width + x] = color;
+            } else {
+                for (int x = 0; x < width; x++) {
+                    int sx = colSx[x];
+                    byte[] ram = samples[half | colSub[x]];
+                    long address = line + (long) sx * bytes;
+                    int color = 0xff000000;
+                    if (sx < stride && address <= ram.length - bytes) {
+                        int p = (int) address;
+                        int red = ram[p] & 255;
+                        int green = ram[p + 1] & 255;
+                        if (type == 3) color |= (red << 16) | (green << 8) | (ram[p + 2] & 255);
+                        else {
+                            int packed = (red << 8) | green;
+                            color |= (expand(packed >>> 11) << 16) | (expand((packed >>> 6) & 31) << 8)
+                                    | expand((packed >>> 1) & 31);
+                        }
+                    }
+                    destination[outRow + x] = color;
+                }
             }
         }
     }

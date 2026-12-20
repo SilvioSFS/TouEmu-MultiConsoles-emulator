@@ -178,6 +178,7 @@ final class DsVideo implements Video {
         for (int y = 0; y < HEIGHT; y++) {
             int sy = (y + scrollY) & (height - 1);
             int row = screenBase + (sy >>> 8) * (width >>> 8) * 2048 + (sy >>> 3 & 31) * 64;
+            int rowBase = y * WIDTH;
             // Resolve the tilemap and palette once per visible run of up to eight pixels.
             for (int x = 0; x < WIDTH;) {
                 int sx = (x + scrollX) & (width - 1);
@@ -191,7 +192,7 @@ final class DsVideo implements Video {
                     int px = i ^ flip;
                     int entry = bgByte(engine, start + (eightBit ? px : px >>> 1));
                     if (!eightBit) entry = (entry >>> ((px & 1) * 4)) & 15;
-                    if (entry != 0) pixels[y * WIDTH + x] = extended ? extended(engine, slot, tile >>> 12, entry)
+                    if (entry != 0) pixels[rowBase + x] = extended ? extended(engine, slot, tile >>> 12, entry)
                             : color(rgb(palette, colors + entry * 2));
                 }
             }
@@ -375,6 +376,7 @@ final class DsVideo implements Video {
         int slot = page + (offset >>> 14);
         byte[] single = direct[slot];
         if (single != null) return single[offset & directMasks[slot]] & 255;
+        if (pages[slot] == 0) return 0;
         return overlapping(mappedBanks[slot], offset);
     }
 

@@ -4,6 +4,10 @@ import org.example.touemu.core.StateCodec;
 
 /** Synchronous software subset of the RDP. Coordinates are sampled at pixel centers. */
 final class Rdp {
+    private static final int[] EXPAND_5 = new int[32];
+    static {
+        for (int i = 0; i < 32; i++) EXPAND_5[i] = i * 255 / 31;
+    }
     private final byte[] ram, dmem;
     private byte[][] samples;
     private boolean doubleResolution;
@@ -171,12 +175,34 @@ final class Rdp {
         int bottom = Math.min(maxY, ((first >>> 2) & 1023) + inclusive);
         int left = Math.max(minX, (second >>> 14) & 1023);
         int top = Math.max(minY, (second >>> 2) & 1023);
+        long wideColor = ((long) color << 32) | Integer.toUnsignedLong(color);
         for (int y = top; y < bottom; y++) {
             int line = colorAddress + y * stride * bytes;
-            if (cycleType == 3 && left < right && line + right * bytes <= target.length
-                    && color == (color & 255) * 0x01010101) {
-                java.util.Arrays.fill(target, line + left * bytes, line + right * bytes, (byte) color);
-                continue;
+            if (cycleType == 3 && left < right && line >= 0 && line + right * bytes <= target.length) {
+                if (color == (color & 255) * 0x01010101) {
+                    java.util.Arrays.fill(target, line + left * bytes, line + right * bytes, (byte) color);
+                    continue;
+                }
+                if (bytes == 2 && (color >>> 16) == (color & 0xffff)) {
+                    int pos = line + left * 2;
+                    int endPos = line + right * 2;
+                    if ((pos & 3) != 0 && pos < endPos) {
+                        N64Memory.BE_SHORT.set(target, pos, (short) color);
+                        pos += 2;
+                    }
+                    while (pos <= endPos - 8) {
+                        N64Memory.BE_LONG.set(target, pos, wideColor);
+                        pos += 8;
+                    }
+                    while (pos <= endPos - 4) {
+                        N64Memory.BE_INT.set(target, pos, color);
+                        pos += 4;
+                    }
+                    if (pos < endPos) {
+                        N64Memory.BE_SHORT.set(target, pos, (short) color);
+                    }
+                    continue;
+                }
             }
             for (int x = left; x < right; x++) {
                 if (cycleType != 3) {
@@ -281,8 +307,27 @@ final class Rdp {
             double ct = textured ? base[5] + dx0 * dtdx + dy * stepEdge[5] : 0;
             double cw = textured ? base[6] + dx0 * dwdx + dy * stepEdge[6] : 0;
             double cz = zBuffer ? z0 + dx0 * dzdx + dy * dzde : 0;
+            boolean earlyZCompare = (render & 16) != 0 && depthAddress >= 0;
+            boolean usePrimDepth = (render & 4) != 0;
+            int rowIndexBase = y * stride;
+            int ramLen = ram.length;
+            byte[] dst = target;
             for (int x = startX; x + centerX < stopX; x++) {
-                int shade = -1, texel = -1, detail = -1, depth = -1;
+                int depth = -1;
+                if (zBuffer) {
+                    depth = Math.max(0, Math.min(65535, (int) (cz / 32768)));
+                    cz += dzdx;
+                }
+                int effDepth = usePrimDepth ? primitiveDepth : depth;
+                if (earlyZCompare && effDepth >= 0) {
+                    int zOff = depthAddress + (rowIndexBase + x) * 2;
+                    if (zOff <= ramLen - 2 && effDepth > (((short) N64Memory.BE_SHORT.get(dst, zOff)) & 0xffff)) {
+                        if (shaded) { cr += drdx; cg += dgdx; cb += dbdx; ca += dadx; }
+                        if (textured) { cs += dsdx; ct += dtdx; cw += dwdx; }
+                        continue;
+                    }
+                }
+                int shade = -1, texel = -1, detail = -1;
                 if (shaded) {
                     shade = (clamp((int) cr) << 24) | (clamp((int) cg) << 16)
                             | (clamp((int) cb) << 8) | clamp((int) ca);
@@ -299,10 +344,6 @@ final class Rdp {
                         detail = filter ? textures.filtered(next, u, v, modes) : textures.sample(next, u, v, modes);
                     } else detail = texel;
                     cs += dsdx; ct += dtdx; cw += dwdx;
-                }
-                if (zBuffer) {
-                    depth = Math.max(0, Math.min(65535, (int) (cz / 32768)));
-                    cz += dzdx;
                 }
                 pixel(x, y, texel, detail, shade, depth);
             }
@@ -335,23 +376,24 @@ final class Rdp {
         }
         if ((render & 0x4000) != 0 && (rgba & 255) < 255) {
             int alpha = rgba & 255;
+            int invAlpha = 255 - alpha;
             if (bytes == 2 && colorFormat == 0) {
-                int old = ((target[at] & 255) << 8) | (target[at + 1] & 255);
-                for (int i = 0; i < 3; i++) {
-                    int shift = 24 - i * 8;
-                    int background = ((old >>> (11 - 5 * i)) & 31) * 255 / 31;
-                    int value = (((rgba >>> shift) & 255) * alpha + background * (255 - alpha)) / 255;
-                    rgba = (rgba & ~(255 << shift)) | (value << shift);
-                }
+                int old = ((short) N64Memory.BE_SHORT.get(target, at)) & 0xffff;
+                int rSum = ((rgba >>> 24) & 255) * alpha + EXPAND_5[(old >>> 11) & 31] * invAlpha;
+                int gSum = ((rgba >>> 16) & 255) * alpha + EXPAND_5[(old >>> 6) & 31] * invAlpha;
+                int bSum = ((rgba >>> 8) & 255) * alpha + EXPAND_5[(old >>> 1) & 31] * invAlpha;
+                int r = (rSum + 1 + (rSum >>> 8)) >>> 8;
+                int g = (gSum + 1 + (gSum >>> 8)) >>> 8;
+                int b = (bSum + 1 + (bSum >>> 8)) >>> 8;
+                rgba = (r << 24) | (g << 16) | (b << 8) | alpha;
             } else if (bytes == 1 && (colorFormat == 4 || colorFormat == 2)) {
-                int background = target[at] & 255;
-                int value = (((rgba >>> 24) & 255) * alpha + background * (255 - alpha)) / 255;
+                int sum = ((rgba >>> 24) & 255) * alpha + (target[at] & 255) * invAlpha;
+                int value = (sum + 1 + (sum >>> 8)) >>> 8;
                 rgba = (value << 24) | (rgba & 0x00ffffff);
             }
         }
         if (hasDepth && (render & 32) != 0) {
-            target[z] = (byte) (depth >> 8);
-            target[z + 1] = (byte) depth;
+            N64Memory.BE_SHORT.set(target, z, (short) depth);
         }
         if (bytes == 1) {
             target[at] = colorFormat == 3
@@ -363,11 +405,10 @@ final class Rdp {
                 target[at + 1] = (byte) rgba;
             } else {
                 int packed = ((rgba >>> 16) & 0xf800) | ((rgba >>> 13) & 0x7c0) | ((rgba >>> 10) & 62) | 1;
-                target[at] = (byte) (packed >>> 8);
-                target[at + 1] = (byte) packed;
+                N64Memory.BE_SHORT.set(target, at, (short) packed);
             }
         } else {
-            for (int i = 0; i < 4; i++) target[at + i] = (byte) (rgba >>> (24 - 8 * i));
+            N64Memory.BE_INT.set(target, at, rgba);
         }
     }
 
@@ -394,15 +435,22 @@ final class Rdp {
 
         int apply(int[] colors) {
             int x = colors[a], y = colors[b], scale = colors[c], bias = colors[d];
-            int result = bias & 0xffffff00;
-            if (scale != 0 && x != y) {
-                if (alphaFactor) scale = (scale & 255) * 0x01010101;
-                result = 0;
-                for (int shift = 24; shift > 0; shift -= 8) {
-                    int diff = ((x >>> shift) & 255) - ((y >>> shift) & 255);
-                    int value = diff * ((scale >>> shift) & 255) / 255 + ((bias >>> shift) & 255);
-                    result |= clamp(value) << shift;
+            int result;
+            if (scale == 0 || x == y) {
+                result = bias & 0xffffff00;
+            } else {
+                int sr, sg, sb;
+                if (alphaFactor) {
+                    sr = sg = sb = scale & 255;
+                } else {
+                    sr = (scale >>> 24) & 255;
+                    sg = (scale >>> 16) & 255;
+                    sb = (scale >>> 8) & 255;
                 }
+                int r = clamp((((x >>> 24) & 255) - ((y >>> 24) & 255)) * sr / 255 + ((bias >>> 24) & 255));
+                int g = clamp((((x >>> 16) & 255) - ((y >>> 16) & 255)) * sg / 255 + ((bias >>> 16) & 255));
+                int bl = clamp((((x >>> 8) & 255) - ((y >>> 8) & 255)) * sb / 255 + ((bias >>> 8) & 255));
+                result = (r << 24) | (g << 16) | (bl << 8);
             }
             int alpha = ((colors[aa] & 255) - (colors[ab] & 255)) * (colors[ac] & 255) / 255 + (colors[ad] & 255);
             return result | clamp(alpha);

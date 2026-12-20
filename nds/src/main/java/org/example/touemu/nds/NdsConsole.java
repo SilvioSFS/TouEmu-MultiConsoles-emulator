@@ -119,7 +119,7 @@ public final class NdsConsole extends ExperimentalConsole {
                 // amortizing scheduler overhead while breaking immediately on IPC/IRQ/halt/stalls.
                 if (!memory.hasActiveTimers() && arm9Wait == 0) {
                     int limit = memory.clocksUntilEvent(CLOCKS_PER_LINE - clock);
-                    int slice = Math.min(limit, 32);
+                    int slice = Math.min(limit, idle7 ? 256 : 32);
                     if (slice >= 2) {
                         memory.syncEvent = false;
                         int ran9 = idle9 ? slice * 2 : cpu9.runSlice(slice * 2);

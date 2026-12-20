@@ -36,6 +36,15 @@ final class Rsp {
 
     /** Executes up to {@code steps} RSP instructions with hot state in locals; returns true if BREAK raised SP IRQ. */
     boolean run(int steps) {
+        runInternal(steps);
+        return breakRaised;
+    }
+
+    int runCounted(int steps) {
+        return runInternal(steps);
+    }
+
+    private int runInternal(int steps) {
         breakRaised = false;
         int remaining = steps;
         int[] regs = this.r;
@@ -74,36 +83,116 @@ final class Rsp {
                 remaining--;
                 continue;
             }
-            if (op == 5) { // BNE
+            if (op == 0) {
+                int fn = instruction & 63;
+                if (instruction == 0) { remaining--; continue; }
+                int rd = (instruction >>> 11) & 31;
+                if (fn == 8 || fn == 9) { // JR / JALR
+                    int target = regs[(instruction >>> 21) & 31] & 0xffc;
+                    if (fn == 9 && rd != 0) regs[rd] = (address + 8) & 0xffc;
+                    localNextPc = target;
+                    remaining--;
+                    continue;
+                }
+                if (fn != 13) {
+                    int rs = regs[(instruction >>> 21) & 31];
+                    int rtVal = regs[(instruction >>> 16) & 31];
+                    int res;
+                    boolean handled = true;
+                    switch (fn) {
+                        case 0 -> res = rtVal << ((instruction >>> 6) & 31);
+                        case 2 -> res = rtVal >>> ((instruction >>> 6) & 31);
+                        case 3 -> res = rtVal >> ((instruction >>> 6) & 31);
+                        case 4 -> res = rtVal << rs;
+                        case 6 -> res = rtVal >>> rs;
+                        case 7 -> res = rtVal >> rs;
+                        case 32, 33 -> res = rs + rtVal;
+                        case 34, 35 -> res = rs - rtVal;
+                        case 36 -> res = rs & rtVal;
+                        case 37 -> res = rs | rtVal;
+                        case 38 -> res = rs ^ rtVal;
+                        case 39 -> res = ~(rs | rtVal);
+                        case 42 -> res = rs < rtVal ? 1 : 0;
+                        case 43 -> res = Integer.compareUnsigned(rs, rtVal) < 0 ? 1 : 0;
+                        default -> { res = 0; handled = false; }
+                    }
+                    if (handled) {
+                        if (rd != 0) regs[rd] = res;
+                        remaining--;
+                        continue;
+                    }
+                }
+            } else if (op == 8 || op == 9) { // ADDI / ADDIU
+                int rt = (instruction >>> 16) & 31;
+                if (rt != 0) regs[rt] = regs[(instruction >>> 21) & 31] + (short) instruction;
+                remaining--;
+                continue;
+            } else if (op == 35) { // LW
+                int rt = (instruction >>> 16) & 31;
+                if (rt != 0) regs[rt] = load(regs[(instruction >>> 21) & 31] + (short) instruction, 4);
+                remaining--;
+                continue;
+            } else if (op == 43) { // SW
+                store(regs[(instruction >>> 21) & 31] + (short) instruction, 4, regs[(instruction >>> 16) & 31]);
+                remaining--;
+                continue;
+            } else if (op == 33 || op == 37) { // LH / LHU
+                int rt = (instruction >>> 16) & 31;
+                if (rt != 0) {
+                    int val = load(regs[(instruction >>> 21) & 31] + (short) instruction, 2);
+                    regs[rt] = op == 33 ? (short) val : val;
+                }
+                remaining--;
+                continue;
+            } else if (op == 41) { // SH
+                store(regs[(instruction >>> 21) & 31] + (short) instruction, 2, regs[(instruction >>> 16) & 31]);
+                remaining--;
+                continue;
+            } else if (op == 5) { // BNE
                 if (regs[(instruction >>> 21) & 31] != regs[(instruction >>> 16) & 31]) {
                     localNextPc = (localPc + ((short) instruction) * 4) & 0xffc;
                 }
                 remaining--;
                 continue;
-            }
-            if (op == 4) { // BEQ
+            } else if (op == 4) { // BEQ
                 if (regs[(instruction >>> 21) & 31] == regs[(instruction >>> 16) & 31]) {
                     localNextPc = (localPc + ((short) instruction) * 4) & 0xffc;
                 }
                 remaining--;
                 continue;
-            }
-            if (op == 0 && (instruction & 63) == 0 && instruction == 0) { // NOP
+            } else if (op == 2 || op == 3) { // J / JAL
+                if (op == 3) regs[31] = (address + 8) & 0xffc;
+                localNextPc = (instruction << 2) & 0xffc;
                 remaining--;
                 continue;
-            }
-            if (op == 8 || op == 9) { // ADDI / ADDIU
+            } else if (op == 12 || op == 13 || op == 14) { // ANDI / ORI / XORI
                 int rt = (instruction >>> 16) & 31;
-                if (rt != 0) regs[rt] = regs[(instruction >>> 21) & 31] + (short) instruction;
+                if (rt != 0) {
+                    int rs = regs[(instruction >>> 21) & 31];
+                    int imm = instruction & 0xffff;
+                    regs[rt] = op == 12 ? (rs & imm) : op == 13 ? (rs | imm) : (rs ^ imm);
+                }
+                remaining--;
+                continue;
+            } else if (op == 15) { // LUI
+                int rt = (instruction >>> 16) & 31;
+                if (rt != 0) regs[rt] = ((short) instruction) << 16;
+                remaining--;
+                continue;
+            } else if (op == 6 || op == 7) { // BLEZ / BGTZ
+                int rs = regs[(instruction >>> 21) & 31];
+                if (op == 6 ? rs <= 0 : rs > 0) {
+                    localNextPc = (localPc + ((short) instruction) * 4) & 0xffc;
+                }
                 remaining--;
                 continue;
             }
-            // Fallback to full step() for remaining scalar/CP0/BREAK instructions.
+            // Fallback to full step() for remaining scalar/CP0/BREAK/LB/SB instructions.
             this.pc = address;
             this.nextPc = localPc;
             if (step()) {
                 breakRaised = true;
-                return true;
+                return steps - remaining + 1;
             }
             localPc = this.pc;
             localNextPc = this.nextPc;
@@ -111,20 +200,7 @@ final class Rsp {
         }
         this.pc = localPc;
         this.nextPc = localNextPc;
-        return false;
-    }
-
-    int runCounted(int steps) {
-        breakRaised = false;
-        int ran = 0;
-        while (ran < steps && (status & 1) == 0) {
-            ran++;
-            if (step()) {
-                breakRaised = true;
-                break;
-            }
-        }
-        return ran;
+        return steps - remaining;
     }
 
     void setPc(int value) {

@@ -90,22 +90,75 @@ Ambiente: Linux x86-64, OpenJDK `27.0.1.0.3`, JFR `settings=profile`, 60 quadros
 | Opt 4 | `MipsCpu`: caminhos rápidos monomórficos `read32`/`write32` para RDRAM KSEG0/1; `RspVectors`: `LQV`/`SQV` em palavras de 32 bits (`BE_INT`) e separação de caminhos frios (`executeRare`) para inlining do JIT; `N64Memory`: caminho rápido em `advanceVi`; `Rdp`/`RdpTextures`: passo incremental por span em `triangle()`, `BE_INT` em `word()` e deslocamento de bits em vez de divisão em `texel()` | 49,04 FPS | 20,35 | +29,4% | Idênticos (`0x012a5084` / `0x20df5af61a16be40`) |
 | Opt 5 | `Rsp.run`: laço principal com `pc`/`nextPc`/`r`/`instructionCache`/`vectors` em variáveis locais para opcodes quentes (vetores, `LQV`/`SQV`, `BEQ`/`BNE`, `NOP`, `ADDI`/`ADDIU`); `RspVectors`: laços sem desvios internos para `VADD`/`VSUB` com `carry == 0` e `VMULF`/`VMACF` sem ramificações; `MipsCpu`: checagem de laço ocioso só após desvio `-1`, checagem CU1 movida para opcodes FPU, caminho `float` puro para FPU single-precision (`format 16`) e fatias RSP de até 128 ciclos | **55,50 FPS** | **17,98** | **+46,4% (1,46×)** | Idênticos (`0x012a5084` / `0x20df5af61a16be40`) |
 
-## 4. Gargalos restantes após esta rodada (JFR pós-otimização)
+## 4. Rodada 2 — Avaliação de JIT em bytecode JVM e otimizações guiadas por JFR em jogos reais
 
-- **DS:** `DsMemory.fetch`, `DsMemory.local`, `ArmCpu.register`, `DsMemory.put` e `DsMemory.advance`
-  caíram para menos de 1–2% combinados. O custo restante concentra-se no interpretador puro
-  (`ArmCpu.step` 33,64%, `ArmCpu.executeArm` 30,91%, `NdsConsole.runFrame` 12,95%). Em jogos 2D/3D
-  leves com períodos ociosos (como New Super Mario Bros.), o ganho proporcional tende a aproximar ou
-  manter 60 FPS (**não verificado** nas ROMs comerciais até o usuário rodar `--benchmark`); caso
-  cenas pesadas ainda caiam abaixo de 60 FPS, o próximo salto estrutural é cache de blocos
-  pré-decodificados ou recompilador dinâmico (geração de bytecode JVM) para ARM9/ARM7.
-- **N64:** `N64Memory.write` caiu de 12,06% para 1,94% (`MipsCpu.write`) e `Buffer.checkIndex`
-  desapareceu. O custo restante concentra-se no interpretador do RSP (`Rsp.step` 19,90%,
-  `RspVectors.execute` 12,30%, `RspVectors.transfer` 9,06%, `Rsp.run` 6,96%, `RspVectors.products`
-  5,18% — total de 53,4%) e no interpretador VR4300 (`MipsCpu.read` 16,34%, `MipsCpu.dispatch`
-  13,59%). Se jogos comerciais ainda ficarem abaixo da meta em cenas pesadas, os próximos passos
-  justificados pelo perfil são HLE para microcódigos comuns do RSP (gráficos/áudio) e cache de blocos
-  ou recompilador dinâmico para VR4300/RSP.
+### Experimento e descarte honesto do JIT de classes ocultas (`defineHiddenClass`)
+
+Antes de otimizar sobre jogos reais, avaliamos um recompilador dinâmico experimental em bytecode JVM
+(`MethodHandles.Lookup.defineHiddenClass`) para ARM/Thumb, VR4300 e RSP. Em ROMs sintéticas com
+apenas 4–8 blocos básicos, o protótipo atingiu 143–175 FPS; porém, ao perfilar em **jogos comerciais
+reais** (`New Super Mario Bros.` e `Zelda: Ocarina of Time`), o teste A/B provou que o JIT de classes
+ocultas **reduzia o desempenho real** (NSMB caiu para 60,57–73,30 FPS e Zelda para 56,45–65,39 FPS):
+
+1. Em jogos reais com milhares de blocos básicos, a carga de verificação/compilação de classes
+   ocultas, o despacho megamórfico de interface e a barreira de escrita em RAM/RDRAM custavam mais do
+   que economizavam frente ao interpretador já compilado em código nativo x86-64 pelo HotSpot C2.
+2. No DS, `ArmCpu.runSlice` era contornado quando timers estavam ativos; no N64, `Rsp.runCounted`
+   (usado durante laços ociosos da CPU) caía direto em `Rsp.step()`.
+
+Seguindo a regra de manter apenas otimizações justificadas por medição real, **removemos o protótipo
+de JIT de classes ocultas e suas barreiras de escrita**, e atacamos diretamente os gargalos apontados
+pelos perfis JFR dos jogos reais:
+
+- **DS (`Arm9Cache`, `ArmCpu`, `DsVideo`):**
+  - Cache MRU de 1 entrada (`lastBase`/`lastLineOffset`) e caminhos diretos `read32`/`read16` via
+    `VarHandle` em `Arm9Cache` (aproveitando buscas sequenciais na mesma linha de 32 bytes de I-cache).
+  - Busca direta no `codeCache` e `LE_INT`/`LE_SHORT` em `ArmCpu.step()` e `runSlice()`.
+  - Saída imediata em páginas VRAM sem banco mapeado (`if (pages[slot] == 0) return 0;`) em
+    `DsVideo.mapped()`, eliminando 4,2% de chamadas inúteis a `overlapping()`.
+- **N64 (`Rsp`, `Rdp`, `N64Video`):**
+  - Unificação de `Rsp.runCounted()` com `Rsp.run()` (`runInternal`) e inline dos opcodes escalares
+    quentes de microcódigos F3DZEX/áudio (`LW`/`SW`/`LH`/`LHU`/`SH`/`LUI`/`ANDI`/`ORI`/`XORI`/`J`/
+    `JAL`/`JR`/`BLEZ`/`BGTZ`/R-type), reduzindo `Rsp.step()` de **12,59% para 0,40%** no Zelda.
+  - **Early Z-test** em `Rdp.triangle()` antes da divisão de perspectiva (`1024.0 / cw`), amostragem
+    de textura e clamp de sombreamento (100% equivalente bit a bit ao Z-test de `Rdp.pixel()`).
+  - Preenchimento rápido de 64 bits (`BE_LONG`) em `Rdp.fill()` para clears 16 bits (Z-buffer e
+    color buffer), eliminando os 3,33% de `Rdp.fill()` no Zelda.
+  - Desenrolamento RGB em `CombineCycle.apply()` e alpha blending 16 bits com LUT `EXPAND_5` +
+    `BE_SHORT`/`BE_INT` em `Rdp.pixel()`.
+  - Pré-cálculo das colunas `colSx`/`colSub` por quadro em `N64Video.copyArgbTo()` (sem alocações por
+    quadro), eliminando 76.800 divisões inteiras por quadro e cortando o tempo de vídeo no Zelda de
+    **0,60 ms/q para 0,25 ms/q** (2,4× mais rápido).
+
+### Medições em jogos reais (Linux x86-64, OpenJDK 27.0.1.0.3, `--warmup 120 --frames 1200 --bios-dir BIOS`, isolados)
+
+*(ROMs e BIOS externos ao repositório, executados da pasta de testes do usuário.)*
+
+| Console e ROM | Linha de base anterior (17/12) | Rodada 2 final (19/12) | Ganho | Blocos de 120 quadros (Rodada 2) | Tempo CPU / Vídeo / Áudio |
+| --- | ---: | ---: | ---: | --- | --- |
+| **DS · New Super Mario Bros. (USA)** | 70,48 FPS (Bloco 10: 43) | **86,33 FPS** (Bloco 10: **51,60**) | **+22,5%** | `124 · 126 · 139 · 137 · 99 · 78 · 78 · 70 · 63 · 52` | 8,81 / 2,47 / 0,30 ms/q |
+| **DS · Metroid Prime - Hunters (USA, Rev 1)** | — | **419,23 FPS** | — | `86 · 316 · 445 · 1015 · 1031 · 1038 · 1046 · 1037 · 1039 · 1024` | 1,99 / 0,33 / 0,06 ms/q |
+| **N64 · Zelda: Ocarina of Time (USA, Rev 2)** | 50,31 FPS (Bloco 10: 42) | **77,27 FPS** (Bloco 10: **64,93**) | **+53,6% (1,54×)** | `294 · 87 · 87 · 71 · 71 · 67 · 67 · 69 · 66 · 65` | 12,66 / 0,25 / 0,02 ms/q |
+
+- **Precisão verificada no Zelda:** checksum dos quadros (`0x97b65c00`) e estado final da CPU
+  (`0x5cf6b5c1afdd81f7`) permaneceram **100% idênticos bit a bit** em todas as variantes testadas;
+  todos os 10 blocos ficaram **acima de 64,9 FPS** (acima da cadência nativa de 59,94 Hz).
+- **ROMs sintéticas de carga contínua (240 quadros):** `ds_stress.nds` subiu de **22,19** (base
+  inicial) → **43,00** (R1) → **44,63 FPS** (R2, hashes `0x64b17e76` / `0x2b7e91b6c72668f1`
+  idênticos); `n64_stress.z64` subiu de **37,91** (base inicial) → **55,42** (R1) → **57,72 FPS**
+  (R2, hashes `0x012a5084` / `0x20df5af61a16be40` idênticos).
+
+### Gargalos restantes após a Rodada 2
+
+- **DS:** em *New Super Mario Bros.*, os blocos 1–9 já ficam acima de 60 FPS (63–139 FPS), e o bloco
+  10 (cena mais carregada) subiu de 43 para 51,60 FPS (`CPU 8,81 ms/q`, `Vídeo 2,47 ms/q`). Os
+  próximos ganhos dependem de otimizar `ArmCpu.executeArm` / `ArmCpu.step` e `DsVideo` 2D/3D (ex.:
+  renderização 3D por faixas ou paralelismo entre `DsVideo` e emulação).
+- **N64:** em *Zelda: Ocarina of Time*, todos os 10 blocos do trecho medido já superam 60 FPS
+  (64,9–294,5 FPS, média 77,27 FPS). Os maiores custos restantes ficam em `MipsCpu` (~21%),
+  aritmética vetorial 8 pistas em `RspVectors` (~18%) e rasterização RDP em `Rdp.pixel` /
+  `RdpTextures` (~16%) — que poderão ser acelerados futuramente com HLE opcional de microcódigos ou
+  rasterizador RDP multithread/OpenGL se cenas ainda mais pesadas precisarem de folga adicional.
 
 ## 5. Modo desempenho, opções de JVM e Android
 

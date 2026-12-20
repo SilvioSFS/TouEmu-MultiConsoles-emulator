@@ -54,6 +54,8 @@ final class DsMemory {
     private boolean keypadIrq0, keypadIrq1;
     boolean syncEvent;
 
+    Arm9Cache codeCache() { return codeCache; }
+
     DsMemory(byte[] rom, Input input, DsFirmware files, int capacity) {
         eeprom = new Eeprom(capacity);
         bios = new byte[][] {files.arm9().bytes().orElse(null), files.arm7().bytes().orElse(null)};

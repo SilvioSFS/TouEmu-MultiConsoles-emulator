@@ -128,11 +128,12 @@ Esta política vale para **toda nova integração de console** e para **toda gra
     inicialização direta e decifração KEY1 em memória quando a área segura está cifrada; saves de
     bateria EEPROM (512 B a 64 KiB) e Flash (256 KiB a 1 MiB) persistidos por SHA-256 da ROM.
   - **Precisão vs. desempenho:** prioriza funcionalidade em Java puro com acessos `VarHandle`
-    little-endian em `DsMemory`, busca direta de instruções em `ArmCpu` e otimizações guiadas por
-    perfil JFR ([DESEMPENHO.md](DESEMPENHO.md)); temporização de cache e fila 3D ainda são
-    aproximadas; save states (5 slots, estado rápido `F5`/`F7` e `auto.state`) e rewind (`F9`,
-    intervalo de 12 quadros) funcionam via `StateCodec` (páginas esparsas de 4 KiB + CRC32); netplay
-    segue pendente. Resultados de validação e benchmarks ficam em
+    little-endian em `DsMemory`, cache MRU de 1 entrada com `read32`/`read16` em `Arm9Cache`, busca
+    direta em `ArmCpu`, saída rápida de páginas VRAM não mapeadas em `DsVideo` e otimizações guiadas
+    por perfil JFR em jogos reais ([DESEMPENHO.md](DESEMPENHO.md)); temporização de cache e fila 3D
+    ainda são aproximadas; save states (5 slots, estado rápido `F5`/`F7` e `auto.state`) e rewind
+    (`F9`, intervalo de 12 quadros) funcionam via `StateCodec` (páginas esparsas de 4 KiB + CRC32);
+    netplay segue pendente. Resultados de validação e benchmarks ficam em
     [ESTADO-DO-PROJETO.md](ESTADO-DO-PROJETO.md).
 
 ### Nintendo 64 (N64)
@@ -170,12 +171,13 @@ Esta política vale para **toda nova integração de console** e para **toda gra
     inspecionada sem execução do firmware; saves de bateria em SRAM (32 KiB), EEPROM (4/16 Kbit) e
     FlashRAM (128 KiB) + 4 Controller Paks de 32 KiB por SHA-256 da ROM normalizada.
   - **Precisão vs. desempenho:** interpretador VR4300 com cache direto de 1.024 páginas da TLB e
-    acessos `VarHandle` big-endian em RDRAM; RSP com cache de instruções de IMEM, `LQV`/`SQV` via
-    `VarHandle` e laços vetoriais especializados ([DESEMPENHO.md](DESEMPENHO.md)); cobertura de FPU,
-    RSP vetorial, texturas e mistura ainda parcial. Save states (5 slots, `F5`/`F7` e `auto.state`)
-    e rewind (`F9`, intervalo de 12 quadros) funcionam via `StateCodec` (páginas esparsas de 4 KiB +
-    CRC32). Resultados de validação e benchmarks ficam em
-    [ESTADO-DO-PROJETO.md](ESTADO-DO-PROJETO.md).
+    acessos `VarHandle` big-endian em RDRAM; `Rsp.runInternal` unificado com `runCounted` e opcodes
+    escalares quentes inline; `Rdp` com early Z-test em `triangle()`, preenchimento 64 bits em `fill()`
+    e blending desenrolado com LUT `EXPAND_5`; `N64Video` com mapeamento de colunas pré-calculado por
+    quadro ([DESEMPENHO.md](DESEMPENHO.md)); cobertura de FPU, RSP vetorial, texturas e mistura ainda
+    parcial. Save states (5 slots, `F5`/`F7` e `auto.state`) e rewind (`F9`, intervalo de 12 quadros)
+    funcionam via `StateCodec` (páginas esparsas de 4 KiB + CRC32). Resultados de validação e
+    benchmarks ficam em [ESTADO-DO-PROJETO.md](ESTADO-DO-PROJETO.md).
 
 ---
 

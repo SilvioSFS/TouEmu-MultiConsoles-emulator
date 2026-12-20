@@ -1,5 +1,12 @@
 # Histórico do projeto
 
+## Otimizações guiadas por JFR em jogos reais de DS e N64 (2ª rodada)
+
+- **Avaliação A/B em jogos reais:** após constatar por perfil JFR em *New Super Mario Bros.* e *Zelda: Ocarina of Time* que um protótipo de JIT por classes ocultas (`defineHiddenClass`) piorava o FPS real (verificação de classes, despacho megamórfico e barreiras de escrita), o protótipo foi removido e os gargalos reais do JFR foram atacados diretamente (beneficiando também o Android).
+- **DS (`Arm9Cache`, `ArmCpu`, `DsVideo`):** adiciona cache MRU de 1 entrada e `read32`/`read16` via `VarHandle` em `Arm9Cache`, busca direta em `ArmCpu.step()`/`runSlice()` e saída rápida para páginas VRAM não mapeadas em `DsVideo.mapped()`. *New Super Mario Bros.* subiu de **70,48 FPS** para **86,33 FPS** (+22,5%, blocos 1–9 acima de 60 FPS e bloco 10 subindo de 43 para 51,60 FPS); *Metroid Prime Hunters* atingiu **419,23 FPS**.
+- **N64 (`Rsp`, `Rdp`, `N64Video`):** unifica `Rsp.runCounted()` com `Rsp.run()` (`runInternal`) com opcodes escalares quentes inline (cortando `Rsp.step()` de 12,59% para 0,40%), adiciona early Z-test em `Rdp.triangle()` antes da divisão de perspectiva/textura, preenchimento 64 bits em `Rdp.fill()`, desenrolamento RGB + LUT `EXPAND_5` em `Rdp.pixel()`/`CombineCycle`, e pré-cálculo de colunas em `N64Video.copyArgbTo()` (cortando vídeo de 0,60 para 0,25 ms/q). *Zelda: Ocarina of Time* subiu de **50,31 FPS** para **77,27 FPS** (+53,6% / 1,54×, **todos os 10 blocos acima de 64,9 FPS**, checksum `0x97b65c00` idêntico).
+- **Validação:** `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **129 testes** (0 falhas); fontes compartilhados com Android compilaram em `--release 17`; benchmarks de 1.200 quadros validados no Linux x86-64 nas três ROMs de teste externas. Jogabilidade interativa na janela desktop, Windows e aparelho Android permanecem **não verificados**.
+
 ## Save states e rebobinagem (rewind) para Nintendo DS e Nintendo 64
 
 - **Codec esparso com integridade (`StateCodec` em `core/`):** adiciona serialização binária determinística em Java puro com codificação esparsa em páginas de 4 KiB (omitindo páginas zeradas ou com valor padrão) e verificação de cabeçalho (`magic`/versão) + CRC32 antes de alterar o estado ativo.

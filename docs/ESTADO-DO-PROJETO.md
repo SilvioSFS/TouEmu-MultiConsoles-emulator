@@ -2,6 +2,56 @@
 
 Atualizado em 19 de dezembro de 2026.
 
+## Desempenho profundo de DS e N64 (2ª rodada — perfil JFR em jogos reais) · verificado em benchmark
+
+Após testar e descartar um protótipo de JIT por classes ocultas (`defineHiddenClass`) — que mostrou
+regressão em testes A/B em jogos reais devido a verificação de classes, despacho megamórfico e
+barreiras de escrita frente ao interpretador compilado pelo HotSpot C2 — aplicamos otimizações
+diretamente nos gargalos reais revelados pelos perfis JFR de *New Super Mario Bros.*, *Metroid Prime
+Hunters* e *Zelda: Ocarina of Time* (detalhes completos em [DESEMPENHO.md](DESEMPENHO.md#4-rodada-2--avaliação-de-jit-em-bytecode-jvm-e-otimizações-guiadas-por-jfr-em-jogos-reais)):
+
+- **Nintendo DS (`Arm9Cache`, `ArmCpu`, `DsVideo`):**
+  - Cache MRU de 1 entrada (`lastBase`/`lastLineOffset`) e leituras diretas `read32`/`read16` via
+    `VarHandle` em `Arm9Cache`; busca direta em `ArmCpu.step()` e `runSlice()`; saída rápida para
+    páginas VRAM não mapeadas em `DsVideo.mapped()`.
+  - ***New Super Mario Bros. (USA)* (1.200 quadros):** subiu de **70,48 FPS** (Bloco 10: 43 FPS) para
+    **86,33 FPS (+22,5%)**, com os blocos 1–9 acima de 60 FPS (`124 · 126 · 139 · 137 · 99 · 78 · 78 ·
+    70 · 63 FPS`) e Bloco 10 em **51,60 FPS** (`CPU 8,81 ms/q`, `Vídeo 2,47 ms/q`).
+  - ***Metroid Prime - Hunters (USA, Rev 1)* (1.200 quadros):** **419,23 FPS** (`CPU 1,99 ms/q`,
+    `Vídeo 0,33 ms/q`).
+- **Nintendo 64 (`Rsp`, `Rdp`, `N64Video`):**
+  - Unificação de `Rsp.runCounted()` com `Rsp.run()` (`runInternal`) e inline dos opcodes escalares
+    quentes (`LW`/`SW`/`LH`/`LHU`/`SH`/`LUI`/`ANDI`/`ORI`/`XORI`/`J`/`JAL`/`JR`/`BLEZ`/`BGTZ`/R-type),
+    reduzindo `Rsp.step()` de 12,59% para 0,40% no JFR do Zelda.
+  - **Early Z-test** em `Rdp.triangle()` antes da divisão de perspectiva e amostragem de textura,
+    preenchimento 64 bits (`BE_LONG`) em `Rdp.fill()`, desenrolamento RGB em `CombineCycle.apply()` e
+    alpha blending 16 bits com LUT `EXPAND_5` em `Rdp.pixel()`.
+  - Pré-cálculo das colunas `colSx`/`colSub` por quadro em `N64Video.copyArgbTo()` (sem alocações por
+    quadro), reduzindo o tempo de vídeo no Zelda de **0,60 ms/q para 0,25 ms/q**.
+  - ***Zelda: Ocarina of Time (USA, Rev 2)* (1.200 quadros):** subiu de **50,31 FPS** (Bloco 10: 42
+    FPS) para **77,27 FPS (+53,6% / 1,54×)**, com **todos os 10 blocos acima de 64,9 FPS**
+    (`294 · 87 · 87 · 71 · 71 · 67 · 67 · 69 · 66 · 65 FPS`), checksum (`0x97b65c00`) e estado da CPU
+    (`0x5cf6b5c1afdd81f7`) 100% idênticos bit a bit.
+
+**Verificação e itens não verificados:**
+
+- **Verificado:** `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **129 testes** (0
+  falhas, 0 erros, 0 ignorados); compilação `--release 17` dos fontes compartilhados com o Android
+  (`core`, `nds`, `n64`, `Preview`, `AndroidGamepadMapper`) passou sem erros; benchmarks `--benchmark`
+  de 1.200 quadros validados no Linux x86-64 (OpenJDK 27.0.1.0.3) nas três ROMs reais do usuário
+  (externas ao repositório) e nas duas ROMs sintéticas (`ds_stress.nds` 44,63 FPS, `n64_stress.z64`
+  57,72 FPS, hashes idênticos).
+- **Não verificado:** jogabilidade interativa na janela desktop Swing, Windows, e build Gradle/APK +
+  execução em aparelho Android real (sem Android SDK neste ambiente).
+
+### Como validar esta rodada
+
+1. Abra a janela desktop com o novo JAR e teste *New Super Mario Bros.*, *Metroid Prime Hunters* e
+   *Zelda: Ocarina of Time* (incluindo menus, áudio, save states `F5`/`F7` e rewind `F9`):
+   `java -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:+TieredCompilation -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+
+**Commit sugerido:** `perf(ds,n64): otimiza Arm9Cache, DsVideo, RSP, early-Z/fill do RDP e scanout VI do N64`
+
 ## Save states e rebobinagem (rewind) para Nintendo DS e Nintendo 64 · parcial
 
 Nintendo DS e Nintendo 64 agora atingem paridade de **estados salvos** e **rebobinagem (rewind)**

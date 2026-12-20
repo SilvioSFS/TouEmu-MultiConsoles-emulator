@@ -14,6 +14,8 @@ final class Arm9Cache {
     private final int mask;
     // Approximate non-sequential latency plus a 16 halfword burst, in ARM9 clocks.
     private static final int LINE_CLOCKS = 2 * (5 + 16);
+    private int lastBase = -1;
+    private int lastLineOffset;
     int stalls;
 
     Arm9Cache(byte[] ram, int capacity) {
@@ -30,6 +32,7 @@ final class Arm9Cache {
         Arrays.fill(tag, -1);
         Arrays.fill(dirty, false);
         Arrays.fill(next, 0);
+        lastBase = -1;
     }
 
     private int find(int address) {
@@ -42,17 +45,43 @@ final class Arm9Cache {
         return -1;
     }
 
-    int read(int address, int size) {
+    private int fetchLineOffset(int address) {
+        int base = address & ~31;
+        if (base == lastBase) return lastLineOffset;
         int line = find(address);
         if (line < 0) {
             stalls += LINE_CLOCKS;
-            int set = address >>> 5 & mask;
-            line = set * 4 + (next[set]++ & 3);
+            int set = (address >>> 5) & mask;
+            line = (set << 2) + (next[set]++ & 3);
             clean(line);
-            tag[line] = address & ~31;
-            System.arraycopy(ram, tag[line] & (ram.length - 1), lines, line * 32, 32);
+            tag[line] = base;
+            System.arraycopy(ram, base & (ram.length - 1), lines, line << 5, 32);
         }
-        return DsMemory.get(lines, line * 32 + (address & 31), size);
+        int offset = line << 5;
+        lastBase = base;
+        lastLineOffset = offset;
+        return offset;
+    }
+
+    int read32(int address) {
+        int base = address & ~31;
+        int lineOff = base == lastBase ? lastLineOffset : fetchLineOffset(address);
+        return (int) DsMemory.LE_INT.get(lines, lineOff + (address & 28));
+    }
+
+    int read16(int address) {
+        int base = address & ~31;
+        int lineOff = base == lastBase ? lastLineOffset : fetchLineOffset(address);
+        return ((short) DsMemory.LE_SHORT.get(lines, lineOff + (address & 30))) & 0xffff;
+    }
+
+    int read(int address, int size) {
+        int base = address & ~31;
+        int lineOff = base == lastBase ? lastLineOffset : fetchLineOffset(address);
+        int off = lineOff + (address & 31);
+        if (size == 4) return (int) DsMemory.LE_INT.get(lines, off);
+        if (size == 2) return ((short) DsMemory.LE_SHORT.get(lines, off)) & 0xffff;
+        return lines[off] & 255;
     }
 
     boolean write(int address, int size, int value, boolean writeBack) {
@@ -77,6 +106,7 @@ final class Arm9Cache {
             if (invalidate) {
                 tag[line] = -1;
                 dirty[line] = false;
+                lastBase = -1;
             }
         }
     }
@@ -103,5 +133,6 @@ final class Arm9Cache {
         in.readBooleans(dirty);
         in.readInts(next);
         stalls = in.readInt();
+        lastBase = -1;
     }
 }
