@@ -338,7 +338,7 @@ FETCHCONTENT_UPDATES_DISCONNECTED_MGBA:BOOL=OFF
 GIT:FILEPATH=GIT-NOTFOUND
 
 //No help, variable specified on the command line.
-JAVA_HOME:UNINITIALIZED=/home/silviofrancisco/.local/share/JetBrains/Toolbox/apps/intellij-idea/jbr
+JAVA_HOME:UNINITIALIZED=/home/silviofrancisco/.jdks/openjdk-27.0.1.0.3
 
 //JNI include directory
 JAVA_INCLUDE_PATH:PATH=/home/silviofrancisco/.jdks/openjdk-27.0.1.0.3/include

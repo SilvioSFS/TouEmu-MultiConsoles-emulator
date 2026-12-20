@@ -1,5 +1,7 @@
 package org.example.touemu.n64;
 
+import org.example.touemu.core.StateCodec;
+
 import java.util.Arrays;
 
 /** Cartridge storage on Joybus (EEPROM) or PI (SRAM and word-addressed MX29L1100). */
@@ -101,5 +103,28 @@ final class CartridgeSave {
     void write(int offset, int value) {
         if (sram()) data[offset & 32767] = (byte) value;
         else if (flash() && mode == Mode.BUFFER && offset < PAGE) buffer[offset] = (byte) value;
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeInt(mode.ordinal());
+        out.writeInt(eraseStart);
+        out.writeBytes(buffer);
+        out.writeSparseBytes(data);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        int ordinal = in.readInt();
+        Mode[] values = Mode.values();
+        if (ordinal < 0 || ordinal >= values.length) {
+            throw new IllegalArgumentException("Modo de save N64 inválido no estado salvo.");
+        }
+        mode = values[ordinal];
+        eraseStart = in.readInt();
+        in.readBytes(buffer);
+        byte[] loaded = in.readSparseBytesSized(131072);
+        if (loaded.length != 512 && loaded.length != 2048 && loaded.length != 32768 && loaded.length != 131072) {
+            throw new IllegalArgumentException("Tamanho de save N64 inválido no estado salvo.");
+        }
+        data = loaded;
     }
 }

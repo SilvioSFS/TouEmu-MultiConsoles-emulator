@@ -5,6 +5,7 @@ import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.ExperimentalAudio;
 import org.example.touemu.core.RomImage;
+import org.example.touemu.core.StateCodec;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -17,6 +18,10 @@ public final class NdsConsole extends ExperimentalConsole {
     private boolean initialized;
     private int arm9Wait;
     private long sampleFraction;
+    private boolean componentTiming;
+    private long audioAdvanceNanos;
+    private static final int STATE_MAGIC = 0x3153444E; // "NDS1"
+    private static final int STATE_VERSION = 1;
     private static final int LINES = 263;
     private static final int CLOCKS_PER_LINE = 2130;
     private static final int BUS_RATE = 33_513_982;
@@ -72,14 +77,37 @@ public final class NdsConsole extends ExperimentalConsole {
 
     @Override public double frameRate() { return (double) BUS_RATE / (CLOCKS_PER_LINE * LINES); }
 
+    public void setComponentTiming(boolean enabled) {
+        componentTiming = enabled;
+        audioAdvanceNanos = 0;
+    }
+
+    public long takeAudioAdvanceNanos() {
+        long nanos = audioAdvanceNanos;
+        audioAdvanceNanos = 0;
+        return nanos;
+    }
+
+    public long cpuStateHash() {
+        if (!initialized) return 0;
+        long h = 0xcbf29ce484222325L;
+        h = (h ^ arm9.stateHash()) * 0x100000001b3L;
+        h = (h ^ arm7.stateHash()) * 0x100000001b3L;
+        return h;
+    }
+
     @Override
     public void runFrame() {
         if (!initialized) reset();
         memory.video.invalidate();
+        boolean[] halted = memory.halted;
+        boolean[] pending = memory.pending;
+        ArmCpu cpu9 = arm9;
+        ArmCpu cpu7 = arm7;
         for (int y = 0; y < LINES; y++) {
             for (int clock = 0; clock < CLOCKS_PER_LINE;) {
-                boolean idle9 = (memory.halted[0] && !memory.pending[0]) || arm9.canFastForward();
-                boolean idle7 = (memory.halted[1] && !memory.pending[1]) || arm7.canFastForward();
+                boolean idle9 = (halted[0] && !pending[0]) || cpu9.canFastForward();
+                boolean idle7 = (halted[1] && !pending[1]) || cpu7.canFastForward();
                 if (idle9 && idle7) {
                     int remaining = CLOCKS_PER_LINE - clock;
                     int skip = memory.idle(remaining);
@@ -87,19 +115,58 @@ public final class NdsConsole extends ExperimentalConsole {
                     clock += skip;
                     continue;
                 }
+                // Run ARM9 and ARM7 in short event-bounded slices when no timers are active,
+                // amortizing scheduler overhead while breaking immediately on IPC/IRQ/halt/stalls.
+                if (!memory.hasActiveTimers() && arm9Wait == 0) {
+                    int limit = memory.clocksUntilEvent(CLOCKS_PER_LINE - clock);
+                    int slice = Math.min(limit, 32);
+                    if (slice >= 2) {
+                        memory.syncEvent = false;
+                        int ran9 = idle9 ? slice * 2 : cpu9.runSlice(slice * 2);
+                        int stalls = memory.hasCacheStalls() ? memory.cacheStalls() : 0;
+                        int ranBus;
+                        if (idle9) {
+                            ranBus = slice;
+                        } else {
+                            int total9 = ran9 + stalls;
+                            ranBus = total9 >>> 1;
+                            arm9Wait = total9 & 1;
+                        }
+                        if (ranBus > 0) {
+                            int ran7 = idle7 ? ranBus : cpu7.runSlice(ranBus);
+                            if (!idle7 && ran7 < ranBus) {
+                                // ARM7 stopped early (halt/IRQ/sync): finish remaining bus clocks safely.
+                                int extra = ranBus - ran7;
+                                for (int k = 0; k < extra; k++) {
+                                    if (!(halted[1] && !pending[1]) && !cpu7.canFastForward()) cpu7.step();
+                                }
+                            }
+                            memory.advanceClocks(ranBus);
+                            clock += ranBus;
+                            continue;
+                        }
+                    }
+                }
                 clock++;
                 if (arm9Wait >= 2) arm9Wait -= 2;
                 else if (!idle9) {
-                    arm9Wait += arm9.step() + memory.cacheStalls();
-                    if (arm9Wait < 2) arm9Wait += arm9.step() + memory.cacheStalls();
+                    arm9Wait += cpu9.step() + (memory.hasCacheStalls() ? memory.cacheStalls() : 0);
+                    if (arm9Wait < 2) arm9Wait += cpu9.step() + (memory.hasCacheStalls() ? memory.cacheStalls() : 0);
                     arm9Wait -= 2;
                 }
-                if (!idle7) arm7.step();
+                if (!idle7) cpu7.step();
                 memory.clock();
             }
             sampleFraction += (long) CLOCKS_PER_LINE * audio().sampleRate();
-            audio().advance((int) (sampleFraction / BUS_RATE));
+            int samples = (int) (sampleFraction / BUS_RATE);
             sampleFraction %= BUS_RATE;
+            if (componentTiming) {
+                long t0 = System.nanoTime();
+                audio().advance(samples);
+                audioAdvanceNanos += System.nanoTime() - t0;
+            } else {
+                audio().advance(samples);
+            }
         }
     }
 
@@ -158,6 +225,32 @@ public final class NdsConsole extends ExperimentalConsole {
 
     @Override public void close() {
         memory.wireless.unlink();
+    }
+
+    @Override public boolean supportsSnapshots() { return true; }
+
+    @Override
+    public byte[] captureState() {
+        if (!initialized) reset();
+        StateCodec.Writer out = new StateCodec.Writer(STATE_MAGIC, STATE_VERSION, 262144);
+        out.writeInt(arm9Wait);
+        out.writeLong(sampleFraction);
+        arm9.saveState(out);
+        arm7.saveState(out);
+        memory.saveState(out);
+        return out.toByteArray();
+    }
+
+    @Override
+    public void restoreState(byte[] snapshot) {
+        StateCodec.Reader in = new StateCodec.Reader(snapshot, STATE_MAGIC, STATE_VERSION);
+        if (!initialized) reset();
+        arm9Wait = in.readInt();
+        sampleFraction = in.readLong();
+        arm9.loadState(in);
+        arm7.loadState(in);
+        memory.loadState(in);
+        in.finish();
     }
 
     @Override public byte[] batteryData() { return memory.eeprom.contents(); }

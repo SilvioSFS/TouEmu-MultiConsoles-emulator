@@ -11,13 +11,16 @@ import java.util.List;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiConsumer;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 final class EmulationLoop implements AutoCloseable {
+    record FrameStats(int fps, int emulationPercent, double frameTimeMs) {}
+    record FrameSnapshot(ConsoleType type, int width, int height, int[] pixels, int fps, boolean rumbleActive) {}
+
     private static final long NANOS_PER_SECOND = TimeUnit.SECONDS.toNanos(1);
     private final AudioOutput output;
-    private final BiConsumer<Console, Integer> presentFrame;
+    private final Consumer<FrameSnapshot> presentFrame;
     private final Consumer<RuntimeException> onError;
     private final RewindHistory history = new RewindHistory(RewindHistory.DEFAULT_MIB);
     private final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1, task -> {
@@ -25,18 +28,33 @@ final class EmulationLoop implements AutoCloseable {
         thread.setDaemon(true);
         return thread;
     });
-    private Session current;
+    private volatile Session current;
     private ScheduledFuture<?> scheduled;
     private EmulationSpeed speed = EmulationSpeed.NORMAL;
     private boolean fastAudio = true;
+    private int frameSkip;
+    private volatile FrameStats lastStats = new FrameStats(0, 0, 0.0);
     private MediaCapture recording;
     private List<ExperimentalCheats> cartridgeCheats = List.of();
+    private volatile Runnable beforeFrame;
+
+    void setBeforeFrame(Runnable beforeFrame) {
+        this.beforeFrame = beforeFrame;
+    }
+
+    synchronized void setFrameSkip(int frameSkip) {
+        this.frameSkip = Math.max(0, Math.min(4, frameSkip));
+    }
+
+    FrameStats lastStats() {
+        return lastStats;
+    }
 
     synchronized void cartridgeCheats(ConsoleType type, List<String> codes) {
         cartridgeCheats = codes.stream().map(code -> ExperimentalCheats.parse(type, code)).toList();
     }
 
-    EmulationLoop(AudioOutput output, BiConsumer<Console, Integer> presentFrame, Consumer<RuntimeException> onError) {
+    EmulationLoop(AudioOutput output, Consumer<FrameSnapshot> presentFrame, Consumer<RuntimeException> onError) {
         this.output = output;
         this.presentFrame = presentFrame;
         this.onError = onError;
@@ -103,6 +121,7 @@ final class EmulationLoop implements AutoCloseable {
             return;
         }
         try {
+            long workStart = System.nanoTime();
             boolean modeChanged = updatePlayback(session);
             boolean pictureChanged;
             if (speed == EmulationSpeed.REWIND) {
@@ -110,6 +129,10 @@ final class EmulationLoop implements AutoCloseable {
             } else {
                 if (session.console.supportsSnapshots()) {
                     history.beforeFrame(session.console);
+                }
+                Runnable hook = beforeFrame;
+                if (hook != null) {
+                    hook.run();
                 }
                 if (session.console instanceof NetplayConsole online) {
                     if (!online.advance()) {
@@ -131,18 +154,32 @@ final class EmulationLoop implements AutoCloseable {
             }
 
             long now = System.nanoTime();
+            double workMs = (now - workStart) / 1_000_000.0;
+            session.smoothedFrameMs = session.smoothedFrameMs == 0.0 ? workMs : session.smoothedFrameMs * 0.85 + workMs * 0.15;
             long elapsed = now - session.fpsStart;
             if (elapsed >= NANOS_PER_SECOND) {
                 session.fps = (int) Math.round(session.frames * (double) NANOS_PER_SECOND / elapsed);
+                int percent = (int) Math.round(100.0 * session.fps / Math.max(1.0, session.console.frameRate()));
+                lastStats = new FrameStats(session.fps, percent, session.smoothedFrameMs);
                 session.frames = 0;
                 session.fpsStart = now;
             }
             // Present at roughly the native rate while running extra frames in the background.
-            boolean canPaint = !speed.isFast() || now - session.lastPaint >= session.framePeriod * 9 / 10;
-            if (!session.paintPending && (modeChanged || pictureChanged && canPaint)) {
+            // Copy into the inactive double-buffer slot on the emulation thread so Swing EDT never
+            // blocks on synchronized(this) while painting.
+            boolean skipDisplay = frameSkip > 0 && recording == null
+                    && (session.displayCounter++ % (frameSkip + 1)) != 0;
+            boolean canPaint = !skipDisplay && (!speed.isFast() || now - session.lastPaint >= session.framePeriod * 9 / 10);
+            if ((modeChanged || pictureChanged && canPaint) && session.paintPending.compareAndSet(false, true)) {
                 if (session.console instanceof NdsConsole ds) ds.prepareVideoFrame();
+                var video = session.console.video();
+                int width = video.width();
+                int height = video.height();
+                int[] back = session.nextBuffer(width, height);
+                video.copyArgbTo(back);
+                session.front = new FrameSnapshot(session.console.type(), width, height, back,
+                        session.fps, session.console.rumbleActive());
                 session.lastPaint = now;
-                session.paintPending = true;
                 SwingUtilities.invokeLater(() -> present(session));
             }
 
@@ -216,7 +253,9 @@ final class EmulationLoop implements AutoCloseable {
     }
 
     private void scheduleNextFrame(Session session, long now) {
-        long period = speed.period(session.framePeriod);
+        long period = speed == EmulationSpeed.REWIND
+                ? session.framePeriod * history.interval()
+                : speed.period(session.framePeriod);
         if (period == 0) {
             schedule(session, 0);
             return;
@@ -230,11 +269,12 @@ final class EmulationLoop implements AutoCloseable {
         schedule(session, Math.max(0, session.nextFrame - System.nanoTime()));
     }
 
-    private synchronized void present(Session session) {
-        session.paintPending = false;
-        if (current == session) {
-            presentFrame.accept(session.console, session.fps);
+    private void present(Session session) {
+        FrameSnapshot snapshot = session.front;
+        if (current == session && snapshot != null) {
+            presentFrame.accept(snapshot);
         }
+        session.paintPending.set(false);
     }
 
     private static final class Session {
@@ -242,6 +282,10 @@ final class EmulationLoop implements AutoCloseable {
         private final long framePeriod;
         private final short[] pcm = new short[4096];
         private final PcmSpeed converter;
+        private final int[][] buffers = new int[2][];
+        private int writeSlot;
+        private final AtomicBoolean paintPending = new AtomicBoolean();
+        private volatile FrameSnapshot front;
         private AudioOutput.Playback playback;
         private EmulationSpeed speed;
         private long nextFrame;
@@ -249,14 +293,27 @@ final class EmulationLoop implements AutoCloseable {
         private long lastPaint;
         private long lastAudioFrame;
         private double measuredPeriod;
+        private double smoothedFrameMs;
+        private int displayCounter;
         private int frames;
         private int fps;
-        private boolean paintPending;
 
         private Session(Console console) {
             this.console = console;
             framePeriod = Math.round(NANOS_PER_SECOND / console.frameRate());
             converter = new PcmSpeed(console.audio().channels(), pcm.length);
+        }
+
+        private int[] nextBuffer(int width, int height) {
+            int size = width * height;
+            int slot = writeSlot;
+            writeSlot = slot ^ 1;
+            int[] buffer = buffers[slot];
+            if (buffer == null || buffer.length != size) {
+                buffer = new int[size];
+                buffers[slot] = buffer;
+            }
+            return buffer;
         }
     }
 }

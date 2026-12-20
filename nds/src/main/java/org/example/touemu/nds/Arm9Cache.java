@@ -1,5 +1,7 @@
 package org.example.touemu.nds;
 
+import org.example.touemu.core.StateCodec;
+
 import java.util.Arrays;
 
 /** ARM946E-S main RAM cache. Four ways, 32-byte lines, round-robin replacement. */
@@ -85,5 +87,21 @@ final class Arm9Cache {
             System.arraycopy(lines, line * 32, ram, tag[line] & (ram.length - 1), 32);
             dirty[line] = false;
         }
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeSparseBytes(lines);
+        out.writeInts(tag);
+        out.writeBooleans(dirty);
+        out.writeInts(next);
+        out.writeInt(stalls);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readSparseBytes(lines);
+        in.readInts(tag);
+        in.readBooleans(dirty);
+        in.readInts(next);
+        stalls = in.readInt();
     }
 }

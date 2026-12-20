@@ -1,28 +1,74 @@
 package org.example.touemu.n64;
 
+import org.example.touemu.core.StateCodec;
+
 import java.util.Arrays;
 
 /** VR4300 interpreter. Single stepping includes branch delay slots. */
 final class MipsCpu {
+    private static final int TLB_CACHE_BITS = 10;
+    private static final int TLB_CACHE_SIZE = 1 << TLB_CACHE_BITS;
+    private static final int TLB_CACHE_MASK = TLB_CACHE_SIZE - 1;
     private final N64Memory bus;
+    private final byte[] rdram;
+    private final int rdramLimit;
     private final long[] r = new long[32];
     private final int[] cp0 = new int[32];
     private final TlbEntry[] tlb = new TlbEntry[32];
+    private final int[] tlbReadTag = new int[TLB_CACHE_SIZE];
+    private final int[] tlbReadBase = new int[TLB_CACHE_SIZE];
+    private final int[] tlbWriteTag = new int[TLB_CACHE_SIZE];
+    private final int[] tlbWriteBase = new int[TLB_CACHE_SIZE];
     private int pc, nextPc;
     private long hi, lo;
     private int fcr31;
     private int reservation;
     private int wiredAt;
+    private int rspSyncedCount;
+    private boolean inSlice;
+    private int idleCountdown;
     private final long[] fpr = new long[32];
 
     MipsCpu(N64Memory bus) {
         this.bus = bus;
+        this.rdram = bus.rdram();
+        this.rdramLimit = rdram.length - 4;
+        invalidateTlbCache();
+        bus.setRspSync(this::syncRspMidSlice);
+    }
+
+    private void syncRspMidSlice() {
+        if (!inSlice) return;
+        int delta = cp0[9] - rspSyncedCount;
+        if (delta > 0) {
+            rspSyncedCount = cp0[9];
+            bus.runRsp(delta);
+        }
+    }
+
+    private void invalidateTlbCache() {
+        Arrays.fill(tlbReadTag, -1);
+        Arrays.fill(tlbWriteTag, -1);
+    }
+
+    long stateHash() {
+        long h = 0xcbf29ce484222325L;
+        for (long reg : r) h = (h ^ reg) * 0x100000001b3L;
+        h = (h ^ pc) * 0x100000001b3L;
+        h = (h ^ nextPc) * 0x100000001b3L;
+        h = (h ^ hi) * 0x100000001b3L;
+        h = (h ^ lo) * 0x100000001b3L;
+        h = (h ^ cp0[9]) * 0x100000001b3L;
+        h = (h ^ cp0[12]) * 0x100000001b3L;
+        h = (h ^ cp0[13]) * 0x100000001b3L;
+        return h;
     }
 
     void reset(int entry) {
         Arrays.fill(r, 0);
         Arrays.fill(cp0, 0);
         Arrays.fill(tlb, null);
+        invalidateTlbCache();
         cp0[12] = 0x34000000; // CU1 and 64-bit FPRs available at IPL3 hand-off.
         cp0[15] = 0x00000b00;
         reservation = -1;
@@ -74,33 +120,116 @@ final class MipsCpu {
     }
 
     private void dispatch(int address) {
-        int instruction = (address >>> 30) == 2 && (address & 3) == 0
-                ? bus.fetch(address & 0x1fffffff) : (int) read(address, 4);
-        int op = instruction >>> 26;
-        if ((cp0[12] & 0x20000000) == 0 && (op == 17 || op == 49 || op == 53 || op == 57 || op == 61)) {
-            exception(0x10000000 | (11 << 2)); // Coprocessor unusable: OS restores the FPU context.
+        int instruction;
+        if ((address & 0xc0000003) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            instruction = phys <= rdramLimit ? (int) N64Memory.BE_INT.get(rdram, phys) : bus.fetch(phys);
         } else {
-            pc = nextPc;
-            nextPc += 4;
-            execute(instruction, address);
+            instruction = (int) read(address, 4);
+        }
+        int op = instruction >>> 26;
+        if (op == 17 || op == 49 || op == 53 || op == 57 || op == 61) {
+            if ((cp0[12] & 0x20000000) == 0) {
+                exception(0x10000000 | (11 << 2)); // Coprocessor unusable: OS restores the FPU context.
+                return;
+            }
+        }
+        pc = nextPc;
+        nextPc += 4;
+        execute(instruction, address);
+    }
+
+    /** Event-bounded execution batching VI scanlines and RSP steps between hardware boundaries. */
+    void run(int budget) {
+        while (budget > 0) {
+            if (bus.interruptPending()) cp0[13] |= 0x400;
+            else cp0[13] &= ~0x400;
+            boolean rspActive = !bus.rspHalted();
+            int untilVi = bus.ticksUntilViEvent(budget);
+            long untilCompare = Integer.toUnsignedLong(cp0[11] - cp0[9]);
+            int untilCmp = untilCompare == 0 ? 1 : (int) Math.min(budget, untilCompare);
+            int slice = Math.min(untilVi, untilCmp);
+            if (rspActive && slice > 128) slice = 128;
+            int ran = 0;
+            boolean irqPossible = (cp0[12] & 7) == 1 && (cp0[12] & cp0[13] & 0xff00) != 0;
+            rspSyncedCount = cp0[9];
+            inSlice = rspActive;
+            idleCountdown = 0;
+            try {
+                while (ran < slice) {
+                    if (irqPossible && nextPc == pc + 4 && (cp0[12] & 7) == 1 && (cp0[12] & cp0[13] & 0xff00) != 0) {
+                        exception(0);
+                        irqPossible = false;
+                    }
+                    int address = pc;
+                    int following = nextPc;
+                    try {
+                        dispatch(address);
+                    } catch (Fault fault) {
+                        handleFault(fault, address, following);
+                        irqPossible = (cp0[12] & 7) == 1 && (cp0[12] & cp0[13] & 0xff00) != 0;
+                    } catch (ArithmeticException overflow) {
+                        pc = address;
+                        nextPc = following;
+                        exception(12 << 2);
+                    }
+                    ran++;
+                    if (++cp0[9] == cp0[11]) {
+                        cp0[13] |= 0x8000;
+                        irqPossible = true;
+                    }
+                    if (bus.interruptPending()) {
+                        cp0[13] |= 0x400;
+                        break;
+                    }
+                    if (!rspActive && !bus.rspHalted()) {
+                        // MIPS just unhalted RSP: end this slice so RSP starts on schedule.
+                        break;
+                    }
+                    if (idleCountdown > 0 && --idleCountdown == 0) {
+                        if (address == pc + 4 && nextPc == pc + 4 && (pc & 0xc0000003) == 0x80000000
+                                && (pc & 0x1fffffff) <= 0x3ffff8
+                                && (cp0[13] & 0xff00) == 0
+                                && (long) N64Memory.BE_LONG.get(rdram, pc & 0x1fffffff) == 0x1000ffff00000000L) {
+                            inSlice = false;
+                            int rspRem = rspActive ? Math.max(0, cp0[9] - rspSyncedCount) : 0;
+                            bus.advanceSlice(ran, rspRem);
+                            budget -= ran;
+                            ran = 0;
+                            long remCompare = Integer.toUnsignedLong(cp0[11] - cp0[9]);
+                            int skipped = bus.idle((int) Math.min(budget, Math.max(0, remCompare - 1)));
+                            cp0[9] += skipped;
+                            budget -= skipped;
+                            break;
+                        }
+                    }
+                }
+            } finally {
+                inSlice = false;
+            }
+            if (ran > 0) {
+                int rspRem = rspActive ? Math.max(0, cp0[9] - rspSyncedCount) : 0;
+                bus.advanceSlice(ran, rspRem);
+                budget -= ran;
+            }
         }
     }
 
-    /** A self-branch with a NOP delay slot can wait in pairs up to the next hardware event. */
-    void run(int budget) {
-        while (budget > 0) {
-            int previous = pc;
-            step();
-            budget--;
-            if (previous == pc + 4 && nextPc == pc + 4 && (pc >>> 30) == 2
-                    && (pc & 0x1fffffff) <= 0x3ffff8 && (pc & 3) == 0
-                    && !bus.interruptPending() && (cp0[13] & 0xff00) == 0
-                    && bus.read(pc & 0x1fffffff, 8) == 0x1000ffff00000000L) {
-                long untilCompare = Integer.toUnsignedLong(cp0[11] - cp0[9]);
-                int skipped = bus.idle((int) Math.min(budget, Math.max(0, untilCompare - 1)));
-                cp0[9] += skipped;
-                budget -= skipped;
+    private void handleFault(Fault fault, int address, int following) {
+        pc = address;
+        nextPc = following;
+        if (fault.code >= 1 && fault.code <= 5) {
+            cp0[8] = fault.address;
+            if (fault.code <= 3) {
+                cp0[10] = (fault.address & ~0x1fff) | (cp0[10] & 255);
+                cp0[4] = (cp0[4] & 0xff800000) | ((fault.address >>> 9) & 0x7ffff0);
             }
+        }
+        boolean refill = fault.refill && (cp0[12] & 2) == 0;
+        exception(fault.code << 2);
+        if (refill) {
+            pc -= 0x180;
+            nextPc = pc + 4;
         }
     }
 
@@ -113,6 +242,30 @@ final class MipsCpu {
         cp0[13] = (cp0[13] & 0xff00) | cause | (delay ? 0x80000000 : 0);
         pc = (cp0[12] & 0x00400000) != 0 ? 0xbfc00380 : 0x80000180;
         nextPc = pc + 4;
+    }
+
+    private int read32(int address) {
+        if ((address & 0xc0000003) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            if (phys <= rdramLimit) return (int) N64Memory.BE_INT.get(rdram, phys);
+            return (int) bus.read(phys, 4);
+        }
+        return (int) read(address, 4);
+    }
+
+    private void write32(int address, int value) {
+        if ((address & 0xc0000003) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            reservation = -1;
+            if (phys <= rdramLimit) {
+                N64Memory.BE_INT.set(rdram, phys, value);
+                if (bus.isDoubleResolution()) bus.copyRdpFromCpu(phys, 4);
+                return;
+            }
+            bus.write(phys, 4, value);
+            return;
+        }
+        write(address, 4, value);
     }
 
     long read(int address, int size) {
@@ -128,6 +281,12 @@ final class MipsCpu {
 
     private int physical(int address, boolean write) {
         if ((address >>> 30) == 2) return address & 0x1fffffff;
+        int vpn = address >>> 12;
+        int slot = vpn & TLB_CACHE_MASK;
+        int[] tags = write ? tlbWriteTag : tlbReadTag;
+        if (tags[slot] == vpn) {
+            return (write ? tlbWriteBase : tlbReadBase)[slot] | (address & 0xfff);
+        }
         for (TlbEntry entry : tlb) {
             if (entry == null || !entry.matches(address, cp0[10])) continue;
             int pairMask = entry.mask() | 0x1fff;
@@ -135,7 +294,15 @@ final class MipsCpu {
             int low = (address & (offsetMask + 1)) == 0 ? entry.low0() : entry.low1();
             if ((low & 2) == 0) throw new Fault(write ? 3 : 2, address, false);
             if (write && (low & 4) == 0) throw new Fault(1, address, false);
-            return (((low & 0x3fffffc0) << 6) & ~offsetMask) | (address & offsetMask);
+            int phys = (((low & 0x3fffffc0) << 6) & ~offsetMask) | (address & offsetMask);
+            int physPage = phys & ~0xfff;
+            tlbReadTag[slot] = vpn;
+            tlbReadBase[slot] = physPage;
+            if ((low & 4) != 0) {
+                tlbWriteTag[slot] = vpn;
+                tlbWriteBase[slot] = physPage;
+            }
+            return phys;
         }
         throw new Fault(write ? 3 : 2, address, true);
     }
@@ -272,14 +439,14 @@ final class MipsCpu {
             case 32 -> set(rt, (byte) read(target, 1));
             case 33 -> set(rt, (short) read(target, 2));
             case 34, 38 -> set(rt, (int) mergeLoad(target, 4, op == 34, b));
-            case 35 -> set(rt, (int) read(target, 4));
+            case 35 -> set(rt, read32(target));
             case 36 -> set(rt, read(target, 1));
             case 37 -> set(rt, read(target, 2));
-            case 39 -> set(rt, read(target, 4));
+            case 39 -> set(rt, Integer.toUnsignedLong(read32(target)));
             case 40 -> write(target, 1, b);
             case 41 -> write(target, 2, b);
             case 42, 46 -> mergeStore(target, 4, op == 42, b);
-            case 43 -> write(target, 4, b);
+            case 43 -> write32(target, (int) b);
             case 44, 45 -> mergeStore(target, 8, op == 44, b);
             case 47 -> { /* The interpreter accesses the bus directly and has no cache lines. */ }
             case 48, 52 -> { // LL, LLD
@@ -297,10 +464,10 @@ final class MipsCpu {
                 if (success) write(target, size, b);
                 set(rt, success ? 1 : 0);
             }
-            case 49 -> setFloat(rt, read(target, 4));
+            case 49 -> setFloat(rt, Integer.toUnsignedLong(read32(target)));
             case 53 -> setDouble(rt, read(target, 8));
             case 55 -> set(rt, read(target, 8));
-            case 57 -> write(target, 4, fpr[rt]);
+            case 57 -> write32(target, (int) fpr[rt]);
             case 61 -> write(target, 8, readDouble(rt));
             case 63 -> write(target, 8, b);
             default -> throw unsupported(instruction, address);
@@ -335,6 +502,30 @@ final class MipsCpu {
 
     private void floatingPoint(int instruction, int address, int format, int ft, int fs, int fd) {
         int fn = instruction & 63;
+        // Fast single-precision (format 16) float path avoids double conversion on 3D math.
+        if (format == 16 && fn <= 7) {
+            float fx = Float.intBitsToFloat((int) fpr[fs]);
+            float result = switch (fn) {
+                case 0 -> fx + Float.intBitsToFloat((int) fpr[ft]);
+                case 1 -> fx - Float.intBitsToFloat((int) fpr[ft]);
+                case 2 -> fx * Float.intBitsToFloat((int) fpr[ft]);
+                case 3 -> fx / Float.intBitsToFloat((int) fpr[ft]);
+                case 4 -> (float) Math.sqrt(fx);
+                case 5 -> Math.abs(fx);
+                case 6 -> fx;
+                default -> -fx;
+            };
+            setFloat(fd, Float.floatToRawIntBits(result));
+            return;
+        }
+        if (format == 16 && fn >= 48) {
+            float fx = Float.intBitsToFloat((int) fpr[fs]);
+            float fy = Float.intBitsToFloat((int) fpr[ft]);
+            int condition = Float.isNaN(fx) || Float.isNaN(fy) ? 1 : fx == fy ? 2 : fx < fy ? 4 : 0;
+            if ((fn & condition) != 0) fcr31 |= 1 << 23;
+            else fcr31 &= ~(1 << 23);
+            return;
+        }
         double x = switch (format) {
             case 16 -> Float.intBitsToFloat((int) fpr[fs]);
             case 17 -> Double.longBitsToDouble(readDouble(fs));
@@ -401,8 +592,10 @@ final class MipsCpu {
     }
 
     private void branch(boolean take, int address, int displacement, boolean likely) {
-        if (take) nextPc = address + 4 + displacement * 4;
-        else if (likely) { // An untaken branch-likely annuls its delay slot.
+        if (take) {
+            nextPc = address + 4 + displacement * 4;
+            if (displacement == -1) idleCountdown = 2;
+        } else if (likely) { // An untaken branch-likely annuls its delay slot.
             pc = nextPc;
             nextPc += 4;
         }
@@ -415,9 +608,12 @@ final class MipsCpu {
     private void cp0(int instruction, int address, int rs, int rt, int rd) {
         if ((instruction & 0x7ff) == 0 && rs <= 1) set(rt, rd == 1 ? randomIndex() : cp0[rd]);
         else if ((instruction & 0x7ff) == 0 && (rs == 4 || rs == 5)) {
+            if (rd == 9) syncRspMidSlice();
             if (rd == 6) wiredAt = cp0[9];
+            if (rd == 10 && ((cp0[10] ^ (int) r[rt]) & 255) != 0) invalidateTlbCache();
             if (rd == 13) cp0[13] = (cp0[13] & ~0x300) | ((int) r[rt] & 0x300);
             else cp0[rd] = (int) r[rt];
+            if (rd == 9) rspSyncedCount = cp0[9];
             if (rd == 11) cp0[13] &= ~0x8000;
         } else if (instruction == 0x42000008) { // TLBP
             cp0[0] = 0x80000000;
@@ -436,6 +632,7 @@ final class MipsCpu {
         } else if (instruction == 0x42000002 || instruction == 0x42000006) {
             int index = instruction == 0x42000002 ? cp0[0] & 31 : randomIndex();
             tlb[index] = new TlbEntry(cp0[5] & 0x01ffe000, cp0[10], cp0[2], cp0[3]);
+            invalidateTlbCache();
         } else if (instruction == 0x42000018) {
             reservation = -1;
             boolean errorLevel = (cp0[12] & 4) != 0;
@@ -490,5 +687,52 @@ final class MipsCpu {
             return ((high ^ address) & ~(mask | 0x1fff)) == 0
                     && ((low0 & low1 & 1) != 0 || ((high ^ asid) & 255) == 0);
         }
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeLongs(r);
+        out.writeInts(cp0);
+        for (TlbEntry entry : tlb) {
+            out.writeBoolean(entry != null);
+            if (entry != null) {
+                out.writeInt(entry.mask);
+                out.writeInt(entry.high);
+                out.writeInt(entry.low0);
+                out.writeInt(entry.low1);
+            }
+        }
+        out.writeInt(pc);
+        out.writeInt(nextPc);
+        out.writeLong(hi);
+        out.writeLong(lo);
+        out.writeInt(fcr31);
+        out.writeInt(reservation);
+        out.writeInt(wiredAt);
+        out.writeLongs(fpr);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readLongs(r);
+        r[0] = 0;
+        in.readInts(cp0);
+        for (int i = 0; i < tlb.length; i++) {
+            if (in.readBoolean()) {
+                tlb[i] = new TlbEntry(in.readInt(), in.readInt(), in.readInt(), in.readInt());
+            } else {
+                tlb[i] = null;
+            }
+        }
+        pc = in.readInt();
+        nextPc = in.readInt();
+        hi = in.readLong();
+        lo = in.readLong();
+        fcr31 = in.readInt();
+        reservation = in.readInt();
+        wiredAt = in.readInt();
+        in.readLongs(fpr);
+        inSlice = false;
+        idleCountdown = 0;
+        rspSyncedCount = cp0[9];
+        invalidateTlbCache();
     }
 }

@@ -6,6 +6,7 @@ import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.ExperimentalAudio;
 import org.example.touemu.core.Input;
 import org.example.touemu.core.RomImage;
+import org.example.touemu.core.StateCodec;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -26,6 +27,10 @@ public final class N64Console extends ExperimentalConsole {
     private final boolean hasZ64Archive;
     private boolean directBoot;
     private long audioClock;
+    private boolean componentTiming;
+    private long audioAdvanceNanos;
+    private static final int STATE_MAGIC = 0x3134364E; // "N641"
+    private static final int STATE_VERSION = 1;
     private static final int COUNT_HZ = 46_875_000;
     private static final long NTSC_FRAME_TICKS = (long) COUNT_HZ * 1001;
     private long frameTickRemainder;
@@ -63,6 +68,30 @@ public final class N64Console extends ExperimentalConsole {
     @Override public Input input() { return port(1); }
     @Override public Input secondInput() { return port(2); }
     @Override public boolean rumbleActive() { return port(1).rumbling(); }
+    @Override public boolean supportsSnapshots() { return true; }
+
+    @Override
+    public byte[] captureState() {
+        StateCodec.Writer out = new StateCodec.Writer(STATE_MAGIC, STATE_VERSION, 262144);
+        out.writeBoolean(directBoot);
+        out.writeLong(audioClock);
+        out.writeLong(frameTickRemainder);
+        cpu.saveState(out);
+        memory.saveState(out);
+        return out.toByteArray();
+    }
+
+    @Override
+    public void restoreState(byte[] snapshot) {
+        StateCodec.Reader in = new StateCodec.Reader(snapshot, STATE_MAGIC, STATE_VERSION);
+        directBoot = in.readBoolean();
+        audioClock = in.readLong();
+        frameTickRemainder = in.readLong();
+        cpu.loadState(in);
+        memory.loadState(in);
+        in.finish();
+    }
+
     @Override public byte[] batteryData() {
         return memory.batteryData();
     }
@@ -95,6 +124,21 @@ public final class N64Console extends ExperimentalConsole {
 
     @Override public double frameRate() { return memory.tv == 0 ? 50 : 60_000.0 / 1001.0; }
 
+    public void setComponentTiming(boolean enabled) {
+        componentTiming = enabled;
+        audioAdvanceNanos = 0;
+    }
+
+    public long takeAudioAdvanceNanos() {
+        long nanos = audioAdvanceNanos;
+        audioAdvanceNanos = 0;
+        return nanos;
+    }
+
+    public long cpuStateHash() {
+        return cpu.stateHash();
+    }
+
     /** Clock AI from Count in short bursts so DMA interrupts can wake the CPU within a field. */
     @Override
     public void runFrame() {
@@ -107,8 +151,15 @@ public final class N64Console extends ExperimentalConsole {
             cpu.run(ticks);
             remaining -= ticks;
             audioClock += (long) ticks * memory.audio.sampleRate();
-            memory.audio.advance((int) (audioClock / COUNT_HZ));
+            int samples = (int) (audioClock / COUNT_HZ);
             audioClock %= COUNT_HZ;
+            if (componentTiming) {
+                long t0 = System.nanoTime();
+                memory.audio.advance(samples);
+                audioAdvanceNanos += System.nanoTime() - t0;
+            } else {
+                memory.audio.advance(samples);
+            }
         }
     }
 

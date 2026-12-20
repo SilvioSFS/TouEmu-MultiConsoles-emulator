@@ -1,5 +1,7 @@
 package org.example.touemu.nds;
 
+import org.example.touemu.core.StateCodec;
+
 import java.time.LocalDateTime;
 import java.util.Arrays;
 
@@ -150,4 +152,38 @@ final class DsSerial {
     }
 
     private static int bcd(int number) { return number / 10 * 16 + number % 10; }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeInts(power);
+        out.writeInt(device);
+        out.writeInt(phase);
+        out.writeInt(command);
+        out.writeInt(address);
+        out.writeInt(sample);
+        out.writeInt(response);
+        out.writeInt(pins);
+        out.writeInt(bit);
+        out.writeInt(shift);
+        out.writeInt(rtcCommand);
+        out.writeInt(status1);
+        out.writeInt(status2);
+        out.writeLong(date);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readInts(power);
+        device = in.readInt();
+        phase = in.readInt();
+        command = in.readInt();
+        address = in.readInt();
+        sample = in.readInt();
+        response = in.readInt();
+        pins = in.readInt();
+        bit = in.readInt();
+        shift = in.readInt();
+        rtcCommand = in.readInt();
+        status1 = in.readInt();
+        status2 = in.readInt();
+        date = in.readLong();
+    }
 }

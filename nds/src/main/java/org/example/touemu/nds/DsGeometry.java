@@ -1,5 +1,7 @@
 package org.example.touemu.nds;
 
+import org.example.touemu.core.StateCodec;
+
 import java.util.Arrays;
 
 /** Synchronous geometry engine. Coordinates and matrix parameters arrive as fixed-point values. */
@@ -231,21 +233,27 @@ final class DsGeometry {
         int minY = Math.max(0, (int) Math.min(a.y, Math.min(b.y, c.y)));
         int maxY = Math.min(HEIGHT - 1, (int) Math.max(a.y, Math.max(b.y, c.y)));
         int format = (tex >>> 26) & 7;
+        float invAW = 1f / a.w, invBW = 1f / b.w, invCW = 1f / c.w;
+        float duDx = (c.y - b.y) * inverse;
+        float dvDx = (a.y - c.y) * inverse;
+        float startPx = minX + 0.5f;
         for (int py = minY; py <= maxY; py++) {
-            for (int px = minX; px <= maxX; px++) {
-                float u = edge(b, c, px + .5f, py + .5f) * inverse;
-                float v = edge(c, a, px + .5f, py + .5f) * inverse;
-                float w = 1 - u - v;
+            float fy = py + 0.5f;
+            float u = edge(b, c, startPx, fy) * inverse;
+            float v = edge(c, a, startPx, fy) * inverse;
+            int rowBase = py * WIDTH;
+            for (int px = minX; px <= maxX; px++, u += duDx, v += dvDx) {
+                float w = 1f - u - v;
                 if (u < 0 || v < 0 || w < -0.00001f) continue;
-                int index = py * WIDTH + px;
+                int index = rowBase + px;
                 float z = a.z * u + b.z * v + c.z * w;
                 if (z > depth[index]) continue;
                 int result = a.color;
                 if (format != 0) {
-                    u /= a.w; v /= b.w; w /= c.w;
-                    float scale = 1 / (u + v + w);
-                    int tx = (int) Math.floor((a.s * u + b.s * v + c.s * w) * scale);
-                    int ty = (int) Math.floor((a.t * u + b.t * v + c.t * w) * scale);
+                    float uw = u * invAW, vw = v * invBW, ww = w * invCW;
+                    float scale = 1f / (uw + vw + ww);
+                    int tx = (int) Math.floor((a.s * uw + b.s * vw + c.s * ww) * scale);
+                    int ty = (int) Math.floor((a.t * uw + b.t * vw + c.t * ww) * scale);
                     result = sample(format, tx, ty);
                     if (result == 0) continue;
                     if ((attributes & 48) == 0 && a.color != -1) result = modulate(result, a.color);
@@ -325,5 +333,94 @@ final class DsGeometry {
     private static final class Vertex {
         float x, y, z, w, s, t;
         int color;
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeInts(args);
+        out.writeInt(packed);
+        out.writeInt(command);
+        out.writeInt(used);
+        out.writeInt(required);
+        out.writeFloats(projection);
+        out.writeFloats(model);
+        out.writeFloats(texture);
+        out.writeFloats(clip);
+        out.writeFloats(operand);
+        out.writeFloats(product);
+        for (float[] matrix : stack) out.writeFloats(matrix);
+        out.writeInt(mode);
+        out.writeInt(pointer);
+        out.writeInt(viewport);
+        for (Vertex v : vertices) {
+            out.writeFloat(v.x);
+            out.writeFloat(v.y);
+            out.writeFloat(v.z);
+            out.writeFloat(v.w);
+            out.writeFloat(v.s);
+            out.writeFloat(v.t);
+            out.writeInt(v.color);
+        }
+        out.writeSparseInts(front, 0);
+        out.writeSparseInts(back, 0);
+        out.writeSparseFloats(depth, Float.POSITIVE_INFINITY);
+        out.writeInt(color);
+        out.writeInt(count);
+        out.writeInt(primitive);
+        out.writeInt(x);
+        out.writeInt(y);
+        out.writeInt(z);
+        out.writeInt(tex);
+        out.writeInt(palette);
+        out.writeInt(attributes);
+        out.writeInt(material);
+        out.writeFloat(s);
+        out.writeFloat(t);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readInts(args);
+        packed = in.readInt();
+        command = in.readInt();
+        used = in.readInt();
+        required = in.readInt();
+        if (used < 0 || used > args.length || required < 0 || required > args.length) {
+            throw new IllegalArgumentException("Estado 3D DS inválido.");
+        }
+        in.readFloats(projection);
+        in.readFloats(model);
+        in.readFloats(texture);
+        in.readFloats(clip);
+        in.readFloats(operand);
+        in.readFloats(product);
+        for (float[] matrix : stack) in.readFloats(matrix);
+        mode = in.readInt();
+        pointer = in.readInt();
+        if (pointer < 0 || pointer > 31) throw new IllegalArgumentException("Pilha 3D DS inválida.");
+        viewport = in.readInt();
+        for (Vertex v : vertices) {
+            v.x = in.readFloat();
+            v.y = in.readFloat();
+            v.z = in.readFloat();
+            v.w = in.readFloat();
+            v.s = in.readFloat();
+            v.t = in.readFloat();
+            v.color = in.readInt();
+        }
+        in.readSparseInts(front, 0);
+        in.readSparseInts(back, 0);
+        in.readSparseFloats(depth, Float.POSITIVE_INFINITY);
+        color = in.readInt();
+        count = in.readInt();
+        if (count < 0 || count > vertices.length) throw new IllegalArgumentException("Vértices 3D DS inválidos.");
+        primitive = in.readInt();
+        x = in.readInt();
+        y = in.readInt();
+        z = in.readInt();
+        tex = in.readInt();
+        palette = in.readInt();
+        attributes = in.readInt();
+        material = in.readInt();
+        s = in.readFloat();
+        t = in.readFloat();
     }
 }

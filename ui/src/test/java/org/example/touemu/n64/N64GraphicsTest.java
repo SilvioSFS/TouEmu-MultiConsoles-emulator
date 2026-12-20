@@ -87,6 +87,38 @@ class N64GraphicsTest {
     }
 
     @Test
+    void intensity8BitColorImageSupportsFillAndCombineUsedByZeldaPauseMenu() {
+        var ram = ByteBuffer.allocate(2048);
+        var rdp = new Rdp(ram.array());
+        // Exact Zelda OoT pause-menu format: format 4 (I), 8 bits (size 1), stride 4.
+        ram.putInt(0xff880003).putInt(512);
+        // Fill mode (cycleType = 3) with four distinct 8-bit lanes packed into fill color.
+        ram.putInt(0xef300000).putInt(0);
+        ram.putInt(0xf7000000).putInt(0x11223344);
+        ram.putInt(0xf600c000).putInt(0); // (0,0)-(3,0) inclusive
+        // 1-cycle primitive intensity draw at (0,1)-(1,1) with alpha blend disabled.
+        ram.putInt(0xef000000).putInt(0);
+        ram.putInt(0xfa000000).putInt(0x800000ff); // R/I = 0x80
+        ram.putInt(0xfc000000).putInt((3 << 6) | 3); // combiner -> primitive
+        ram.putInt(0xf6008008).putInt(0x00000004); // (0,1)-(2,2) exclusive -> (0,1) and (1,1)
+        // SetConvert / SetKey commands should be accepted without halting emulation.
+        ram.putInt(0xec000000).putInt(0);
+        ram.putInt(0xea000000).putInt(0);
+        ram.putInt(0xeb000000).putInt(0);
+        ram.putInt(0xe9000000).putInt(0);
+
+        rdp.write(0, 0);
+        assertTrue(rdp.write(4, ram.position()));
+        assertEquals(0x11, ram.get(512) & 0xff);
+        assertEquals(0x22, ram.get(513) & 0xff);
+        assertEquals(0x33, ram.get(514) & 0xff);
+        assertEquals(0x44, ram.get(515) & 0xff);
+        assertEquals(0x80, ram.get(516) & 0xff);
+        assertEquals(0x80, ram.get(517) & 0xff);
+        assertEquals(0x00, ram.get(518) & 0xff);
+    }
+
+    @Test
     void loadsAndCopiesRgbaTextureWithoutOverrunningTheRectangle() {
         var ram = ByteBuffer.allocate(1024);
         var rdp = new Rdp(ram.array());

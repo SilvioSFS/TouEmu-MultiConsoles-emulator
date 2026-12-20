@@ -1,11 +1,19 @@
 package org.example.touemu.n64;
 
+import org.example.touemu.core.StateCodec;
+
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.zip.CRC32;
 
 /** Big-endian physical bus for the CPU and the supported DMA engines. */
 final class N64Memory {
+    static final VarHandle BE_SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.BIG_ENDIAN);
+    static final VarHandle BE_INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+    static final VarHandle BE_LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
     private static final int SRAM = 0x08000000;
     private static final int CART = 0x10000000;
     private static final int SP = 0x04000000;
@@ -17,7 +25,6 @@ final class N64Memory {
     final int tv;
     private final int ticksPerLine;
     private final byte[] rdram = new byte[4 << 20];
-    private final ByteBuffer words = ByteBuffer.wrap(rdram);
     private final byte[] sp = new byte[8192];
     private final byte[] pifRam = new byte[64];
     final Pif pif;
@@ -33,7 +40,10 @@ final class N64Memory {
     private int lineTicks;
     private int spAddress, spDramAddress;
     private int semaphore;
+    private Runnable rspSync;
     private final Rsp rsp = new Rsp(this, sp);
+
+    void setRspSync(Runnable rspSync) { this.rspSync = rspSync; }
 
     N64Memory(byte[] rom, N64Console.SaveType type) {
         save = new CartridgeSave(type.capacity);
@@ -95,14 +105,15 @@ final class N64Memory {
             throw new UnsupportedOperationException(String.format("N64: endereço de boot inválido %08x", entry));
         }
         System.arraycopy(rom, 0x1000, rdram, offset, length);
-        words.putInt(0x300, tv);
-        words.putInt(0x308, 0xb0000000);
-        words.putInt(0x310, switch (cic) {
+        BE_INT.set(rdram, 0x300, tv);
+        BE_INT.set(rdram, 0x308, 0xb0000000);
+        int cicSeed = switch (cic) {
             case 6103, 6105 -> cic;
             case 6106 -> 6104;
             default -> 0;
-        });
-        words.putInt(cic == 6105 ? 0x3f0 : 0x318, rdram.length);
+        };
+        BE_INT.set(rdram, 0x310, cicSeed);
+        BE_INT.set(rdram, cic == 6105 ? 0x3f0 : 0x318, rdram.length);
         return entry;
     }
 
@@ -118,15 +129,22 @@ final class N64Memory {
         for (int port = 0; port < 4; port++) pif.port(port).restorePak(data, save.size() + port * N64Controller.PAK_SIZE);
     }
 
+    byte[] rdram() { return rdram; }
+    boolean rspHalted() { return rsp.halted(); }
+    boolean isDoubleResolution() { return rdp.isDoubleResolution(); }
+    void copyRdpFromCpu(int address, int count) { rdp.copyFromCpu(address, count); }
+
     int fetch(int address) {
-        if (address > rdram.length - 4) return (int) read(address, 4);
-        return words.getInt(address);
+        if (address <= rdram.length - 4) return (int) BE_INT.get(rdram, address);
+        return (int) read(address, 4);
     }
 
     long read(int address, int size) {
         if (address >= 0 && address <= rdram.length - size) {
-            if (size == 4) return Integer.toUnsignedLong(words.getInt(address));
-            if (size == 8) return words.getLong(address);
+            if (size == 4) return Integer.toUnsignedLong((int) BE_INT.get(rdram, address));
+            if (size == 8) return (long) BE_LONG.get(rdram, address);
+            if (size == 2) return ((short) BE_SHORT.get(rdram, address)) & 0xffffL;
+            if (size == 1) return rdram[address] & 0xffL;
         }
         if (address >= SRAM && address < SRAM + 0x20000) {
             long value = 0;
@@ -145,14 +163,18 @@ final class N64Memory {
 
     void write(int address, int size, long value) {
         if (address >= 0 && address <= rdram.length - size) {
-            switch (size) {
-                case 1 -> rdram[address] = (byte) value;
-                case 2 -> words.putShort(address, (short) value);
-                case 4 -> words.putInt(address, (int) value);
-                case 8 -> words.putLong(address, value);
-                default -> throw new IllegalArgumentException();
+            if (size == 4) {
+                BE_INT.set(rdram, address, (int) value);
+            } else if (size == 8) {
+                BE_LONG.set(rdram, address, value);
+            } else if (size == 2) {
+                BE_SHORT.set(rdram, address, (short) value);
+            } else if (size == 1) {
+                rdram[address] = (byte) value;
+            } else {
+                throw new IllegalArgumentException();
             }
-            if (rdp.samples().length > 1) rdp.copyFromCpu(address, size);
+            if (rdp.isDoubleResolution()) rdp.copyFromCpu(address, size);
             return;
         }
         if (size == 4 && address == SRAM + 0x10000 && save.flash()) {
@@ -170,7 +192,10 @@ final class N64Memory {
         if (address >= 0 && address < rdram.length) return rdram[address] & 255;
         // Software probes the unpopulated Expansion Pak area by writing and reading it back.
         if (address >= rdram.length && address < 0x00800000) return 0;
-        if (address >= SP && address < SP + sp.length) return sp[address - SP] & 255;
+        if (address >= SP && address < SP + sp.length) {
+            flushRsp();
+            return sp[address - SP] & 255;
+        }
         if (address >= PIF_RAM && address < PIF_RAM + pifRam.length) return pifRam[address - PIF_RAM] & 255;
         if (address >= CART && address - CART < rom.length) return rom[address - CART] & 255;
         throw unmapped(address);
@@ -180,6 +205,7 @@ final class N64Memory {
         if (address >= 0 && address < rdram.length) rdram[address] = (byte) value;
         else if (address >= rdram.length && address < 0x00800000) return;
         else if (address >= SP && address < SP + sp.length) {
+            flushRsp();
             int offset = address - SP;
             sp[offset] = (byte) value;
             rsp.invalidateInstructions(offset, 1);
@@ -194,6 +220,7 @@ final class N64Memory {
     }
 
     private int readRegister(int address) {
+        if (!rsp.halted()) flushRsp();
         if (address >= 0x04500000 && address < 0x04500018) return audio.read(address & 31);
         if (address >= 0x04100000 && address < 0x04100020) return rdp.read(address & 31);
         return switch (address) {
@@ -222,6 +249,7 @@ final class N64Memory {
     }
 
     private void writeRegister(int address, int value) {
+        if (!rsp.halted()) flushRsp();
         if (address >= 0x04500000 && address < 0x04500018) {
             if (address == 0x0450000c) interrupts &= ~(1 << 2);
             else audio.write(address & 31, value);
@@ -312,22 +340,73 @@ final class N64Memory {
         return (interrupts & interruptMask) != 0;
     }
 
+    void flushRsp() {
+        if (rspSync != null && !rsp.halted()) {
+            rspSync.run();
+        }
+    }
+
+    void runRsp(int ticks) {
+        if (ticks > 0 && !rsp.halted() && rsp.run(ticks)) {
+            interrupts |= 1;
+        }
+    }
+
+    void advanceSlice(int viTicks, int rspTicks) {
+        if (rspTicks > 0 && !rsp.halted() && rsp.run(rspTicks)) {
+            interrupts |= 1;
+        }
+        advanceVi(viTicks);
+    }
+
     int idle(int budget) {
+        flushRsp();
         int ticks = budget & ~1;
         boolean scanning = (vi[6] & 1023) != 0;
         if (scanning) ticks = Math.min(ticks, (ticksPerLine - lineTicks - 1) & ~1);
         // Only the CPU is idle. Keep running SP, and finish the delay slot before taking an IRQ.
-        for (int i = 0; i < ticks && (rsp.status() & 1) == 0; i += 2) {
-            if (rsp.step()) interrupts |= 1;
-            if (rsp.step()) interrupts |= 1;
-            if (interruptPending()) ticks = i + 2;
+        if (!rsp.halted() && ticks > 0) {
+            int ran = 0;
+            while (ran < ticks && !rsp.halted()) {
+                int step = Math.min(64, ticks - ran);
+                int executed = rsp.runCounted(step);
+                if (rsp.breakRaised()) interrupts |= 1;
+                ran += executed;
+                if (interruptPending()) {
+                    ticks = (ran + 1) & ~1;
+                    break;
+                }
+            }
         }
         if (scanning) lineTicks += ticks;
         return ticks;
     }
 
+    int ticksUntilViEvent(int max) {
+        int halfLines = vi[6] & 1023;
+        if (halfLines == 0) return max;
+        return Math.min(max, Math.max(1, ticksPerLine - lineTicks));
+    }
+
+    void advanceVi(int ticks) {
+        int halfLines = vi[6] & 1023;
+        if (halfLines == 0) return;
+        int next = lineTicks + ticks;
+        if (next < ticksPerLine) {
+            lineTicks = next;
+            return;
+        }
+        lineTicks = next;
+        while (lineTicks >= ticksPerLine) {
+            lineTicks -= ticksPerLine;
+            vi[4] += 2;
+            if (vi[4] >= halfLines) vi[4] = 0;
+            if (vi[4] == (vi[3] & 1023)) interrupts |= 8;
+        }
+    }
+
     void tick() {
-        if (rsp.step()) interrupts |= 1;
+        if (!rsp.halted() && rsp.step()) interrupts |= 1;
         // Approximate scanline timing at one Count tick per interpreter step.
         int halfLines = vi[6] & 1023;
         if (halfLines != 0 && ++lineTicks >= ticksPerLine) {
@@ -373,5 +452,47 @@ final class N64Memory {
 
     private static UnsupportedOperationException unmapped(int address) {
         return new UnsupportedOperationException(String.format("Endereço N64 ainda indisponível: %08x", address));
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeSparseBytes(rdram);
+        out.writeSparseBytes(sp);
+        out.writeBytes(pifRam);
+        out.writeInts(pi);
+        out.writeInts(vi);
+        out.writeInt(siAddress);
+        out.writeInt(siStatus);
+        out.writeInt(interrupts);
+        out.writeInt(interruptMask);
+        out.writeInt(lineTicks);
+        out.writeInt(spAddress);
+        out.writeInt(spDramAddress);
+        out.writeInt(semaphore);
+        rsp.saveState(out);
+        rdp.saveState(out);
+        audio.saveState(out);
+        save.saveState(out);
+        pif.saveState(out);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readSparseBytes(rdram);
+        in.readSparseBytes(sp);
+        in.readBytes(pifRam);
+        in.readInts(pi);
+        in.readInts(vi);
+        siAddress = in.readInt();
+        siStatus = in.readInt();
+        interrupts = in.readInt();
+        interruptMask = in.readInt();
+        lineTicks = in.readInt();
+        spAddress = in.readInt();
+        spDramAddress = in.readInt();
+        semaphore = in.readInt();
+        rsp.loadState(in);
+        rdp.loadState(in);
+        audio.loadState(in);
+        save.loadState(in);
+        pif.loadState(in);
     }
 }

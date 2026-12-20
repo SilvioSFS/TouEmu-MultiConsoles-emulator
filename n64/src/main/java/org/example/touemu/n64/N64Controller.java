@@ -2,6 +2,7 @@ package org.example.touemu.n64;
 
 import org.example.touemu.core.Input;
 import org.example.touemu.core.InputState;
+import org.example.touemu.core.StateCodec;
 
 import java.util.Arrays;
 
@@ -129,5 +130,16 @@ public final class N64Controller implements Input {
             }
         }
         return (byte) value;
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeSparseBytes(pak);
+        out.writeBoolean(rumbling);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readSparseBytes(pak);
+        boolean savedRumble = in.readBoolean();
+        rumbling = connected && accessory == Accessory.RUMBLE_PAK && savedRumble;
     }
 }

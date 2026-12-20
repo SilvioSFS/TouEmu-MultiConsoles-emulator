@@ -249,6 +249,9 @@
                     <argument>--main-class</argument><argument>${touemu.mainClass}</argument>
                     <argument>--add-modules</argument><argument>java.desktop,jdk.unsupported</argument>
                     <argument>--java-options</argument><argument>--enable-native-access=ALL-UNNAMED</argument>
+                    <argument>--java-options</argument><argument>-XX:+UseG1GC</argument>
+                    <argument>--java-options</argument><argument>-XX:MaxGCPauseMillis=10</argument>
+                    <argument>--java-options</argument><argument>-XX:+TieredCompilation</argument>
                     <argument>--icon</argument><argument>${touemu.art}/touemu-icon.${jpackage.iconExtension}</argument>
                     <argument>--license-file</argument><argument>${project.basedir}/../LICENSE</argument>
                   </arguments>

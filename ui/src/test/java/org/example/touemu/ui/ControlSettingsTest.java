@@ -10,8 +10,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import static org.example.touemu.ui.ControlAction.*;
 import static org.example.touemu.ui.PadControl.Kind.*;
@@ -175,6 +177,67 @@ class ControlSettingsTest {
         assertTrue(described.contains("Bluetooth"));
         assertTrue(described.contains("bateria 50%"));
         assertFalse(described.contains("carregando"));
+    }
+
+    @Test
+    void deduplicateMergesUsbAndBluetoothSameSerialAcrossDifferentBusGuids() {
+        var bt = new GamepadBackend.Identity("050000004c050000c405000000010000", "AA:BB:CC:11",
+                "DualShock 4", GamepadBackend.Connection.WIRELESS);
+        var usb = new GamepadBackend.Identity("030000004c050000c405000011010000", "aa:bb:cc:11",
+                "DualShock 4", GamepadBackend.Connection.WIRED);
+        var kept = GamepadBackend.deduplicate(List.of(bt, usb), Function.identity());
+        assertEquals(List.of(usb), kept);
+    }
+
+    @Test
+    void deduplicatePreservesTwoIdenticalControllersWithoutSerialAndMergesUsbPlusBluetooth() {
+        var pad1Usb = new GamepadBackend.Identity("030000005e040000ea02000001000000", null,
+                "Xbox Wireless Controller", GamepadBackend.Connection.WIRED);
+        var pad2Usb = new GamepadBackend.Identity("030000005e040000ea02000001000000", "",
+                "Xbox Wireless Controller", GamepadBackend.Connection.WIRED);
+        assertEquals(2, GamepadBackend.deduplicate(List.of(pad1Usb, pad2Usb), Function.identity()).size());
+
+        var pad1Bt = new GamepadBackend.Identity("050000005e040000ea02000001000000", null,
+                "Xbox Wireless Controller", GamepadBackend.Connection.WIRELESS);
+        var pad2Bt = new GamepadBackend.Identity("050000005e040000ea02000001000000", null,
+                "Xbox Wireless Controller", GamepadBackend.Connection.WIRELESS);
+        // 1 wired + 2 wireless -> merges 1 wireless duplicate with the wired one, keeps 2 distinct controllers.
+        var merged = GamepadBackend.deduplicate(List.of(pad1Bt, pad1Usb, pad2Bt), Function.identity());
+        assertEquals(2, merged.size());
+        assertTrue(merged.contains(pad1Usb));
+    }
+
+    @Test
+    void triggerNormalizationHandlesRestAtMinusOneZeroAndPlusOneAndDpadWorksAsAxis() {
+        assertEquals(0.0f, GamepadBackend.normalizeTrigger(-1.0f, -1.0f), 1e-4f);
+        assertEquals(0.5f, GamepadBackend.normalizeTrigger(0.0f, -1.0f), 1e-4f);
+        assertEquals(1.0f, GamepadBackend.normalizeTrigger(1.0f, -1.0f), 1e-4f);
+        assertEquals(0.4f, GamepadBackend.normalizeTrigger(0.4f, 0.0f), 1e-4f);
+        assertEquals(0.0f, GamepadBackend.normalizeTrigger(1.0f, 1.0f), 1e-4f);
+        assertEquals(-0.5f, GamepadBackend.normalizeTrigger(0.0f, 1.0f), 1e-4f);
+
+        // Generic controller reporting D-pad on axes 6 and 7.
+        var axisBindings = new InputBindings(Map.of(), Map.of(),
+                Map.of(LEFT, new PadControl(AXIS_NEGATIVE, 6), RIGHT, new PadControl(AXIS_POSITIVE, 6),
+                        UP, new PadControl(AXIS_NEGATIVE, 7), DOWN, new PadControl(AXIS_POSITIVE, 7)),
+                20, 20, 35);
+        var pad = gamepad(GamepadBackend.Model.GENERIC, GamepadBackend.Connection.WIRELESS, false,
+                Set.of(), new float[] {0, 0, 0, 0, 0, 0, -1.0f, 1.0f}, 0);
+        var pressed = EnumSet.noneOf(ControlAction.class);
+        axisBindings.collectPad(pad, pressed);
+        assertEquals(EnumSet.of(LEFT, DOWN), pressed);
+    }
+
+    @Test
+    void modelClassificationRecognizesNameFallbackWithoutReclassifyingGenericAndroidMode() {
+        assertEquals(GamepadBackend.Model.PLAYSTATION,
+                GamepadBackend.classifyModel(0, "Sony DualSense Wireless Controller"));
+        assertEquals(GamepadBackend.Model.XBOX,
+                GamepadBackend.classifyModel(0, "Xbox One S Controller"));
+        assertEquals(GamepadBackend.Model.SWITCH,
+                GamepadBackend.classifyModel(0, "Nintendo Switch Pro Controller"));
+        assertEquals(GamepadBackend.Model.GENERIC,
+                GamepadBackend.classifyModel(0, "GameSir-Nova Lite"));
     }
 
     private static GamepadBackend.Gamepad gamepad(GamepadBackend.Model model, GamepadBackend.Connection connection,

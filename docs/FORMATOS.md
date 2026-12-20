@@ -42,7 +42,7 @@ No desktop, a biblioteca conserva o caminho do ZIP e o da entrada em `~/.emulado
 
 ## Estados e save de bateria
 
-O save de bateria guarda dados gravados pelo jogo. Um estado salvo registra a execução inteira e permite retomar aquele instante. DS e N64 oferecem apenas o primeiro recurso.
+O save de bateria guarda dados gravados pelo jogo. Um estado salvo registra a execução inteira e permite retomar aquele instante. Todos os cinco consoles (GBA, GB/GBC, NES, DS e N64) oferecem estados salvos e rebobinagem no desktop; DS e N64 também gravam saves de bateria `.sav` automaticamente.
 
 ### Saves de DS e N64
 
@@ -59,11 +59,11 @@ O [leitor de saves](../core/src/main/java/org/example/touemu/core/ExperimentalCo
 
 No N64, escolha **Preferências → Memória de novos cartuchos do N64** antes de abrir um jogo sem save. A seleção vale para novos arquivos até ser alterada. O padrão é SRAM e preserva o formato anterior de 160 KiB. Os demais totais são 131.584 bytes para EEPROM 4 Kbit, 133.120 para EEPROM 16 Kbit e 262.144 para FlashRAM. Um save válido define o tipo pelo tamanho em bytes e prevalece sobre o menu. Para testar outra capacidade, feche o jogo e guarde uma cópia do arquivo anterior fora da pasta de saves.
 
-### Estados de GBA, GB/GBC e NES no desktop
+### Estados salvos no desktop (GBA, GB/GBC, NES, DS e N64)
 
-**Emulação → Estados salvos…** usa `~/.emulador/games/<sha256-da-rom>/` e guarda os cinco slots em `slot1.state` a `slot5.state`. `auto.state` é o slot dedicado ao estado automático. Os arquivos incluem uma miniatura de 120 × 80, data, versão do TouEmu, plataforma e o estado do núcleo. O TouEmu confere esses dados e a integridade do estado antes de restaurá-lo. Já **F5/F7** salva ou carrega o estado rápido em memória. Estados ficam indisponíveis durante o cabo link e o netplay.
+**Emulação → Estados salvos…** usa `~/.emulador/games/<sha256-da-rom>/` e guarda os cinco slots em `slot1.state` a `slot5.state`. `auto.state` é o slot dedicado ao estado automático. Os arquivos incluem uma miniatura de 120 × 80, data, versão do TouEmu, plataforma e o estado do núcleo (em DS e N64, serializado com páginas esparsas de 4 KiB e CRC32). O TouEmu confere esses dados e a integridade do estado antes de restaurá-lo. Já **F5/F7** salva ou carrega o estado rápido em memória. Estados ficam indisponíveis durante o cabo link e o netplay.
 
-**Preferências → Estado automático** grava a cada 30 segundos durante a partida, na troca de jogo e ao fechar a janela. Ao abrir a mesma ROM, o TouEmu tenta restaurar o slot automático. A gravação independente do save de bateria `.sav` segue pendente. [Caminhos previstos para saves de bateria](../core/src/main/java/org/example/touemu/core/SaveStorage.java)
+**Preferências → Estado automático** grava a cada 30 segundos durante a partida, na troca de jogo e ao fechar a janela. Ao abrir a mesma ROM, o TouEmu tenta restaurar o slot automático. Em GBA, GB/GBC e NES, a gravação independente do save de bateria `.sav` segue pendente. [Caminhos previstos para saves de bateria](../core/src/main/java/org/example/touemu/core/SaveStorage.java)
 
 ## Códigos de trapaça
 

@@ -321,7 +321,9 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             case KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_2 -> Button.B;
             case KeyEvent.KEYCODE_BUTTON_X -> type == ConsoleType.NDS ? Button.X : null;
             case KeyEvent.KEYCODE_BUTTON_Y -> type == ConsoleType.NDS ? Button.Y : null;
-            case KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_Z -> type == ConsoleType.N64 ? Button.Z : null;
+            case KeyEvent.KEYCODE_BUTTON_L2 -> type == ConsoleType.N64 ? Button.Z : Button.L;
+            case KeyEvent.KEYCODE_BUTTON_R2 -> Button.R;
+            case KeyEvent.KEYCODE_BUTTON_Z -> type == ConsoleType.N64 ? Button.Z : null;
             case KeyEvent.KEYCODE_BUTTON_L1 -> Button.L;
             case KeyEvent.KEYCODE_BUTTON_R1 -> Button.R;
             case KeyEvent.KEYCODE_BUTTON_START -> Button.START;
@@ -346,37 +348,56 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     public boolean onGenericMotionEvent(MotionEvent event) {
         if (!choosingEntry && game != null && event.isFromSource(InputDevice.SOURCE_JOYSTICK)
                 && event.getAction() == MotionEvent.ACTION_MOVE) {
-            int mask = direction(event.getAxisValue(MotionEvent.AXIS_HAT_X), Button.LEFT, Button.RIGHT)
-                    | direction(event.getAxisValue(MotionEvent.AXIS_HAT_Y), Button.UP, Button.DOWN);
-            // Analog triggers (L2/R2) act as the shoulder buttons on every console.
-            if (event.getAxisValue(MotionEvent.AXIS_LTRIGGER) > 0.5f) mask |= bit(Button.L);
-            if (event.getAxisValue(MotionEvent.AXIS_RTRIGGER) > 0.5f) mask |= bit(Button.R);
-            float x = event.getAxisValue(MotionEvent.AXIS_X);
-            float y = event.getAxisValue(MotionEvent.AXIS_Y);
+            InputDevice device = event.getDevice();
+            float leftTrigger = Math.max(
+                    triggerAxis(event, device, MotionEvent.AXIS_LTRIGGER),
+                    triggerAxis(event, device, MotionEvent.AXIS_BRAKE));
+            float rightTrigger = Math.max(
+                    triggerAxis(event, device, MotionEvent.AXIS_RTRIGGER),
+                    triggerAxis(event, device, MotionEvent.AXIS_GAS));
+            float rightX = axisOrFallback(event, device, MotionEvent.AXIS_Z, MotionEvent.AXIS_RX);
+            float rightY = axisOrFallback(event, device, MotionEvent.AXIS_RZ, MotionEvent.AXIS_RY);
+            AndroidGamepadMapper.MotionResult mapped = AndroidGamepadMapper.mapMotion(
+                    type,
+                    event.getAxisValue(MotionEvent.AXIS_HAT_X),
+                    event.getAxisValue(MotionEvent.AXIS_HAT_Y),
+                    event.getAxisValue(MotionEvent.AXIS_X),
+                    event.getAxisValue(MotionEvent.AXIS_Y),
+                    rightX, rightY, leftTrigger, rightTrigger);
             if (type == ConsoleType.N64) {
                 stickDevice = event.getDeviceId();
-                physicalStick = Math.hypot(x, y) < 0.15 ? Preview.Point.CENTER : Preview.Point.stick(x, y);
+                physicalStick = mapped.stick();
                 publishStick();
-                mask |= direction(event.getAxisValue(MotionEvent.AXIS_Z), Button.C_LEFT, Button.C_RIGHT)
-                        | direction(event.getAxisValue(MotionEvent.AXIS_RZ), Button.C_UP, Button.C_DOWN);
-            } else {
-                mask |= direction(x, Button.LEFT, Button.RIGHT) | direction(y, Button.UP, Button.DOWN);
             }
-            axes.put(event.getDeviceId(), mask);
+            axes.put(event.getDeviceId(), mapped.buttonMask());
             publishButtons();
             return true;
         }
         return super.onGenericMotionEvent(event);
     }
 
-    private static int direction(float value, Button negative, Button positive) {
-        if (value < -0.5f) return bit(negative);
-        if (value > 0.5f) return bit(positive);
-        return 0;
+    private static float triggerAxis(MotionEvent event, InputDevice device, int axis) {
+        if (device == null) {
+            return AndroidGamepadMapper.normalizeTrigger(event.getAxisValue(axis), 0f, 1f);
+        }
+        InputDevice.MotionRange range = device.getMotionRange(axis, event.getSource());
+        if (range == null) {
+            return 0f;
+        }
+        return AndroidGamepadMapper.normalizeTrigger(event.getAxisValue(axis), range.getMin(), range.getMax());
+    }
+
+    private static float axisOrFallback(MotionEvent event, InputDevice device, int primary, int fallback) {
+        float primaryValue = event.getAxisValue(primary);
+        if (device == null || device.getMotionRange(primary, event.getSource()) != null
+                || Math.abs(primaryValue) > 0.01f) {
+            return primaryValue;
+        }
+        return event.getAxisValue(fallback);
     }
 
     private static int bit(Button button) {
-        return 1 << button.ordinal();
+        return AndroidGamepadMapper.bit(button);
     }
 
     private void publishButtons() {

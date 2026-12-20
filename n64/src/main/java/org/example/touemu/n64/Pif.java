@@ -1,5 +1,7 @@
 package org.example.touemu.n64;
 
+import org.example.touemu.core.StateCodec;
+
 import java.util.Arrays;
 
 /** Executes bounded controller transactions in the PIF RAM command buffer. */
@@ -56,5 +58,13 @@ final class Pif {
             offset = reply + receive;
         }
         ram[CONTROL] &= ~1;
+    }
+
+    void saveState(StateCodec.Writer out) {
+        for (N64Controller port : ports) port.saveState(out);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        for (N64Controller port : ports) port.loadState(in);
     }
 }

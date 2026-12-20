@@ -15,4 +15,5 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/RomImage.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/RomLoader.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/SaveStorage.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/StateCodec.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/Video.java

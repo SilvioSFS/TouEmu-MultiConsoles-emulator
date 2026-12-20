@@ -1,5 +1,7 @@
 package org.example.touemu.nds;
 
+import org.example.touemu.core.StateCodec;
+
 import java.util.Arrays;
 
 /** Minimal local MAC transport between two DS instances in one process. */
@@ -156,5 +158,15 @@ final class DsWireless {
 
     private static void put(byte[] storage, int offset, int size, int value) {
         for (int i = 0; i < size; i++) storage[offset + i] = (byte) (value >>> (i * 8));
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeSparseBytes(ram);
+        out.writeSparseBytes(registers);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readSparseBytes(ram);
+        in.readSparseBytes(registers);
     }
 }

@@ -200,6 +200,8 @@ final class EmulatorWindow extends JFrame {
         Path mappingOverrides = DesktopFiles.directory().resolve("controles-sdl.txt");
         controls = new InputController(this, inputSettings, new GamepadBackend(mappingOverrides), speedMenu::updateShortcuts,
                 this::handleShortcut);
+        emulation.setBeforeFrame(controls::deliverBeforeFrame);
+        applyPerformanceSettings();
         speedMenu.applySettings();
         housekeeping.start();
         WindowAdapter sessionListener = new WindowAdapter() {
@@ -530,6 +532,7 @@ final class EmulatorWindow extends JFrame {
             saveSize.add(option);
         }
         menu.add(saveSize);
+        menu.add(performanceMenu());
         JMenuItem appearance = new JMenuItem("Temas por console…");
         appearance.addActionListener(event -> configureThemes());
         menu.add(appearance);
@@ -549,6 +552,66 @@ final class EmulatorWindow extends JFrame {
         }
         menu.add(language);
         return menu;
+    }
+
+    private JMenu performanceMenu() {
+        JMenu perf = new JMenu("Desempenho");
+        JCheckBoxMenuItem perfMode = new JCheckBoxMenuItem("Modo desempenho",
+                settings.flag("performance.mode", false));
+        perfMode.setToolTipText("Força 320 × 240 no N64, desativa filtros pesados e pula 1 quadro de vídeo quando o pulo estiver desligado.");
+        perfMode.addActionListener(event -> {
+            settings.set("performance.mode", perfMode.isSelected());
+            applyPerformanceSettings();
+        });
+        perf.add(perfMode);
+
+        JMenu skipMenu = new JMenu("Pular quadros (vídeo)");
+        ButtonGroup skipGroup = new ButtonGroup();
+        int currentSkip = settings.number("performance.frameSkip", 0, 0, 2);
+        String[] skipLabels = {"Desligado (0)", "Pular 1 a cada 2 quadros", "Pular 2 a cada 3 quadros"};
+        for (int i = 0; i < skipLabels.length; i++) {
+            int value = i;
+            JRadioButtonMenuItem item = new JRadioButtonMenuItem(skipLabels[i], value == currentSkip);
+            item.addActionListener(event -> {
+                settings.set("performance.frameSkip", value);
+                applyPerformanceSettings();
+            });
+            skipGroup.add(item);
+            skipMenu.add(item);
+        }
+        perf.add(skipMenu);
+
+        JCheckBoxMenuItem noHeavyFilters = new JCheckBoxMenuItem("Desativar filtros pesados",
+                settings.flag("performance.disableHeavyFilters", false));
+        noHeavyFilters.setToolTipText("Usa pixel perfeito enquanto ativo, ignorando suavização, scanlines, grade de LCD e CRT.");
+        noHeavyFilters.addActionListener(event -> {
+            settings.set("performance.disableHeavyFilters", noHeavyFilters.isSelected());
+            applyPerformanceSettings();
+        });
+        perf.add(noHeavyFilters);
+
+        JCheckBoxMenuItem detailedMetrics = new JCheckBoxMenuItem("Mostrar % de emulação e tempo de quadro",
+                settings.flag("performance.detailedMetrics", false));
+        detailedMetrics.addActionListener(event -> settings.set("performance.detailedMetrics", detailedMetrics.isSelected()));
+        perf.add(detailedMetrics);
+        return perf;
+    }
+
+    private void applyPerformanceSettings() {
+        boolean perfMode = settings.flag("performance.mode", false);
+        int configuredSkip = settings.number("performance.frameSkip", 0, 0, 2);
+        emulation.setFrameSkip(perfMode ? Math.max(1, configuredSkip) : configuredSkip);
+        display.setDisableHeavyFilters(perfMode || settings.flag("performance.disableHeavyFilters", false));
+        if (console instanceof N64Console n64) {
+            N64Console.Resolution target = perfMode
+                    ? N64Console.Resolution.NATIVE
+                    : settings.option("n64.resolution", N64Console.Resolution.NATIVE);
+            emulation.stop();
+            n64.setResolution(target);
+            if (!pause.isSelected()) {
+                emulation.start(console);
+            }
+        }
     }
 
     private void configureThemes() {
@@ -811,7 +874,10 @@ final class EmulatorWindow extends JFrame {
                 }
                 if (loaded instanceof N64Console n64 && !debugN64) {
                     n64.load().ifPresent(n64::restoreBatteryData);
-                    n64.setResolution(settings.option("n64.resolution", N64Console.Resolution.NATIVE));
+                    N64Console.Resolution res = settings.flag("performance.mode", false)
+                            ? N64Console.Resolution.NATIVE
+                            : settings.option("n64.resolution", N64Console.Resolution.NATIVE);
+                    n64.setResolution(res);
                     return new RomLoad(n64, List.of(), null);
                 }
                 if (loaded instanceof ExperimentalConsole experimental) {
@@ -1530,11 +1596,21 @@ final class EmulatorWindow extends JFrame {
         }
     }
 
-    private void presentFrame(Console current, int framesPerSecond) {
+    private void presentFrame(EmulationLoop.FrameSnapshot snapshot) {
         if (isDisplayable()) {
-            controls.setRumble(speedMenu.mode() != EmulationSpeed.REWIND && current.rumbleActive());
-            display.showVideo(current.type(), current.video());
-            String measured = framesPerSecond > 0 ? framesPerSecond + " FPS" : "— FPS";
+            controls.setRumble(speedMenu.mode() != EmulationSpeed.REWIND && snapshot.rumbleActive());
+            display.showPixels(snapshot.type(), snapshot.width(), snapshot.height(), snapshot.pixels());
+            int framesPerSecond = snapshot.fps();
+            String measured;
+            if (framesPerSecond <= 0) {
+                measured = "— FPS";
+            } else if (settings.flag("performance.detailedMetrics", false)) {
+                EmulationLoop.FrameStats stats = emulation.lastStats();
+                measured = String.format(Locale.ROOT, "%d FPS · %d%% · %.1f ms",
+                        framesPerSecond, stats.emulationPercent(), stats.frameTimeMs());
+            } else {
+                measured = framesPerSecond + " FPS";
+            }
             if (!measured.equals(fps.getText())) {
                 fps.setText(measured);
             }

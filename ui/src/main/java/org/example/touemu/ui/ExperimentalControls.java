@@ -45,17 +45,27 @@ final class ExperimentalControls implements AutoCloseable {
     private final BooleanSupplier running;
     private final DesktopSettings preferences;
     private final InputController.SpeedShortcuts speed;
+    private final Object inputLock = new Object();
     private final List<Port> ports = new ArrayList<>();
     private final Set<Integer> keys = new HashSet<>();
     private final Map<Integer, Long> n64StartPressedAt = new HashMap<>();
     private final Map<Integer, Long> pendingStartReleases = new HashMap<>();
     private final KeyEventDispatcher dispatcher = this::dispatch;
     private final Timer timer = new Timer(16, event -> update());
+    private volatile boolean windowActive;
     private final WindowAdapter focus = new WindowAdapter() {
+        @Override public void windowGainedFocus(WindowEvent event) {
+            windowActive = active();
+            update();
+        }
+
         @Override public void windowLostFocus(WindowEvent event) {
-            keys.clear();
-            n64StartPressedAt.clear();
-            pendingStartReleases.clear();
+            windowActive = false;
+            synchronized (inputLock) {
+                keys.clear();
+                n64StartPressedAt.clear();
+                pendingStartReleases.clear();
+            }
             update();
         }
     };
@@ -109,24 +119,28 @@ final class ExperimentalControls implements AutoCloseable {
     }
 
     void reloadProfiles() {
-        keys.clear();
-        n64StartPressedAt.clear();
-        pendingStartReleases.clear();
         var settings = controls.settings();
-        for (Port port : ports) {
-            port.settings = settings;
-            port.keyboard = settings.bindings(consoleType, port.number, null);
-            port.profiles.clear();
+        synchronized (inputLock) {
+            keys.clear();
+            n64StartPressedAt.clear();
+            pendingStartReleases.clear();
+            for (Port port : ports) {
+                port.settings = settings;
+                port.keyboard = settings.bindings(consoleType, port.number, null);
+                port.profiles.clear();
+            }
         }
         update();
     }
 
     void setDsPeer(Input peer) {
-        if (ports.size() > 1) {
-            Port previous = ports.remove(1);
-            previous.update(false, null, System.nanoTime());
+        synchronized (inputLock) {
+            if (ports.size() > 1) {
+                Port previous = ports.remove(1);
+                previous.update(false, null, System.nanoTime(), true);
+            }
+            if (peer != null) ports.add(new Port(2, peer, controls.settings()));
         }
-        if (peer != null) ports.add(new Port(2, peer, controls.settings()));
     }
 
     boolean fast() { return fast; }
@@ -194,30 +208,37 @@ final class ExperimentalControls implements AutoCloseable {
 
     private boolean dispatch(KeyEvent event) {
         int code = event.getKeyCode();
+        boolean activeNow = active();
+        windowActive = activeNow;
         if (event.getID() == KeyEvent.KEY_RELEASED) {
-            if (!keys.contains(code)) return false;
-            long now = System.nanoTime();
-            if (isN64StartKey(code)) {
-                long pressedAt = n64StartPressedAt.getOrDefault(code, now);
-                long releaseAt = minimumStartReleaseDeadline(consoleType, true, pressedAt, now);
-                if (releaseAt > now) pendingStartReleases.put(code, releaseAt);
-                else {
+            synchronized (inputLock) {
+                if (!keys.contains(code)) return false;
+                long now = System.nanoTime();
+                if (isN64StartKey(code)) {
+                    long pressedAt = n64StartPressedAt.getOrDefault(code, now);
+                    long releaseAt = minimumStartReleaseDeadline(consoleType, true, pressedAt, now);
+                    if (releaseAt > now) pendingStartReleases.put(code, releaseAt);
+                    else {
+                        keys.remove(code);
+                        n64StartPressedAt.remove(code);
+                    }
+                } else {
                     keys.remove(code);
                     n64StartPressedAt.remove(code);
+                    pendingStartReleases.remove(code);
                 }
-            } else {
-                keys.remove(code);
-                n64StartPressedAt.remove(code);
-                pendingStartReleases.remove(code);
             }
             return window.isFocused();
         }
-        if (event.getID() != KeyEvent.KEY_PRESSED || !active() || event.isControlDown()
+        if (event.getID() != KeyEvent.KEY_PRESSED || !activeNow || event.isControlDown()
                 || event.isAltDown() || event.isMetaDown()) return false;
-        if (ports.stream().noneMatch(port -> port.keyboard.keys().containsValue(code))) return false;
-        boolean added = keys.add(code);
-        pendingStartReleases.remove(code);
-        if (added && isN64StartKey(code)) n64StartPressedAt.put(code, System.nanoTime());
+        boolean added;
+        synchronized (inputLock) {
+            if (ports.stream().noneMatch(port -> port.keyboard.keys().containsValue(code))) return false;
+            added = keys.add(code);
+            pendingStartReleases.remove(code);
+            if (added && isN64StartKey(code)) n64StartPressedAt.put(code, System.nanoTime());
+        }
         if (added) update();
         return true;
     }
@@ -237,55 +258,88 @@ final class ExperimentalControls implements AutoCloseable {
         return window.isFocused() && MenuSelectionManager.defaultManager().getSelectedPath().length == 0;
     }
 
+    /** Delivers the latest polled gamepad and keyboard state to every port right before a frame. */
+    void deliverBeforeFrame() {
+        synchronized (inputLock) {
+            boolean active = windowActive;
+            long now = System.nanoTime();
+            expirePendingStartsLocked(active, now);
+            List<GamepadBackend.Gamepad> pads = controls.gamepads();
+            Set<String> reserved = new HashSet<>();
+            for (Port port : ports) if (port.connected() && port.assigned()) reserved.add(port.assignment);
+            for (Port port : ports) {
+                GamepadBackend.Gamepad pad = resolvePad(port, pads, reserved);
+                port.update(active, pad, now, false);
+            }
+        }
+    }
+
+    private void expirePendingStartsLocked(boolean active, long now) {
+        if (!active) return;
+        var releases = pendingStartReleases.entrySet().iterator();
+        while (releases.hasNext()) {
+            var release = releases.next();
+            if (release.getValue() <= now) {
+                keys.remove(release.getKey());
+                n64StartPressedAt.remove(release.getKey());
+                releases.remove();
+            }
+        }
+    }
+
+    private static GamepadBackend.Gamepad resolvePad(Port port, List<GamepadBackend.Gamepad> pads, Set<String> reserved) {
+        if (port.connected() && port.assignment == AUTO) {
+            GamepadBackend.Gamepad pad = pads.stream()
+                    .filter(device -> !reserved.contains(device.device().key())).findFirst().orElse(null);
+            if (pad != null) reserved.add(pad.device().key());
+            return pad;
+        }
+        if (port.connected() && port.assigned()) {
+            String key = port.assignment;
+            return pads.stream().filter(device -> device.device().key().equals(key)).findFirst().orElse(null);
+        }
+        return null;
+    }
+
     private void update() {
         boolean active = active();
-        if (!active) {
-            keys.clear();
-            n64StartPressedAt.clear();
-            pendingStartReleases.clear();
-        }
-        long now = System.nanoTime();
-        if (active) {
-            var releases = pendingStartReleases.entrySet().iterator();
-            while (releases.hasNext()) {
-                var release = releases.next();
-                if (release.getValue() <= now) {
-                    keys.remove(release.getKey());
-                    n64StartPressedAt.remove(release.getKey());
-                    releases.remove();
+        windowActive = active;
+        EnumSet<ControlAction> port1Actions = null;
+        synchronized (inputLock) {
+            if (!active) {
+                keys.clear();
+                n64StartPressedAt.clear();
+                pendingStartReleases.clear();
+            }
+            long now = System.nanoTime();
+            expirePendingStartsLocked(active, now);
+            List<GamepadBackend.Gamepad> pads = controls.gamepads();
+            Set<String> reserved = new HashSet<>();
+            for (Port port : ports) if (port.connected() && port.assigned()) reserved.add(port.assignment);
+            for (Port port : ports) {
+                GamepadBackend.Gamepad pad = resolvePad(port, pads, reserved);
+                var actions = port.update(active, pad, now, true);
+                if (port.number == 1) {
+                    port1Actions = actions;
                 }
             }
         }
-        List<GamepadBackend.Gamepad> pads = controls.gamepads();
-        Set<String> reserved = new HashSet<>();
-        for (Port port : ports) if (port.connected() && port.assigned()) reserved.add(port.assignment);
-        for (Port port : ports) {
-            GamepadBackend.Gamepad pad = null;
-            if (port.connected() && port.assignment == AUTO) {
-                pad = pads.stream().filter(device -> !reserved.contains(device.device().key())).findFirst().orElse(null);
-                if (pad != null) reserved.add(pad.device().key());
-            } else if (port.connected() && port.assigned()) {
-                String key = port.assignment;
-                pad = pads.stream().filter(device -> device.device().key().equals(key)).findFirst().orElse(null);
+        if (port1Actions != null) {
+            fast = port1Actions.contains(FAST);
+            port1Actions.retainAll(SHORTCUTS);
+            var held = previousShortcuts;
+            previousShortcuts = port1Actions.clone();
+            port1Actions.removeAll(held);
+            if (speed != null) {
+                boolean playing = running.getAsBoolean();
+                speed.update(playing && fast, playing && port1Actions.contains(FAST), false);
+                port1Actions.remove(FAST);
+                port1Actions.remove(REWIND);
             }
-            var actions = port.update(active, pad, now);
-            if (port.number == 1) {
-                fast = actions.contains(FAST);
-                actions.retainAll(SHORTCUTS);
-                var held = previousShortcuts;
-                previousShortcuts = actions.clone();
-                actions.removeAll(held);
-                if (speed != null) {
-                    boolean playing = running.getAsBoolean();
-                    speed.update(playing && fast, playing && actions.contains(FAST), false);
-                    actions.remove(FAST);
-                    actions.remove(REWIND);
-                }
-                for (ControlAction shortcut : actions) {
-                    javax.swing.SwingUtilities.invokeLater(() -> {
-                        if (active()) shortcuts.accept(shortcut);
-                    });
-                }
+            for (ControlAction shortcut : port1Actions) {
+                javax.swing.SwingUtilities.invokeLater(() -> {
+                    if (active()) shortcuts.accept(shortcut);
+                });
             }
         }
     }
@@ -293,12 +347,15 @@ final class ExperimentalControls implements AutoCloseable {
     @Override
     public void close() {
         timer.stop();
-        keys.clear();
-        n64StartPressedAt.clear();
-        pendingStartReleases.clear();
+        windowActive = false;
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dispatcher);
         window.removeWindowFocusListener(focus);
-        for (Port port : ports) port.update(false, null, System.nanoTime());
+        synchronized (inputLock) {
+            keys.clear();
+            n64StartPressedAt.clear();
+            pendingStartReleases.clear();
+            for (Port port : ports) port.update(false, null, System.nanoTime(), true);
+        }
     }
 
     private final class Port {
@@ -329,7 +386,7 @@ final class ExperimentalControls implements AutoCloseable {
             return assignment != null && !assignment.isEmpty();
         }
 
-        EnumSet<ControlAction> update(boolean active, GamepadBackend.Gamepad pad, long now) {
+        EnumSet<ControlAction> update(boolean active, GamepadBackend.Gamepad pad, long now, boolean updateRumble) {
             var actions = EnumSet.noneOf(ControlAction.class);
             float[] axes = null;
             int deadZone = keyboard.deadZoneLeft();
@@ -359,15 +416,17 @@ final class ExperimentalControls implements AutoCloseable {
                 int x = stickAxis(actions, STICK_RIGHT, STICK_LEFT, RIGHT, LEFT, axisX, deadZone, false);
                 int y = stickAxis(actions, STICK_UP, STICK_DOWN, UP, DOWN, axisY, deadZone, true);
                 n64.setStick(x, y);
-                int rumble = active && running.getAsBoolean() && pad != null && pad.rumble() && n64.rumbling() ? pad.id() : NO_PAD;
-                if (rumble != rumblingPad) {
-                    if (rumblingPad != NO_PAD) controls.rumblePad(rumblingPad, 0, 0);
-                    rumblingPad = rumble;
-                    renewRumble = 0;
-                }
-                if (rumble != NO_PAD && now >= renewRumble) {
-                    controls.rumblePad(rumble, 0x5000, 140);
-                    renewRumble = now + 80_000_000L;
+                if (updateRumble) {
+                    int rumble = active && running.getAsBoolean() && pad != null && pad.rumble() && n64.rumbling() ? pad.id() : NO_PAD;
+                    if (rumble != rumblingPad) {
+                        if (rumblingPad != NO_PAD) controls.rumblePad(rumblingPad, 0, 0);
+                        rumblingPad = rumble;
+                        renewRumble = 0;
+                    }
+                    if (rumble != NO_PAD && now >= renewRumble) {
+                        controls.rumblePad(rumble, 0x5000, 140);
+                        renewRumble = now + 80_000_000L;
+                    }
                 }
             }
             return actions;

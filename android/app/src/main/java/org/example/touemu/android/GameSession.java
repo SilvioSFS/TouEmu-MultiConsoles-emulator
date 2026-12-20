@@ -66,6 +66,7 @@ final class GameSession {
     private AudioTrack audio;
     private boolean audioFailed;
     private long deadline;
+    private int consecutiveSkippedDisplays;
     private ScheduledFuture<?> scheduledFrame;
 
     GameSession(GameSurface surface, ContentResolver resolver, Path cache, Path files, Listener listener) {
@@ -159,7 +160,12 @@ final class GameSession {
                 case GBC -> new GbcConsole(rom, null);
                 case NES -> new NesConsole(rom);
                 case NDS -> new NdsConsole(rom, files.resolve("bios/nds"));
-                case N64 -> new N64Console(rom, files.resolve("bios/n64"));
+                case N64 -> {
+                    N64Console n64 = new N64Console(rom, files.resolve("bios/n64"));
+                    // Lighter default profile on Android: native 320x240 internal 3D resolution.
+                    n64.setResolution(N64Console.Resolution.NATIVE);
+                    yield n64;
+                }
             };
             byte[] battery = null;
             if (next instanceof ExperimentalConsole experimental) {
@@ -178,6 +184,7 @@ final class GameSession {
             preview = next instanceof ExperimentalConsole ? new Preview() : null;
             audioFailed = false;
             deadline = 0;
+            consecutiveSkippedDisplays = 0;
             listener.opened(entry == null ? title : rom.fileName(), rom.type());
             scheduleFrame(0);
         } finally {
@@ -211,18 +218,29 @@ final class GameSession {
             }
             console.runFrame();
             playAudio();
-            int width = console.video().width();
-            int height = console.video().height();
-            if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
-                bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                pixels = new int[width * height];
-            }
-            console.video().copyArgbTo(pixels);
-            bitmap.setPixels(pixels, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
-            surface.drawFrame(bitmap, destination, console instanceof NdsConsole);
-
             long period = Math.round(1_000_000_000.0 / console.frameRate());
             long now = System.nanoTime();
+            // Adaptive lightweight display skip for experimental DS/N64 on slower Android devices:
+            // when a frame finishes behind schedule, skip at most one consecutive display upload
+            // while keeping full CPU and audio emulation intact.
+            boolean skipDisplay = console instanceof ExperimentalConsole
+                    && deadline != 0 && now > deadline && consecutiveSkippedDisplays < 1;
+            if (skipDisplay) {
+                consecutiveSkippedDisplays++;
+            } else {
+                consecutiveSkippedDisplays = 0;
+                int width = console.video().width();
+                int height = console.video().height();
+                if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
+                    bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                    pixels = new int[width * height];
+                }
+                console.video().copyArgbTo(pixels);
+                bitmap.setPixels(pixels, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
+                surface.drawFrame(bitmap, destination, console instanceof NdsConsole);
+                now = System.nanoTime();
+            }
+
             deadline = deadline == 0 || now - deadline > 2 * period ? now + period : deadline + period;
             scheduleFrame(Math.max(0, deadline - now));
         } catch (RuntimeException | LinkageError e) {

@@ -1,6 +1,7 @@
 package org.example.touemu.n64;
 
 import org.example.touemu.core.ExperimentalAudio;
+import org.example.touemu.core.StateCodec;
 
 import java.util.ArrayDeque;
 import java.util.List;
@@ -79,4 +80,42 @@ final class N64Audio extends ExperimentalAudio {
     }
 
     private record Dma(int start, int length) {}
+
+    void saveState(StateCodec.Writer out) {
+        out.writeInt(address);
+        out.writeInt(control);
+        out.writeInt(rate);
+        out.writeInt(bitrate);
+        out.writeInt(position);
+        out.writeLong(phase);
+        out.writeInt(queue.size());
+        for (Dma dma : queue) {
+            out.writeInt(dma.start);
+            out.writeInt(dma.length);
+        }
+    }
+
+    void loadState(StateCodec.Reader in) {
+        address = in.readInt();
+        control = in.readInt();
+        rate = in.readInt();
+        bitrate = in.readInt();
+        position = in.readInt();
+        phase = in.readLong();
+        int count = in.readInt();
+        if (count < 0 || count > 2) throw new IllegalArgumentException("Fila de áudio N64 inválida no estado salvo.");
+        queue.clear();
+        for (int i = 0; i < count; i++) {
+            int start = in.readInt();
+            int length = in.readInt();
+            if (start < 0 || length <= 0 || start > ram.length - length) {
+                throw new IllegalArgumentException("DMA de áudio N64 inválido no estado salvo.");
+            }
+            queue.addLast(new Dma(start, length));
+        }
+        if (position < 0 || (!queue.isEmpty() && position > queue.element().length())) {
+            throw new IllegalArgumentException("Posição de áudio N64 inválida no estado salvo.");
+        }
+        clear();
+    }
 }

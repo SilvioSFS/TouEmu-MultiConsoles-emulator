@@ -6,6 +6,7 @@ org/example/touemu/ui/EmulatorWindow$5.class
 org/example/touemu/ui/MappingWizard$1.class
 org/example/touemu/ui/InputController.class
 org/example/touemu/ui/NetplayTransport.class
+org/example/touemu/ui/EmulationLoop$FrameStats.class
 org/example/touemu/ui/EmulationLoop$Session.class
 org/example/touemu/ui/InputBindings$1.class
 org/example/touemu/ui/AudioOutput$PcmMixer.class
@@ -33,6 +34,7 @@ org/example/touemu/ui/ThemeFiles$Assets.class
 org/example/touemu/ui/ControlAction.class
 org/example/touemu/ui/GameFiles$Slot.class
 org/example/touemu/ui/ExperimentalVideoDialog$2.class
+org/example/touemu/ui/GamepadBackend$Identity.class
 org/example/touemu/ui/InputBindings.class
 org/example/touemu/ui/GameFiles$State.class
 org/example/touemu/ui/EmulationLoop.class
@@ -51,6 +53,7 @@ org/example/touemu/ui/GameFiles.class
 org/example/touemu/ui/BiosSettings$1.class
 org/example/touemu/ui/AudioOutput$Playback.class
 org/example/touemu/ui/AudioOutput.class
+org/example/touemu/ui/Benchmark.class
 org/example/touemu/ui/ThemeFiles$Theme.class
 org/example/touemu/ui/TurboButtons.class
 org/example/touemu/ui/MediaCapture$Wave.class
@@ -86,7 +89,9 @@ org/example/touemu/ui/GamepadBackend$Gamepad.class
 org/example/touemu/ui/GamepadBackend.class
 org/example/touemu/ui/ThemeDialog$2.class
 org/example/touemu/ui/NetplayProtocol$Frame.class
+org/example/touemu/ui/Benchmark$1.class
 org/example/touemu/ui/InputController$1.class
+org/example/touemu/ui/EmulationLoop$FrameSnapshot.class
 org/example/touemu/ui/GameLibrary.class
 org/example/touemu/ui/ExperimentalControls.class
 org/example/touemu/ui/ExperimentalControls$Choice.class

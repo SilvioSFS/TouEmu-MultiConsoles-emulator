@@ -45,6 +45,7 @@ final class InputController implements AutoCloseable {
     private final Gamepads backend;
     private final SpeedShortcuts speedShortcuts;
     private final Consumer<ControlAction> commands;
+    private final Object inputLock = new Object();
     private final Set<Integer> keys = new HashSet<>();
     private final Set<String> promptedPads = new HashSet<>();
     private final EnumSet<Button> sent = EnumSet.noneOf(Button.class);
@@ -61,10 +62,21 @@ final class InputController implements AutoCloseable {
     private final Set<Integer> rumbling = new HashSet<>();
     private final Thread poller = new Thread(this::pollLoop, "TouEmu controles");
     private volatile boolean polling;
+    private volatile boolean windowFocused;
+    private volatile boolean menuSelected;
     private final WindowAdapter focusListener = new WindowAdapter() {
         @Override
+        public void windowGainedFocus(WindowEvent event) {
+            windowFocused = true;
+            refreshTarget();
+        }
+
+        @Override
         public void windowLostFocus(WindowEvent event) {
-            keys.clear();
+            windowFocused = false;
+            synchronized (inputLock) {
+                keys.clear();
+            }
             refreshTarget();
         }
     };
@@ -132,12 +144,16 @@ final class InputController implements AutoCloseable {
 
     void saveSettings(ControlSettings updated) throws IOException {
         updated.save(settingsPath);
-        settings = updated.copy();
-        savedDeviceKeys = savedKeys(settings);
-        settingsError = null;
-        if (n64Ports != null) n64Ports.reloadProfiles();
-        keys.clear();
-        reloadProfiles();
+        ExperimentalControls ports;
+        synchronized (inputLock) {
+            settings = updated.copy();
+            savedDeviceKeys = savedKeys(settings);
+            settingsError = null;
+            ports = n64Ports;
+            keys.clear();
+            reloadProfiles();
+        }
+        if (ports != null) ports.reloadProfiles();
         refreshTarget();
     }
 
@@ -180,29 +196,45 @@ final class InputController implements AutoCloseable {
 
     void attachN64(N64Console console, DesktopSettings preferences) {
         attach(ConsoleType.N64, null, null);
-        n64Ports = new ExperimentalControls(window, console, this, commands, () -> !paused, preferences, speedShortcuts);
+        ExperimentalControls ports = new ExperimentalControls(window, console, this, commands, () -> !paused, preferences, speedShortcuts);
+        synchronized (inputLock) {
+            n64Ports = ports;
+        }
     }
 
     void attachN64Pad(N64Controller pad, DesktopSettings preferences) {
         attach(ConsoleType.N64, null, null);
-        n64Ports = new ExperimentalControls(window, pad, this, commands, () -> !paused, preferences, speedShortcuts);
+        ExperimentalControls ports = new ExperimentalControls(window, pad, this, commands, () -> !paused, preferences, speedShortcuts);
+        synchronized (inputLock) {
+            n64Ports = ports;
+        }
     }
 
-    void assignN64() { n64Ports.assign(); }
+    void assignN64() {
+        ExperimentalControls ports;
+        synchronized (inputLock) {
+            ports = n64Ports;
+        }
+        if (ports != null) ports.assign();
+    }
 
     void attach(ConsoleType consoleType, Input input, Input secondInput) {
-        if (n64Ports != null) {
-            n64Ports.close();
+        ExperimentalControls previous;
+        synchronized (inputLock) {
+            previous = n64Ports;
             n64Ports = null;
+            applyButtons(target, sent, Set.of());
+            applyButtons(secondTarget, secondSent, Set.of());
+            target = input;
+            secondTarget = secondInput;
+            this.consoleType = consoleType;
+            keys.clear();
+            gameRumble = false;
+            reloadProfiles();
         }
-        applyButtons(target, sent, Set.of());
-        applyButtons(secondTarget, secondSent, Set.of());
-        target = input;
-        secondTarget = secondInput;
-        this.consoleType = consoleType;
-        keys.clear();
-        gameRumble = false;
-        reloadProfiles();
+        if (previous != null) {
+            previous.close();
+        }
         refreshTarget();
     }
 
@@ -218,15 +250,19 @@ final class InputController implements AutoCloseable {
 
     /** Assigns players by stable device key (GUID + serial) so reconnection keeps the same slot. */
     void assignPads(String first, String second) {
-        firstKey = first;
-        secondKey = second == null ? "" : second;
+        synchronized (inputLock) {
+            firstKey = first;
+            secondKey = second == null ? "" : second;
+        }
         refreshTarget();
     }
 
     void setPaused(boolean paused) {
-        this.paused = paused;
-        if (paused) {
-            gameRumble = false;
+        synchronized (inputLock) {
+            this.paused = paused;
+            if (paused) {
+                gameRumble = false;
+            }
         }
         refreshTarget();
     }
@@ -256,31 +292,46 @@ final class InputController implements AutoCloseable {
     }
 
     private boolean dispatchKey(KeyEvent event) {
-        if (n64Ports != null) return false;
+        synchronized (inputLock) {
+            if (n64Ports != null) return false;
+        }
         int code = event.getKeyCode();
+        boolean focused = window.isFocused();
+        windowFocused = focused;
+        boolean menuOpen = menuOpen();
+        menuSelected = menuOpen;
         if (event.getID() == KeyEvent.KEY_RELEASED) {
-            if (keys.remove(code)) {
+            boolean removed;
+            synchronized (inputLock) {
+                removed = keys.remove(code);
+            }
+            if (removed) {
                 refreshTarget();
-                return window.isFocused();
+                return focused;
             }
             return false;
         }
-        if (event.getID() != KeyEvent.KEY_PRESSED || !window.isFocused()
-                || event.isControlDown() || event.isAltDown() || event.isMetaDown()
-                || !(keyboard.keys().containsValue(code)
-                || secondTarget != null && secondKeyboard.keys().containsValue(code))) {
+        if (event.getID() != KeyEvent.KEY_PRESSED || !focused
+                || event.isControlDown() || event.isAltDown() || event.isMetaDown()) {
             return false;
         }
-        if (menuOpen() && !Integer.valueOf(code).equals(keyboard.keys().get(MENU))) {
-            return false;
+        synchronized (inputLock) {
+            if (!(keyboard.keys().containsValue(code)
+                    || secondTarget != null && secondKeyboard.keys().containsValue(code))) {
+                return false;
+            }
+            if (menuOpen && !Integer.valueOf(code).equals(keyboard.keys().get(MENU))) {
+                return false;
+            }
+            if ((target == null || paused) && SHORTCUTS.stream().noneMatch(action ->
+                    Integer.valueOf(code).equals(keyboard.keys().get(action)))) {
+                return false;
+            }
+            if (!keys.add(code)) {
+                return true;
+            }
         }
-        if ((target == null || paused) && SHORTCUTS.stream().noneMatch(action ->
-                Integer.valueOf(code).equals(keyboard.keys().get(action)))) {
-            return false;
-        }
-        if (keys.add(code)) {
-            refreshTarget();
-        }
+        refreshTarget();
         return true;
     }
 
@@ -300,10 +351,32 @@ final class InputController implements AutoCloseable {
         return MenuSelectionManager.defaultManager().getSelectedPath().length != 0;
     }
 
-    private void refreshTarget() {
-        if (n64Ports != null) return;
-        EnumSet<ControlAction> actions = EnumSet.noneOf(ControlAction.class);
-        EnumSet<ControlAction> secondActions = EnumSet.noneOf(ControlAction.class);
+    /**
+     * Pushes the most recent polled controller and keyboard state directly to the console right
+     * before a frame runs, avoiding waiting for the Swing EDT timer.
+     */
+    void deliverBeforeFrame() {
+        ExperimentalControls ports;
+        synchronized (inputLock) {
+            ports = n64Ports;
+            if (ports == null) {
+                if (target == null) {
+                    return;
+                }
+                EnumSet<ControlAction> actions = EnumSet.noneOf(ControlAction.class);
+                EnumSet<ControlAction> secondActions = EnumSet.noneOf(ControlAction.class);
+                collectInputsLocked(actions, secondActions);
+                boolean gameplay = windowFocused && !menuSelected && !paused;
+                long now = System.nanoTime();
+                applyButtons(target, sent, turbo.buttons(gameplay ? actions : Set.of(), now));
+                applyButtons(secondTarget, secondSent, secondTurbo.buttons(gameplay ? secondActions : Set.of(), now));
+                return;
+            }
+        }
+        ports.deliverBeforeFrame();
+    }
+
+    private void collectInputsLocked(EnumSet<ControlAction> actions, EnumSet<ControlAction> secondActions) {
         keyboard.collectKeys(keys, actions);
         if (secondTarget != null) {
             secondKeyboard.collectKeys(keys, secondActions);
@@ -318,13 +391,24 @@ final class InputController implements AutoCloseable {
                         .collectPad(pad, actions);
             }
         }
+    }
 
+    private void refreshTarget() {
         boolean focused = window.isFocused();
         boolean menuOpen = menuOpen();
-        boolean gameplay = focused && !menuOpen && !paused && target != null;
-        long now = System.nanoTime();
-        applyButtons(target, sent, turbo.buttons(gameplay ? actions : Set.of(), now));
-        applyButtons(secondTarget, secondSent, secondTurbo.buttons(gameplay ? secondActions : Set.of(), now));
+        windowFocused = focused;
+        menuSelected = menuOpen;
+        EnumSet<ControlAction> actions = EnumSet.noneOf(ControlAction.class);
+        EnumSet<ControlAction> secondActions = EnumSet.noneOf(ControlAction.class);
+        boolean gameplay;
+        synchronized (inputLock) {
+            if (n64Ports != null) return;
+            collectInputsLocked(actions, secondActions);
+            gameplay = focused && !menuOpen && !paused && target != null;
+            long now = System.nanoTime();
+            applyButtons(target, sent, turbo.buttons(gameplay ? actions : Set.of(), now));
+            applyButtons(secondTarget, secondSent, secondTurbo.buttons(gameplay ? secondActions : Set.of(), now));
+        }
 
         EnumSet<ControlAction> pressed = actions.clone();
         pressed.retainAll(SHORTCUTS);

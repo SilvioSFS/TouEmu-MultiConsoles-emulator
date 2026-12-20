@@ -140,7 +140,7 @@ class ExperimentalConsoleTest {
             assertEquals(384, console.video().height());
             console.input().setPressed(Input.Button.A, true);
             assertTrue(console.input().isPressed(Input.Button.A));
-            assertFalse(console.supportsSnapshots());
+            assertTrue(console.supportsSnapshots());
             // The header-only sample has no RAM destination for its ARM sections.
             var failure = assertThrows(UnsupportedOperationException.class, console::reset);
             assertTrue(failure.getMessage().contains("Destino de boot"));

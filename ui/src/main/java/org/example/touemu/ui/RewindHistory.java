@@ -1,16 +1,19 @@
 package org.example.touemu.ui;
 
 import org.example.touemu.core.Console;
+import org.example.touemu.core.ConsoleType;
 
 import java.util.ArrayDeque;
 
 final class RewindHistory {
     static final int DEFAULT_MIB = 64;
     static final int FRAME_INTERVAL = 4;
+    static final int LARGE_FRAME_INTERVAL = 12;
 
     private final ArrayDeque<byte[]> snapshots = new ArrayDeque<>();
     private long byteLimit;
     private long bytesUsed;
+    private int activeInterval = FRAME_INTERVAL;
     private int framesUntilCapture = 1; // Capture only after the first frame has been drawn.
 
     RewindHistory(int memoryMiB) {
@@ -26,11 +29,21 @@ final class RewindHistory {
         }
     }
 
+    static int intervalFor(Console console) {
+        ConsoleType type = console.type();
+        return type == ConsoleType.NDS || type == ConsoleType.N64 ? LARGE_FRAME_INTERVAL : FRAME_INTERVAL;
+    }
+
+    int interval() {
+        return activeInterval;
+    }
+
     void beforeFrame(Console console) {
         if (byteLimit == 0 || framesUntilCapture-- > 0) {
             return;
         }
-        framesUntilCapture = FRAME_INTERVAL - 1;
+        activeInterval = intervalFor(console);
+        framesUntilCapture = activeInterval - 1;
         byte[] snapshot = console.captureState();
         if (snapshot.length <= byteLimit) {
             trimTo(byteLimit - snapshot.length);
@@ -53,6 +66,7 @@ final class RewindHistory {
     void clear() {
         snapshots.clear();
         bytesUsed = 0;
+        activeInterval = FRAME_INTERVAL;
         framesUntilCapture = 1;
     }
 

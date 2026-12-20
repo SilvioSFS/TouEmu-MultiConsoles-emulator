@@ -1,6 +1,7 @@
 package org.example.touemu.nds;
 
 import org.example.touemu.core.ExperimentalAudio;
+import org.example.touemu.core.StateCodec;
 
 import java.util.Arrays;
 import java.util.List;
@@ -170,5 +171,47 @@ final class DsAudio extends ExperimentalAudio {
         int predictor, stepIndex, loopPredictor, loopStepIndex;
         double phase;
         boolean active;
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeBytes(registers);
+        for (Channel ch : channels) {
+            out.writeInt(ch.format);
+            out.writeInt(ch.repeat);
+            out.writeInt(ch.address);
+            out.writeInt(ch.loop);
+            out.writeInt(ch.end);
+            out.writeInt(ch.position);
+            out.writeInt(ch.noise);
+            out.writeInt(ch.predictor);
+            out.writeInt(ch.stepIndex);
+            out.writeInt(ch.loopPredictor);
+            out.writeInt(ch.loopStepIndex);
+            out.writeDouble(ch.phase);
+            out.writeBoolean(ch.active);
+        }
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readBytes(registers);
+        for (Channel ch : channels) {
+            ch.format = in.readInt();
+            ch.repeat = in.readInt();
+            ch.address = in.readInt();
+            ch.loop = in.readInt();
+            ch.end = in.readInt();
+            ch.position = in.readInt();
+            ch.noise = in.readInt();
+            ch.predictor = in.readInt();
+            ch.stepIndex = in.readInt();
+            ch.loopPredictor = in.readInt();
+            ch.loopStepIndex = in.readInt();
+            if (ch.stepIndex < 0 || ch.stepIndex > 88 || ch.loopStepIndex < 0 || ch.loopStepIndex > 88) {
+                throw new IllegalArgumentException("Estado de áudio DS inválido.");
+            }
+            ch.phase = in.readDouble();
+            ch.active = in.readBoolean();
+        }
+        clear();
     }
 }

@@ -48,17 +48,22 @@ final class DisplayPanel extends JPanel {
     private static final int WELCOME_WIDTH = 520;
     private static final int WELCOME_HEIGHT = 366;
     private static final Color SCANLINE = new Color(0, 0, 0, 55);
+    private static final float[] CRT_FRACTIONS = {0.45f, 1f};
+    private static final Color[] CRT_COLORS = {new Color(0, 0, 0, 0), new Color(0, 0, 0, 135)};
 
     private final JButton openButton = new JButton("Abrir ROM");
     private RetroTheme theme = RetroTheme.DEFAULT;
     private BufferedImage image;
     private BufferedImage paletteImage;
+    private RadialGradientPaint crtPaint;
+    private int crtX, crtY, crtW, crtH;
     private ConsoleType consoleType;
     private int scale = 2;
     private boolean integerScale = true;
     private boolean fullscreen;
     private boolean n64Widescreen;
     private Filter filter = Filter.PIXEL;
+    private boolean disableHeavyFilters;
     private Aspect aspect = Aspect.NATIVE;
     private Palette palette = Palette.ORIGINAL;
 
@@ -87,6 +92,13 @@ final class DisplayPanel extends JPanel {
     void setFilter(Filter filter) {
         this.filter = filter;
         repaint();
+    }
+
+    void setDisableHeavyFilters(boolean disabled) {
+        if (this.disableHeavyFilters != disabled) {
+            this.disableHeavyFilters = disabled;
+            repaint();
+        }
     }
 
     void setAspect(Aspect aspect) {
@@ -119,18 +131,30 @@ final class DisplayPanel extends JPanel {
     }
 
     void showVideo(ConsoleType type, Video video) {
+        prepareImage(type, video.width(), video.height());
+        video.copyArgbTo(((DataBufferInt) image.getRaster().getDataBuffer()).getData());
+        updatePalette();
+        repaint();
+    }
+
+    void showPixels(ConsoleType type, int width, int height, int[] pixels) {
+        prepareImage(type, width, height);
+        int[] target = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        System.arraycopy(pixels, 0, target, 0, Math.min(pixels.length, target.length));
+        updatePalette();
+        repaint();
+    }
+
+    private void prepareImage(ConsoleType type, int width, int height) {
         consoleType = type;
-        if (image == null || image.getWidth() != video.width() || image.getHeight() != video.height()) {
-            image = new BufferedImage(video.width(), video.height(), BufferedImage.TYPE_INT_ARGB);
+        if (image == null || image.getWidth() != width || image.getHeight() != height) {
+            image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
             revalidate();
         }
         if (openButton.isVisible()) {
             openButton.setVisible(false);
             getAccessibleContext().setAccessibleName("Tela do jogo");
         }
-        video.copyArgbTo(((DataBufferInt) image.getRaster().getDataBuffer()).getData());
-        updatePalette();
-        repaint();
     }
 
     Point videoPoint(Point point) {
@@ -397,25 +421,33 @@ final class DisplayPanel extends JPanel {
     private void paintVideo(Graphics2D surface, BufferedImage source, int x, int y, int width, int height) {
         surface.setColor(Color.BLACK);
         surface.fillRect(x, y, width, height);
-        surface.setRenderingHint(RenderingHints.KEY_INTERPOLATION, filter == Filter.SMOOTH || filter == Filter.CRT
+        Filter activeFilter = disableHeavyFilters ? Filter.PIXEL : filter;
+        surface.setRenderingHint(RenderingHints.KEY_INTERPOLATION, activeFilter == Filter.SMOOTH || activeFilter == Filter.CRT
                 ? RenderingHints.VALUE_INTERPOLATION_BILINEAR
                 : RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
         surface.drawImage(source, x, y, width, height, null);
-        if ((filter == Filter.SCANLINES || filter == Filter.LCD || filter == Filter.CRT) && height >= 2 * source.getHeight()) {
+        if ((activeFilter == Filter.SCANLINES || activeFilter == Filter.LCD || activeFilter == Filter.CRT) && height >= 2 * source.getHeight()) {
             surface.setColor(SCANLINE);
             for (int row = 1; row <= source.getHeight(); row++) {
                 surface.fillRect(x, y + row * height / source.getHeight() - 1, width, 1);
             }
         }
-        if (filter == Filter.LCD && width >= 2 * source.getWidth()) {
+        if (activeFilter == Filter.LCD && width >= 2 * source.getWidth()) {
             surface.setColor(SCANLINE);
             for (int column = 1; column <= source.getWidth(); column++) {
                 surface.fillRect(x + column * width / source.getWidth() - 1, y, 1, height);
             }
         }
-        if (filter == Filter.CRT) {
-            surface.setPaint(new RadialGradientPaint(x + width / 2f, y + height / 2f, Math.max(width, height) * 0.64f,
-                    new float[] {0.45f, 1f}, new Color[] {new Color(0, 0, 0, 0), new Color(0, 0, 0, 135)}));
+        if (activeFilter == Filter.CRT) {
+            if (crtPaint == null || crtX != x || crtY != y || crtW != width || crtH != height) {
+                crtX = x;
+                crtY = y;
+                crtW = width;
+                crtH = height;
+                crtPaint = new RadialGradientPaint(x + width / 2f, y + height / 2f, Math.max(width, height) * 0.64f,
+                        CRT_FRACTIONS, CRT_COLORS);
+            }
+            surface.setPaint(crtPaint);
             surface.fillRect(x, y, width, height);
         }
     }

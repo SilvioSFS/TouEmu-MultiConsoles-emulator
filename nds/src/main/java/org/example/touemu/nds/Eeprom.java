@@ -1,5 +1,7 @@
 package org.example.touemu.nds;
 
+import org.example.touemu.core.StateCodec;
+
 import java.util.Arrays;
 
 /** Cartridge SPI backup device. A transaction ends after the last byte without chip select hold. */
@@ -105,5 +107,29 @@ final class Eeprom {
             wroteData = true;
         }
         return 255;
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeSparseBytes(data);
+        out.writeInt(command);
+        out.writeInt(address);
+        out.writeInt(phase);
+        out.writeInt(protection);
+        out.writeBoolean(writeEnabled);
+        out.writeBoolean(wroteData);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        byte[] loaded = in.readSparseBytesSized(MAX_SIZE);
+        if (!supported(loaded.length)) {
+            throw new IllegalArgumentException("Tamanho de EEPROM/Flash DS inválido no estado salvo.");
+        }
+        data = loaded;
+        command = in.readInt();
+        address = in.readInt();
+        phase = in.readInt();
+        protection = in.readInt();
+        writeEnabled = in.readBoolean();
+        wroteData = in.readBoolean();
     }
 }

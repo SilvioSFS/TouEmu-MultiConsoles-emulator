@@ -15,8 +15,10 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import static org.example.touemu.ui.PadControl.Kind.*;
 import static org.lwjgl.sdl.SDLError.SDL_GetError;
@@ -94,8 +96,15 @@ final class GamepadBackend implements InputController.Gamepads {
         }
     }
 
+    /** Identity fields used to deduplicate a controller seen simultaneously over USB and Bluetooth. */
+    record Identity(String guid, String serial, String name, Connection connection) {}
+
     private record Connected(int id, long joystick, long gamepad, ControlSettings.Device device, String guid, String serial,
                              Model model, Connection connection) {
+        Identity identity() {
+            return new Identity(guid, serial, device.name(), connection);
+        }
+
         void close() {
             if (gamepad != 0) {
                 SDL_CloseGamepad(gamepad);
@@ -172,19 +181,18 @@ final class GamepadBackend implements InputController.Gamepads {
         SDL_UpdateJoysticks();
         IntBuffer ids = SDL_GetJoysticks();
         Set<Integer> present = new HashSet<>();
-        Map<String, Connected> unique = new HashMap<>();
+        List<Connected> active = new ArrayList<>();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (ids != null) {
                 for (int i = 0; i < ids.remaining(); i++) {
                     int id = ids.get(i);
                     Connected device = opened.computeIfAbsent(id, key -> open(key, stack));
-                    if (device == null || !SDL_JoystickConnected(device.joystick())) {
+                    if (device == null || !SDL_JoystickConnected(device.joystick())
+                            || SDL_GetJoystickConnectionState(device.joystick()) == SDL_JOYSTICK_CONNECTION_INVALID) {
                         continue;
                     }
                     present.add(id);
-                    // The same controller can be listed twice, e.g. over USB and Bluetooth.
-                    String dedupeKey = device.guid() + "|" + (device.serial() == null ? "" : device.serial());
-                    unique.merge(dedupeKey, device, GamepadBackend::preferWired);
+                    active.add(device);
                 }
             }
         } finally {
@@ -192,10 +200,11 @@ final class GamepadBackend implements InputController.Gamepads {
                 SDL_free(ids);
             }
         }
+        List<Connected> unique = deduplicate(active, Connected::identity);
         List<Gamepad> result = new ArrayList<>(unique.size());
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer percent = stack.mallocInt(1);
-            for (Connected device : unique.values()) {
+            for (Connected device : unique) {
                 result.add(sample(device, stack, percent));
             }
         }
@@ -209,14 +218,82 @@ final class GamepadBackend implements InputController.Gamepads {
         return List.copyOf(result);
     }
 
-    private static Connected preferWired(Connected first, Connected second) {
+    /**
+     * Removes USB/Bluetooth duplicates of the same physical controller while preserving multiple
+     * distinct controllers of the same model when they do not report serial numbers.
+     */
+    static <T> List<T> deduplicate(List<T> devices, Function<T, Identity> identityOf) {
+        List<T> result = new ArrayList<>(devices.size());
+        Map<String, Integer> bySerial = new HashMap<>();
+        Map<String, Integer> wiredByHardware = new HashMap<>();
+        List<T> wirelessWithoutSerial = new ArrayList<>();
+
+        for (T device : devices) {
+            Identity id = identityOf.apply(device);
+            String serial = normalizeSerial(id.serial());
+            if (!serial.isEmpty()) {
+                Integer existingIndex = bySerial.get(serial);
+                if (existingIndex == null) {
+                    bySerial.put(serial, result.size());
+                    result.add(device);
+                } else {
+                    T current = result.get(existingIndex);
+                    if (preferSecond(identityOf.apply(current), id)) {
+                        result.set(existingIndex, device);
+                    }
+                }
+            } else if (id.connection() == Connection.WIRELESS) {
+                wirelessWithoutSerial.add(device);
+            } else {
+                result.add(device);
+                if (id.connection() == Connection.WIRED) {
+                    String hardware = hardwareSignature(id.guid(), id.name());
+                    if (!hardware.isEmpty()) {
+                        wiredByHardware.merge(hardware, 1, Integer::sum);
+                    }
+                }
+            }
+        }
+
+        // Pair each wireless no-serial controller against at most one wired counterpart of the same hardware.
+        for (T device : wirelessWithoutSerial) {
+            Identity id = identityOf.apply(device);
+            String hardware = hardwareSignature(id.guid(), id.name());
+            int wiredCount = wiredByHardware.getOrDefault(hardware, 0);
+            if (!hardware.isEmpty() && wiredCount > 0) {
+                wiredByHardware.put(hardware, wiredCount - 1);
+            } else {
+                result.add(device);
+            }
+        }
+        return result;
+    }
+
+    private static boolean preferSecond(Identity first, Identity second) {
         if (first.connection() == Connection.WIRED) {
-            return first;
+            return false;
         }
         if (second.connection() == Connection.WIRED) {
-            return second;
+            return true;
         }
-        return first.device().key().compareTo(second.device().key()) <= 0 ? first : second;
+        return second.guid().compareTo(first.guid()) < 0;
+    }
+
+    private static String normalizeSerial(String serial) {
+        return serial == null ? "" : serial.strip().toLowerCase(Locale.ROOT);
+    }
+
+    /** Extracts VID:PID from an SDL 32-hex GUID (ignoring bus type), or falls back to normalized name. */
+    static String hardwareSignature(String guid, String name) {
+        if (guid != null && guid.length() == 32) {
+            String lower = guid.toLowerCase(Locale.ROOT);
+            String vid = lower.substring(8, 12);
+            String pid = lower.substring(16, 20);
+            if (!"0000".equals(vid) || !"0000".equals(pid)) {
+                return vid + ":" + pid;
+            }
+        }
+        return name == null ? "" : name.strip().toLowerCase(Locale.ROOT);
     }
 
     @Override
@@ -262,19 +339,34 @@ final class GamepadBackend implements InputController.Gamepads {
         if (serial != null && !serial.isBlank()) {
             key += "-" + Base64.getUrlEncoder().withoutPadding().encodeToString(serial.getBytes(StandardCharsets.UTF_8));
         }
-        Model model = gamepad == 0 ? Model.GENERIC : model(SDL_GetGamepadType(gamepad));
+        Model model = gamepad == 0 ? Model.GENERIC : classifyModel(SDL_GetGamepadType(gamepad), name);
         return new Connected(id, joystick, gamepad, new ControlSettings.Device(key, name), guid, serial,
                 model, connection(joystick));
     }
 
-    private static Model model(int type) {
-        return switch (type) {
+    static Model classifyModel(int type, String name) {
+        Model fromType = switch (type) {
             case SDL_GAMEPAD_TYPE_XBOX360, SDL_GAMEPAD_TYPE_XBOXONE -> Model.XBOX;
             case SDL_GAMEPAD_TYPE_PS3, SDL_GAMEPAD_TYPE_PS4, SDL_GAMEPAD_TYPE_PS5 -> Model.PLAYSTATION;
             case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT,
                  SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR -> Model.SWITCH;
             default -> Model.GENERIC;
         };
+        if (fromType != Model.GENERIC || name == null) {
+            return fromType;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.contains("xbox") || lower.contains("x-box") || lower.contains("xinput")) {
+            return Model.XBOX;
+        }
+        if (lower.contains("dualshock") || lower.contains("dualsense")
+                || lower.contains("playstation") || lower.contains("ps4") || lower.contains("ps5")) {
+            return Model.PLAYSTATION;
+        }
+        if (lower.contains("switch") || lower.contains("pro controller") || lower.contains("joy-con")) {
+            return Model.SWITCH;
+        }
+        return Model.GENERIC;
     }
 
     private static Connection connection(long joystick) {
@@ -331,17 +423,24 @@ final class GamepadBackend implements InputController.Gamepads {
             // Some unmapped triggers rest at an endpoint instead of the middle.
             if (i < Integer.SIZE && SDL_GetJoystickAxisInitialState(joystick, i, initial)) {
                 float rest = normalize(initial.get(0));
-                if (rest <= -0.95f) {
-                    axes[i] = Math.max(0, (axes[i] - rest) / (1 - rest));
-                    triggers |= 1 << i;
-                } else if (rest >= 0.95f) {
-                    axes[i] = Math.min(0, (axes[i] - rest) / (1 + rest));
+                if (rest <= -0.95f || rest >= 0.95f) {
+                    axes[i] = normalizeTrigger(axes[i], rest);
                     triggers |= 1 << i;
                 }
             }
         }
         return new Gamepad(device.id(), device.device(), device.guid(), device.model(), device.connection(),
                 false, rumble, battery, charging, digital, axes, triggers);
+    }
+
+    static float normalizeTrigger(float raw, float rest) {
+        if (rest <= -0.95f) {
+            return Math.max(0f, (raw - rest) / (1f - rest));
+        }
+        if (rest >= 0.95f) {
+            return Math.min(0f, (raw - rest) / (1f + rest));
+        }
+        return raw;
     }
 
     private static float normalize(short value) {

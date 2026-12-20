@@ -1,5 +1,6 @@
 package org.example.touemu.nds;
 
+import org.example.touemu.core.StateCodec;
 import org.example.touemu.core.Video;
 
 import java.util.Arrays;
@@ -480,14 +481,40 @@ final class DsVideo implements Video {
         return (bytes[address] & 255) | ((bytes[address + 1] & 255) << 8);
     }
 
+    private static final int[] COLOR_LUT = buildColorLut();
+
+    private static int[] buildColorLut() {
+        int[] table = new int[32768];
+        for (int bgr = 0; bgr < table.length; bgr++) {
+            int red = bgr & 31;
+            int green = (bgr >>> 5) & 31;
+            int blue = (bgr >>> 10) & 31;
+            table[bgr] = BLACK | (expand(red) << 16) | (expand(green) << 8) | expand(blue);
+        }
+        return table;
+    }
+
     static int color(int bgr) {
-        int red = bgr & 31;
-        int green = (bgr >>> 5) & 31;
-        int blue = (bgr >>> 10) & 31;
-        return BLACK | (expand(red) << 16) | (expand(green) << 8) | expand(blue);
+        return COLOR_LUT[bgr & 0x7fff];
     }
 
     private static int expand(int value) {
         return (value << 3) | (value >>> 2);
+    }
+
+    void saveState(StateCodec.Writer out) {
+        for (byte[] bank : banks) out.writeSparseBytes(bank);
+        out.writeBytes(oam);
+        out.writeBytes(palette);
+        geometry.saveState(out);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        for (byte[] bank : banks) in.readSparseBytes(bank);
+        in.readBytes(oam);
+        in.readBytes(palette);
+        geometry.loadState(in);
+        mapBanks();
+        invalidate();
     }
 }

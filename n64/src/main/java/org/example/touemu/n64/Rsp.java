@@ -1,5 +1,7 @@
 package org.example.touemu.n64;
 
+import org.example.touemu.core.StateCodec;
+
 import java.util.Arrays;
 
 /** Signal processor with independent IMEM and DMEM. */
@@ -12,6 +14,7 @@ final class Rsp {
     private final int[] instructionCache = new int[1024];
     private final RspVectors vectors = new RspVectors();
     private int pc, nextPc, status;
+    private boolean breakRaised;
 
     Rsp(N64Memory bus, byte[] memory) {
         this.memory = memory;
@@ -28,6 +31,101 @@ final class Rsp {
 
     int pc() { return pc; }
     int status() { return status; }
+    boolean halted() { return (status & 1) != 0; }
+    boolean breakRaised() { return breakRaised; }
+
+    /** Executes up to {@code steps} RSP instructions with hot state in locals; returns true if BREAK raised SP IRQ. */
+    boolean run(int steps) {
+        breakRaised = false;
+        int remaining = steps;
+        int[] regs = this.r;
+        int[] cache = this.instructionCache;
+        byte[] mem = this.memory;
+        RspVectors vec = this.vectors;
+        int localPc = this.pc;
+        int localNextPc = this.nextPc;
+        while (remaining > 0 && (status & 1) == 0) {
+            int address = localPc;
+            int slot = localPc >>> 2;
+            int instruction = cache[slot];
+            if (instruction == INVALID_INSTRUCTION) {
+                int at = 4096 + localPc;
+                instruction = (int) N64Memory.BE_INT.get(mem, at);
+                cache[slot] = instruction;
+            }
+            localPc = localNextPc;
+            localNextPc = (localNextPc + 4) & 0xffc;
+            int op = instruction >>> 26;
+            if (op == 18 && (instruction & (1 << 25)) != 0) {
+                if (!vec.execute(instruction)) {
+                    this.pc = localPc;
+                    this.nextPc = localNextPc;
+                    throw unsupported(instruction, address);
+                }
+                remaining--;
+                continue;
+            }
+            if (op == 50 || op == 58) {
+                if (!vec.transfer(mem, instruction, regs[(instruction >>> 21) & 31])) {
+                    this.pc = localPc;
+                    this.nextPc = localNextPc;
+                    throw unsupported(instruction, address);
+                }
+                remaining--;
+                continue;
+            }
+            if (op == 5) { // BNE
+                if (regs[(instruction >>> 21) & 31] != regs[(instruction >>> 16) & 31]) {
+                    localNextPc = (localPc + ((short) instruction) * 4) & 0xffc;
+                }
+                remaining--;
+                continue;
+            }
+            if (op == 4) { // BEQ
+                if (regs[(instruction >>> 21) & 31] == regs[(instruction >>> 16) & 31]) {
+                    localNextPc = (localPc + ((short) instruction) * 4) & 0xffc;
+                }
+                remaining--;
+                continue;
+            }
+            if (op == 0 && (instruction & 63) == 0 && instruction == 0) { // NOP
+                remaining--;
+                continue;
+            }
+            if (op == 8 || op == 9) { // ADDI / ADDIU
+                int rt = (instruction >>> 16) & 31;
+                if (rt != 0) regs[rt] = regs[(instruction >>> 21) & 31] + (short) instruction;
+                remaining--;
+                continue;
+            }
+            // Fallback to full step() for remaining scalar/CP0/BREAK instructions.
+            this.pc = address;
+            this.nextPc = localPc;
+            if (step()) {
+                breakRaised = true;
+                return true;
+            }
+            localPc = this.pc;
+            localNextPc = this.nextPc;
+            remaining--;
+        }
+        this.pc = localPc;
+        this.nextPc = localNextPc;
+        return false;
+    }
+
+    int runCounted(int steps) {
+        breakRaised = false;
+        int ran = 0;
+        while (ran < steps && (status & 1) == 0) {
+            ran++;
+            if (step()) {
+                breakRaised = true;
+                break;
+            }
+        }
+        return ran;
+    }
 
     void setPc(int value) {
         pc = value & 0xffc;
@@ -156,12 +254,33 @@ final class Rsp {
     }
 
     private int load(int address, int size) {
+        int base = address & 4095;
+        if (base <= 4096 - size) {
+            if (size == 4) return (int) N64Memory.BE_INT.get(memory, base);
+            if (size == 2) return ((short) N64Memory.BE_SHORT.get(memory, base)) & 0xffff;
+            if (size == 1) return memory[base] & 255;
+        }
         int value = 0;
         for (int i = 0; i < size; i++) value = (value << 8) | (memory[(address + i) & 4095] & 255);
         return value;
     }
 
     private void store(int address, int size, int value) {
+        int base = address & 4095;
+        if (base <= 4096 - size) {
+            if (size == 4) {
+                N64Memory.BE_INT.set(memory, base, value);
+                return;
+            }
+            if (size == 2) {
+                N64Memory.BE_SHORT.set(memory, base, (short) value);
+                return;
+            }
+            if (size == 1) {
+                memory[base] = (byte) value;
+                return;
+            }
+        }
         for (int i = size - 1; i >= 0; i--) {
             memory[(address + i) & 4095] = (byte) value;
             value >>>= 8;
@@ -174,5 +293,25 @@ final class Rsp {
 
     private static UnsupportedOperationException unsupported(int instruction, int pc) {
         return new UnsupportedOperationException(String.format("RSP: instrução %08x em %03x", instruction, pc));
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeInts(r);
+        out.writeInt(pc);
+        out.writeInt(nextPc);
+        out.writeInt(status);
+        out.writeBoolean(breakRaised);
+        vectors.saveState(out);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readInts(r);
+        r[0] = 0;
+        pc = in.readInt() & 0xffc;
+        nextPc = in.readInt() & 0xffc;
+        status = in.readInt();
+        breakRaised = in.readBoolean();
+        vectors.loadState(in);
+        Arrays.fill(instructionCache, INVALID_INSTRUCTION);
     }
 }

@@ -1,15 +1,18 @@
 package org.example.touemu.n64;
 
+import org.example.touemu.core.StateCodec;
+
 /** Synchronous software subset of the RDP. Coordinates are sampled at pixel centers. */
 final class Rdp {
     private final byte[] ram, dmem;
     private byte[][] samples;
+    private boolean doubleResolution;
     private byte[] target;
     private final double[] base = new double[7], stepX = new double[7], stepEdge = new double[7];
     private final CombineCycle firstCycle = new CombineCycle(), lastCycle = new CombineCycle();
     private final int[] colors = new int[16];
     private int start, end, current, status;
-    private int colorAddress, stride, bytes, color, cycleType;
+    private int colorAddress, colorFormat, stride, bytes, color, cycleType;
     private int minX, minY, maxX, maxY;
     private final RdpTextures textures = new RdpTextures();
     private int modes, render, blend, depthAddress;
@@ -28,11 +31,13 @@ final class Rdp {
 
     // The first colour/depth sample is the emulated RDRAM. Extra samples are display-only.
     void setDoubleResolution(boolean enabled) {
-        if (enabled == (samples.length == 4)) return;
+        if (enabled == doubleResolution) return;
+        doubleResolution = enabled;
         samples = enabled ? new byte[][] {ram, ram.clone(), ram.clone(), ram.clone()} : new byte[][] {ram};
         target = ram;
     }
 
+    boolean isDoubleResolution() { return doubleResolution; }
     byte[][] samples() { return samples; }
 
     void copyFromCpu(int address, int count) {
@@ -43,7 +48,7 @@ final class Rdp {
         target = ram;
         copyFromCpu(0, ram.length);
         start = end = current = status = 0;
-        colorAddress = stride = bytes = color = cycleType = 0;
+        colorAddress = colorFormat = stride = bytes = color = cycleType = 0;
         minX = minY = 0;
         maxX = maxY = 1024;
         modes = render = blend = 0;
@@ -100,7 +105,7 @@ final class Rdp {
             } else if (op == 0x24 || op == 0x25) length = 16;
             if (length > end - current) break; // Wait for the rest of a command split between DMA submissions.
             switch (op) {
-                case 0, 0x26, 0x27, 0x28 -> { }
+                case 0, 0x26, 0x27, 0x28, 0x2a, 0x2b, 0x2c -> { }
                 case 8, 9, 10, 11, 12, 13, 14, 15, 0x24, 0x25, 0x36 -> {
                     for (int i = 0; i < samples.length; i++) {
                         target = samples[i];
@@ -145,14 +150,18 @@ final class Rdp {
     private void setColorImage(int first, int second) {
         int format = (first >>> 21) & 7;
         int size = (first >>> 19) & 3;
-        if (format != 0 || size < 2) {
+        boolean supported = (format == 0 && (size == 2 || size == 3)) // RGBA16, RGBA32
+                || ((format == 4 || format == 2) && size == 1)        // I8, CI8
+                || (format == 3 && (size == 1 || size == 2));         // IA44, IA88
+        if (!supported) {
             throw new UnsupportedOperationException(String.format(
                     "Formato RDP ainda indisponível (formato %d, %d bits; comando %08x %08x).",
                     format, 4 << size, first, second));
         }
         colorAddress = second & 0x00fffff8;
+        colorFormat = format;
         stride = (first & 1023) + 1;
-        bytes = size == 2 ? 2 : 4;
+        bytes = size == 1 ? 1 : size == 2 ? 2 : 4;
     }
 
     private void fill(int first, int second) {
@@ -175,21 +184,22 @@ final class Rdp {
                     continue;
                 }
                 int address = line + x * bytes;
-                if (address > ram.length - bytes) continue;
-                int pixel = bytes == 4 || (address & 2) != 0 ? color : color >>> 16;
-                for (int i = 0; i < bytes; i++) target[address + i] = (byte) (pixel >>> ((bytes - 1 - i) * 8));
+                if (address < 0 || address > ram.length - bytes) continue;
+                if (bytes == 1) {
+                    target[address] = (byte) (color >>> ((3 - (address & 3)) * 8));
+                } else {
+                    int pixel = bytes == 4 || (address & 2) != 0 ? color : color >>> 16;
+                    for (int i = 0; i < bytes; i++) target[address + i] = (byte) (pixel >>> ((bytes - 1 - i) * 8));
+                }
             }
         }
     }
 
     private int word(int address) {
-        byte[] source = ram;
         if ((status & 1) != 0) {
-            source = dmem;
-            address &= 4095;
+            return (int) N64Memory.BE_INT.get(dmem, address & 4095);
         }
-        return ((source[address] & 255) << 24) | ((source[address + 1] & 255) << 16)
-                | ((source[address + 2] & 255) << 8) | (source[address + 3] & 255);
+        return (int) N64Memory.BE_INT.get(ram, address);
     }
 
     private void textureRectangle(int first, int second, boolean flip) {
@@ -248,36 +258,51 @@ final class Rdp {
         boolean filter = samples.length > 1 && (modes & 0x2000) != 0;
         int z0 = zBuffer ? word(z) : 0, dzdx = zBuffer ? word(z + 4) : 0, dzde = zBuffer ? word(z + 8) : 0;
         int tile = (first >>> 16) & 7;
+        boolean perspective = (modes & 0x80000) != 0;
         double top = yCoordinate(second), mid = yCoordinate(second >>> 16), bottom = yCoordinate(first);
+        double floorTop = Math.floor(top);
+        boolean left = (first & 0x800000) != 0;
+        int limitX = Math.min(stride, maxX);
+        double drdx = stepX[0], dgdx = stepX[1], dbdx = stepX[2], dadx = stepX[3];
+        double dsdx = stepX[4], dtdx = stepX[5], dwdx = stepX[6];
         for (int y = Math.max(minY, (int) Math.ceil(top - centerY)); y < maxY && y + centerY < bottom; y++) {
-            double dy = y + centerY - Math.floor(top);
+            double dy = y + centerY - floorTop;
             double major = edge(16, dy);
             double minor = y + centerY < mid ? edge(24, dy) : edge(8, y + centerY - mid);
-            boolean left = (first & 0x800000) != 0;
             int startX = Math.max(minX, (int) Math.ceil((left ? major : minor) - centerX));
-            double stopX = Math.min(Math.min(stride, maxX), left ? minor : major);
+            double stopX = Math.min(limitX, left ? minor : major);
+            if (startX + centerX >= stopX) continue;
+            double dx0 = startX + centerX - major;
+            double cr = shaded ? base[0] + dx0 * drdx + dy * stepEdge[0] : 0;
+            double cg = shaded ? base[1] + dx0 * dgdx + dy * stepEdge[1] : 0;
+            double cb = shaded ? base[2] + dx0 * dbdx + dy * stepEdge[2] : 0;
+            double ca = shaded ? base[3] + dx0 * dadx + dy * stepEdge[3] : 0;
+            double cs = textured ? base[4] + dx0 * dsdx + dy * stepEdge[4] : 0;
+            double ct = textured ? base[5] + dx0 * dtdx + dy * stepEdge[5] : 0;
+            double cw = textured ? base[6] + dx0 * dwdx + dy * stepEdge[6] : 0;
+            double cz = zBuffer ? z0 + dx0 * dzdx + dy * dzde : 0;
             for (int x = startX; x + centerX < stopX; x++) {
-                double dx = x + centerX - major;
                 int shade = -1, texel = -1, detail = -1, depth = -1;
                 if (shaded) {
-                    shade = 0;
-                    for (int c = 0; c < 4; c++) shade = (shade << 8) | clamp((int) interpolate(c, dx, dy));
+                    shade = (clamp((int) cr) << 24) | (clamp((int) cg) << 16)
+                            | (clamp((int) cb) << 8) | clamp((int) ca);
+                    cr += drdx; cg += dgdx; cb += dbdx; ca += dadx;
                 }
                 if (textured) {
-                    double w = interpolate(6, dx, dy);
-                    double scale = (modes & 0x80000) != 0 && w > 0 ? 1024.0 / w : 1.0 / 32;
+                    double scale = perspective && cw > 0 ? 1024.0 / cw : 1.0 / 32;
                     if (filter) scale *= 32;
-                    int u = (int) Math.floor(interpolate(4, dx, dy) * scale);
-                    int v = (int) Math.floor(interpolate(5, dx, dy) * scale);
+                    int u = (int) Math.floor(cs * scale);
+                    int v = (int) Math.floor(ct * scale);
                     texel = filter ? textures.filtered(tile, u, v, modes) : textures.sample(tile, u, v, modes);
                     if (cycleType == 1 && firstCycle.usesDetail) {
                         int next = (tile + 1) & 7;
                         detail = filter ? textures.filtered(next, u, v, modes) : textures.sample(next, u, v, modes);
                     } else detail = texel;
+                    cs += dsdx; ct += dtdx; cw += dwdx;
                 }
                 if (zBuffer) {
-                    double value = z0 + dx * dzdx + dy * dzde;
-                    depth = Math.max(0, Math.min(65535, (int) (value / 32768)));
+                    depth = Math.max(0, Math.min(65535, (int) (cz / 32768)));
+                    cz += dzdx;
                 }
                 pixel(x, y, texel, detail, shade, depth);
             }
@@ -286,7 +311,7 @@ final class Rdp {
 
     private void pixel(int x, int y, int texel, int detail, int shade, int depth) {
         int index = y * stride + x, at = colorAddress + index * bytes;
-        if (bytes == 0 || at > ram.length - bytes) return;
+        if (bytes == 0 || at < 0 || at > ram.length - bytes) return;
         if ((render & 4) != 0) depth = primitiveDepth;
         int z = depthAddress + index * 2;
         boolean hasDepth = depth >= 0 && depthAddress >= 0 && z <= ram.length - 2;
@@ -308,24 +333,39 @@ final class Rdp {
                 rgba = (rgba & ~(255 << shift)) | (value << shift);
             }
         }
-        if ((render & 0x4000) != 0 && bytes == 2 && (rgba & 255) < 255) {
-            int old = ((target[at] & 255) << 8) | (target[at + 1] & 255);
+        if ((render & 0x4000) != 0 && (rgba & 255) < 255) {
             int alpha = rgba & 255;
-            for (int i = 0; i < 3; i++) {
-                int shift = 24 - i * 8;
-                int background = ((old >>> (11 - 5 * i)) & 31) * 255 / 31;
-                int value = (((rgba >>> shift) & 255) * alpha + background * (255 - alpha)) / 255;
-                rgba = (rgba & ~(255 << shift)) | (value << shift);
+            if (bytes == 2 && colorFormat == 0) {
+                int old = ((target[at] & 255) << 8) | (target[at + 1] & 255);
+                for (int i = 0; i < 3; i++) {
+                    int shift = 24 - i * 8;
+                    int background = ((old >>> (11 - 5 * i)) & 31) * 255 / 31;
+                    int value = (((rgba >>> shift) & 255) * alpha + background * (255 - alpha)) / 255;
+                    rgba = (rgba & ~(255 << shift)) | (value << shift);
+                }
+            } else if (bytes == 1 && (colorFormat == 4 || colorFormat == 2)) {
+                int background = target[at] & 255;
+                int value = (((rgba >>> 24) & 255) * alpha + background * (255 - alpha)) / 255;
+                rgba = (value << 24) | (rgba & 0x00ffffff);
             }
         }
         if (hasDepth && (render & 32) != 0) {
             target[z] = (byte) (depth >> 8);
             target[z + 1] = (byte) depth;
         }
-        if (bytes == 2) {
-            int packed = ((rgba >>> 16) & 0xf800) | ((rgba >>> 13) & 0x7c0) | ((rgba >>> 10) & 62) | 1;
-            target[at] = (byte) (packed >>> 8);
-            target[at + 1] = (byte) packed;
+        if (bytes == 1) {
+            target[at] = colorFormat == 3
+                    ? (byte) (((rgba >>> 24) & 0xf0) | ((rgba >>> 4) & 0x0f))
+                    : (byte) (rgba >>> 24);
+        } else if (bytes == 2) {
+            if (colorFormat == 3) {
+                target[at] = (byte) (rgba >>> 24);
+                target[at + 1] = (byte) rgba;
+            } else {
+                int packed = ((rgba >>> 16) & 0xf800) | ((rgba >>> 13) & 0x7c0) | ((rgba >>> 10) & 62) | 1;
+                target[at] = (byte) (packed >>> 8);
+                target[at + 1] = (byte) packed;
+            }
         } else {
             for (int i = 0; i < 4; i++) target[at + i] = (byte) (rgba >>> (24 - 8 * i));
         }
@@ -367,5 +407,91 @@ final class Rdp {
             int alpha = ((colors[aa] & 255) - (colors[ab] & 255)) * (colors[ac] & 255) / 255 + (colors[ad] & 255);
             return result | clamp(alpha);
         }
+
+        void saveState(StateCodec.Writer out) {
+            out.writeInt(a);
+            out.writeInt(b);
+            out.writeInt(c);
+            out.writeInt(d);
+            out.writeInt(aa);
+            out.writeInt(ab);
+            out.writeInt(ac);
+            out.writeInt(ad);
+            out.writeBoolean(alphaFactor);
+            out.writeBoolean(usesDetail);
+        }
+
+        void loadState(StateCodec.Reader in) {
+            a = in.readInt();
+            b = in.readInt();
+            c = in.readInt();
+            d = in.readInt();
+            aa = in.readInt();
+            ab = in.readInt();
+            ac = in.readInt();
+            ad = in.readInt();
+            if ((a | b | c | d | aa | ab | ac | ad) < 0 || a >= 16 || b >= 16 || c >= 16 || d >= 16
+                    || aa >= 16 || ab >= 16 || ac >= 16 || ad >= 16) {
+                throw new IllegalArgumentException("Estado do Color Combiner RDP inválido.");
+            }
+            alphaFactor = in.readBoolean();
+            usesDetail = in.readBoolean();
+        }
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeInt(start);
+        out.writeInt(end);
+        out.writeInt(current);
+        out.writeInt(status);
+        out.writeInt(colorAddress);
+        out.writeInt(colorFormat);
+        out.writeInt(stride);
+        out.writeInt(bytes);
+        out.writeInt(color);
+        out.writeInt(cycleType);
+        out.writeInt(minX);
+        out.writeInt(minY);
+        out.writeInt(maxX);
+        out.writeInt(maxY);
+        out.writeInt(modes);
+        out.writeInt(render);
+        out.writeInt(blend);
+        out.writeInt(depthAddress);
+        out.writeInt(fog);
+        out.writeInt(primitiveDepth);
+        out.writeInts(colors);
+        firstCycle.saveState(out);
+        lastCycle.saveState(out);
+        textures.saveState(out);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        start = in.readInt();
+        end = in.readInt();
+        current = in.readInt();
+        status = in.readInt();
+        colorAddress = in.readInt();
+        colorFormat = in.readInt();
+        stride = in.readInt();
+        bytes = in.readInt();
+        color = in.readInt();
+        cycleType = in.readInt();
+        minX = in.readInt();
+        minY = in.readInt();
+        maxX = in.readInt();
+        maxY = in.readInt();
+        modes = in.readInt();
+        render = in.readInt();
+        blend = in.readInt();
+        depthAddress = in.readInt();
+        fog = in.readInt();
+        primitiveDepth = in.readInt();
+        in.readInts(colors);
+        firstCycle.loadState(in);
+        lastCycle.loadState(in);
+        textures.loadState(in);
+        target = ram;
+        copyFromCpu(0, ram.length);
     }
 }

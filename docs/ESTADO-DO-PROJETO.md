@@ -1,6 +1,199 @@
 # Estado do projeto
 
-Atualizado em 17 de dezembro de 2026.
+Atualizado em 19 de dezembro de 2026.
+
+## Save states e rebobinagem (rewind) para Nintendo DS e Nintendo 64 · parcial
+
+Nintendo DS e Nintendo 64 agora atingem paridade de **estados salvos** e **rebobinagem (rewind)**
+com GBA, GB/GBC e NES na janela desktop:
+
+- **Codec binário esparso com CRC32 (`StateCodec` em `core/`):** serialização determinística em Java
+  puro (compatível com desktop e Android), com codificação esparsa em páginas de 4 KiB (omite páginas
+  zeradas ou preenchidas com valor padrão, como o depth buffer `Float.POSITIVE_INFINITY` do 3D do DS)
+  e validação antecipada de cabeçalho (`magic`, versão) e CRC32 antes de modificar qualquer estado
+  ativo do console.
+- **Nintendo DS (`NdsConsole`):** captura e restaura ARM9 e ARM7 (registradores, bancos de modo,
+  CPSR/SPSR, flags e estado de laço ocioso), caches de instrução e dados (`Arm9Cache`), RAM principal
+  (4 MiB), WRAM compartilhada, WRAM ARM7, ITCM, DTCM, registradores de E/S, filas IPC, timers, DMA,
+  leitura de cartão, CP15 (recalculando mapa de MPU e TCM ao restaurar), bancos de VRAM (`A`–`I`),
+  paleta, OAM, motor 3D (`DsGeometry`: matrizes, pilha, vértices, front/back/depth), 16 canais de
+  áudio (`DsAudio`, descartando PCM pendente ao restaurar), SPI/RTC (`DsSerial`), EEPROM/Flash e
+  RAM/registradores de rede sem fio local (`DsWireless`).
+- **Nintendo 64 (`N64Console`):** captura e restaura VR4300 (`MipsCpu`: 32 registradores, CP0, 32
+  entradas da TLB com invalidação do cache de páginas ao restaurar, FPU, HI/LO, PC/delay slot e
+  reserva LL/SC), RDRAM (4 MiB), SP DMEM/IMEM (8 KiB), PIF RAM, registradores PI/VI/SI/MI/SP, `Rsp`
+  e `RspVectors` (invalidando cache de instruções da IMEM ao restaurar), `Rdp` e `RdpTextures`
+  (TMEM, paleta, tiles, combiner e resincronização das amostras de 640 × 480 via `copyFromCpu`),
+  fila de DMA de áudio (`N64Audio`, descartando PCM pendente ao restaurar), save de cartucho
+  (`CartridgeSave`: SRAM/EEPROM/FlashRAM e estado de comandos) e os 4 Controller Paks + estado de
+  vibração em `Pif`/`N64Controller`.
+- **Integração na interface e Rewind adaptativo:** `ExperimentalConsole` libera a sobrescrita de
+  `supportsSnapshots()`, `captureState()` e `restoreState(byte[])`, habilitando automaticamente no
+  desktop os 5 slots persistentes com miniatura (**Emulação → Estados salvos…**), estado rápido em
+  memória (**F5/F7**), **Preferências → Estado automático** (`auto.state`) e rebobinagem (**F9**).
+  `RewindHistory` usa intervalo de 12 quadros (`LARGE_FRAME_INTERVAL`) para DS e N64 (mantendo 4
+  quadros para GBA/GBC/NES) e `EmulationLoop` ajusta o ritmo da rebobinagem pelo intervalo ativo,
+  reduzindo em 3× o custo de CPU e triplicando o tempo de histórico no orçamento de 64 MiB.
+
+**Medições locais (ROMs sintéticas de carga contínua, Linux x86-64, OpenJDK 27.0.1.0.3):**
+
+| Console | Tamanho do snapshot | Captura (média) | Restauração (média) |
+| --- | ---: | ---: | ---: |
+| Nintendo DS (`ds_stress.nds`, 4 MiB RAM + VRAM) | 68,4 KiB | 1,33 ms | 0,58 ms |
+| Nintendo 64 (`n64_stress.z64`, 4 MiB RDRAM) | 175,5 KiB | 0,65 ms | 0,42 ms |
+
+*(Jogos comerciais que ocupam mais páginas de RAM/RDRAM gerarão snapshots proporcionalmente maiores,
+tipicamente entre ~0,3 MiB e ~3 MiB, bem abaixo do limite de 16 MiB de `GameFiles`.)*
+
+**Verificação e itens não verificados:**
+
+- **Verificado:** `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **129 testes** (0
+  falhas, 0 erros, 0 ignorados), incluindo novos testes em `RewindTest` que verificam restauração
+  visual imediata, descarte de áudio pendente, continuação determinística após restauração,
+  persistência em `GameFiles` entre sessões, `RewindHistory` (intervalo de 12 quadros) e rejeição
+  de snapshots corrompidos, truncados ou de outro console sem alterar o estado ativo; compilação em
+  Java 17 (`--release 17`) dos fontes compartilhados com o Android (`core`, `nds`, `n64`, `Preview`,
+  `AndroidGamepadMapper`) passou sem erros.
+- **Não verificado:** testes interativos na janela desktop com jogos comerciais de DS e N64 (ex.:
+  *New Super Mario Bros.*, *Zelda: Ocarina of Time*), estado automático ao fechar/reabrir jogos reais,
+  uso prolongado de rewind em cenas pesadas, build Gradle/APK e execução em aparelho Android (sem
+  Android SDK neste ambiente) e Windows.
+
+### Como validar save states e rewind no DS e N64
+
+1. Execute o JAR gerado (`java -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:+TieredCompilation -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`) e abra uma ROM de DS ou N64.
+2. Teste **F5** (salvar estado rápido) e **F7** (carregar estado rápido) no meio de uma cena ou menu, conferindo imagem, áudio e controles após carregar.
+3. Abra **Emulação → Estados salvos…**, grave em um dos 5 slots (verificando a miniatura), avance no jogo ou feche e reabra a ROM, e carregue o slot salvo.
+4. Ative **Preferências → Estado automático**, jogue alguns segundos, feche e reabra o mesmo jogo para confirmar a retomada automática.
+5. Segure **F9** (rebobinar) por alguns segundos durante o jogo e solte para confirmar que o vídeo volta de forma fluida e o jogo continua normalmente sem estalos de áudio.
+
+**Commit sugerido:** `feat(ds,n64): adiciona save states e rebobinagem (rewind) com codec esparso`
+
+## Parte 1 (revisão final) e Parte 2 (desempenho de DS e N64) · parcial
+
+**Fechamento da Parte 1 (controles Bluetooth e Android).** Veja os detalhes e a tabela expandida em
+[CONTROLES-BLUETOOTH.md](CONTROLES-BLUETOOTH.md):
+
+- **Deduplicação USB/Bluetooth e fantasmas:** `GamepadBackend.deduplicate(...)` passa a unificar o
+  mesmo controle físico pelo número de série mesmo quando USB (`0300...`) e Bluetooth (`0500...`)
+  geram GUIDs diferentes; sem número de série, preserva dois controles idênticos no mesmo barramento
+  (evitando sumir o jogador 2) e descarta a cópia sem fio quando há par com fio de mesmo VID:PID/nome.
+  Dispositivos desconectados ou com estado `SDL_JOYSTICK_CONNECTION_INVALID` são encerrados de
+  imediato.
+- **Entrega antes do quadro:** `EmulationLoop` chama `InputController.deliverBeforeFrame()` (incluindo
+  as portas de DS/N64 em `ExperimentalControls`) logo antes de cada quadro, lendo o último estado
+  publicado pela thread dedicada de polling de 4 ms sem aguardar o `Timer` de 16 ms do Swing.
+- **Android:** a normalização de eixos/gatilhos foi isolada em `AndroidGamepadMapper` (compilada e
+  testada na JVM). `MainActivity` normaliza `AXIS_LTRIGGER`/`AXIS_BRAKE` e `AXIS_RTRIGGER`/`AXIS_GAS`
+  pelo intervalo do `InputDevice` (repouso em `-1` ou `0`), mapeia o gatilho esquerdo para `Z` no N64
+  (alinhado a `KEYCODE_BUTTON_L2`) e para `L` nos demais consoles, e aceita fallback `AXIS_RX`/`AXIS_RY`
+  no analógico direito.
+
+**Parte 2 (benchmark por componente, JFR, otimizações e modo desempenho).** Veja a linha de base,
+todas as medições passo a passo e os gargalos restantes em [DESEMPENHO.md](DESEMPENHO.md):
+
+- **Benchmark ampliado:** `TouEmu --benchmark` agora imprime **tempo por componente** (`CPU`, `Vídeo`,
+  `Áudio` em ms/quadro e %) e **hash do estado da CPU** (além de FPS por bloco, média, CPU do processo,
+  heap e CRC32 dos quadros).
+- **DS (`ds_stress.nds`):** subiu de **22,19 FPS** (44,98 ms/q) para **43,91 FPS**
+  (22,70 ms/q, **+97,9% / 1,98×**) com `VarHandle` little-endian e caminhos rápidos em `DsMemory`
+  (leitura, escrita e sinalização `syncEvent` apenas em cache miss real), tabela de despacho ARM de
+  4.096 entradas, busca direta `LE_INT`/`LE_SHORT`, `LDR`/`STR` 32 bits direto em RAM principal,
+  `aluNoFlags()` separado, execução em fatias (`ArmCpu.runSlice` / `NdsConsole`), tabela
+  BGR555→ARGB em `DsVideo` e passo incremental de triângulos 3D em `DsGeometry`. Checksum
+  (`0x64b17e76`) e estado da CPU (`0x2b7e91b6c72668f1`) permaneceram idênticos.
+- **N64 (`n64_stress.z64`):** subiu de **37,91 FPS** (26,33 ms/q) para **55,50 FPS**
+  (17,98 ms/q, **+46,4% / 1,46×**) com `VarHandle` big-endian em `N64Memory`, caminhos rápidos
+  `read32`/`write32`, FPU single-precision em `float` puro, checagem preguiçosa de laço ocioso e
+  cache direto de 1.024 páginas da TLB em `MipsCpu`, `Rsp.run` com estado em variáveis locais,
+  `LQV`/`SQV` em 32 bits e laços vetoriais sem desvios internos em `RspVectors`, escalonamento por
+  fatias MIPS/RSP de até 128 ciclos com sincronização exata em acessos SP/DP/MI/DMEM e rasterização
+  incremental por span em `Rdp.triangle()`. Checksum (`0x012a5084`) e estado da CPU
+  (`0x20df5af61a16be40`) permaneceram idênticos.
+- **Buffer duplo sem bloqueio e Modo desempenho:** `EmulationLoop` passa a copiar o quadro em
+  buffer duplo `int[2][]` na thread de emulação, retirando o `synchronized` da apresentação Swing
+  (`DisplayPanel.showPixels`), com cache do gradiente CRT (zero alocações por quadro); novo submenu
+  **Preferências → Desempenho** (modo desempenho, pulo de quadros de vídeo 0/1/2, desativar filtros
+  pesados e indicador opcional `FPS · % · ms`), flags `-XX:+UseG1GC -XX:MaxGCPauseMillis=10
+  -XX:+TieredCompilation` nos instaladores `jpackage` (`ui/pom.xml`), e perfil padrão mais leve no
+  Android (320 × 240 no N64 e pulo adaptativo de no máximo 1 quadro de vídeo quando o aparelho atrasa).
+
+**Verificação e itens não verificados:**
+
+- **Correção RDP para o menu de pausa de Zelda: Ocarina of Time:** `Rdp.setColorImage` passa a
+  aceitar buffers de cor de 8 bits `I8` (formato 4, 8 bits — comando `ff88013f 003b5000` usado para
+  capturar o fundo do menu de pausa), além de `CI8`, `IA44` e `IA88`, com preenchimento por byte
+  (`FillRectangle`), escrita de pixel, blending 8 bits e aceitação dos comandos `SetKeyGB` (`0x2a`),
+  `SetKeyR` (`0x2b`) e `SetConvert` (`0x2c`). Coberto por teste unitário em `N64GraphicsTest` e
+  **confirmado pelo usuário** ao abrir o menu no Zelda.
+- **Verificado:** `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **126 testes** (0
+  falhas, 0 erros, 0 ignorados), incluindo 14 testes de controles, 3 testes SDL virtuais, 5 de netplay
+  e toda a suíte de DS/N64; `AndroidGamepadMapper` e `Preview` compilaram em `--release 17` e passaram
+  em verificação JVM; benchmarks e JFR foram executados no Linux x86-64 (OpenJDK 27.0.1.0.3).
+- **Não verificado:** ROMs comerciais do usuário (New Super Mario Bros., Zelda: Ocarina of Time),
+  GameSir Nova Lite físico (os 4 modos, vibração real e reconexão após hibernação), controles físicos
+  Xbox/PS/Switch/8BitDo, execução gráfica da janela desktop, build Gradle/APK e desempenho em aparelho
+  Android real (sem Android SDK neste ambiente) e Windows.
+
+### Como validar esta rodada
+
+1. **Controles (Parte 1):** abra o TouEmu com o GameSir Nova Lite (nos modos DS4, receptor/XInput,
+   Switch e Android), verifique **Controles → Diagnóstico do controle…**, teste A/B/X/Y, D-pad,
+   gatilhos e reconexão após o controle dormir. Se tiver dois controles iguais ou o mesmo ligado por
+   USB e Bluetooth ao mesmo tempo, confira se não há duplicados nem sumiço do jogador 2.
+2. **Benchmark (Parte 2):** rode o JAR nas suas ROMs de DS e N64 e compare FPS, tempo por componente e
+   checksum com a linha de base anterior:
+   `java -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:+TieredCompilation -jar ui/target/ui-0.1.0-jar-with-dependencies.jar --benchmark --warmup 120 --frames 1200 --bios-dir BIOS /caminho/para/ROM`
+3. **Modo desempenho:** na janela principal, teste **Preferências → Desempenho** (Modo desempenho,
+   pulo de quadros, desativar filtros pesados e indicador de `%` e `ms/q`) em um jogo de DS e em um de
+   N64.
+
+**Commits sugeridos:**
+- Parte 1: `fix(controles): corrige deduplicação USB/BT, entrega pré-quadro e gatilhos no Android`
+- Parte 2: `perf(ds,n64): otimiza memória, RSP/TLB, escalonamento por fatias e adiciona modo desempenho`
+
+## Benchmark de linha de comando · parcial
+
+**Novo modo `--benchmark`.** O `Main` passou a aceitar
+`TouEmu --benchmark [--frames N] [--warmup N] [--bios-dir DIRETÓRIO] ROM_OU_ZIP`. O modo roda a
+emulação sem a janela, reproduzindo o método das rodadas anteriores: 120 quadros de aquecimento
+(padrão) e 1.200 quadros medidos em blocos de 120, copiando a imagem e drenando o PCM a cada quadro.
+Ao final imprime a cadência nativa, o FPS de cada bloco, o FPS médio, o tempo de CPU do processo, o
+heap antes/depois e o checksum CRC32 do quadro amostrado no fim de cada bloco, para detectar
+regressão visual. As ROMs e as BIOS continuam externas.
+
+- Aceita uma ROM solta ou um `.zip` com uma única entrada, nos cinco consoles (GBA, GB/GBC, NES, DS e
+  N64). O núcleo é aberto pela mesma fábrica da janela (`EmulatorWindow`); a pasta de BIOS pode ser
+  indicada por `--bios-dir`.
+- Verificado no Linux x86-64 com uma ROM de teste de GB executada pelo mGBA: cadência nativa
+  (59,73 Hz), FPS por bloco, média, CPU do processo, memória heap e checksum foram impressos; os
+  caminhos de `--help` e de uso incorreto (sem ROM) também foram conferidos. O modo mede o núcleo sem
+  a janela Swing.
+- Rodadas reais executadas em 17/12/2026, Linux x86-64, Intel Core i3-8100 @ 3,60 GHz, OpenJDK
+  21.0.13.1, 120 quadros de aquecimento e 1.200 medidos em blocos de 120, com os `.zip` fornecidos
+  pelo usuário e as BIOS lidas da pasta `BIOS/`. ROMs e BIOS permanecem fora do repositório.
+
+| Console e ROM | Média (1.200 quadros) | FPS nos 10 blocos de 120 | Checksum |
+| --- | ---: | --- | --- |
+| DS, New Super Mario Bros. (USA) | 70,48 FPS | 105 · 106 · 106 · 103 · 79 · 63 · 63 · 58 · 52 · 43 | `0x380ee3cc` |
+| N64, Zelda: Ocarina of Time (USA, Rev 2) | 50,31 FPS | 157 · 60 · 56 · 45 · 45 · 43 · 45 · 46 · 44 · 42 | `0x6d376cea` |
+
+- Consumo: o DS usou 105,3% de um núcleo (17,93 s de CPU em 17,03 s) e o N64 101,8% (24,29 s em
+  23,85 s); o heap ficou estável (DS ~104 MiB, N64 ~80 MiB). Os blocos finais continuam abaixo da
+  cadência nativa (DS 43 FPS, N64 42 FPS) e as médias ficam em linha com as rodadas já registradas
+  acima (DS 70–73 FPS; N64 49–51 FPS). Windows, Android e outras cenas permanecem **não
+  verificados**.
+
+### Como validar o benchmark
+
+1. Compile o JAR e rode, por exemplo,
+   `java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar --benchmark --warmup 120 --frames 1200 --bios-dir BIOS caminho/para/ROM`.
+   Use uma ROM de DS (New Super Mario Bros.) e uma de N64 (Zelda, em 320 × 240) para comparar com as
+   rodadas registradas aqui.
+2. Rode a mesma ROM antes e depois de uma otimização, na mesma máquina, e compare a média, os blocos
+   e o checksum. O checksum deve permanecer igual quando a mudança não altera a imagem.
+
+**Commit:** `feat(benchmark): adiciona modo --benchmark sem interface`
 
 ## Revisão dos controles Bluetooth · parcial
 

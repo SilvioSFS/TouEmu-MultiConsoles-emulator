@@ -1,5 +1,7 @@
 package org.example.touemu.n64;
 
+import org.example.touemu.core.StateCodec;
+
 import java.util.Arrays;
 
 /** Linear subset of TMEM. Uploads and reads use the same logical row order. */
@@ -128,7 +130,7 @@ final class RdpTextures {
     private int texel(Tile tile, int s, int t, int modes) {
         int x = coordinate(s, tile.left, tile.right, tile.flags);
         int y = coordinate(t, tile.top, tile.bottom, tile.flags >>> 10);
-        int offset = tile.base + y * tile.stride + x * tile.bits / 8;
+        int offset = tile.base + y * tile.stride + ((x * tile.bits) >>> 3);
         int value = memory[offset & 4095] & 255;
         if (tile.bits == 4) value = (value >> ((x & 1) == 0 ? 4 : 0)) & 15;
         if (tile.bits >= 16) value = (value << 8) | (memory[(offset + 1) & 4095] & 255);
@@ -172,5 +174,43 @@ final class RdpTextures {
 
     private static int expand(int value) {
         return (value & 31) * 255 / 31;
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeSparseBytes(memory);
+        out.writeInts(palette);
+        for (Tile tile : tiles) {
+            out.writeInt(tile.format);
+            out.writeInt(tile.bits);
+            out.writeInt(tile.base);
+            out.writeInt(tile.stride);
+            out.writeInt(tile.flags);
+            out.writeInt(tile.left);
+            out.writeInt(tile.top);
+            out.writeInt(tile.right);
+            out.writeInt(tile.bottom);
+        }
+        out.writeInt(address);
+        out.writeInt(width);
+        out.writeInt(bits);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readSparseBytes(memory);
+        in.readInts(palette);
+        for (Tile tile : tiles) {
+            tile.format = in.readInt();
+            tile.bits = in.readInt();
+            tile.base = in.readInt();
+            tile.stride = in.readInt();
+            tile.flags = in.readInt();
+            tile.left = in.readInt();
+            tile.top = in.readInt();
+            tile.right = in.readInt();
+            tile.bottom = in.readInt();
+        }
+        address = in.readInt();
+        width = in.readInt();
+        bits = in.readInt();
     }
 }

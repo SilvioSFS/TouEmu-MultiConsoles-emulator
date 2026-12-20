@@ -55,7 +55,7 @@ Também é possível abrir `.bin` e `.rom` com cabeçalho válido de cartucho. O
 
 **No Android**, toque em **Abrir ROM**. A emulação começa automaticamente e avança quadros completos no ritmo do console. Gire o aparelho para mudar a posição das telas do DS ou use o analógico virtual do N64. O desempenho pode ficar abaixo do ritmo nativo em celulares mais lentos. [Controles e limites no Android](docs/ANDROID.md#nintendo-ds-e-nintendo-64-no-celular)
 
-DS e N64 gravam [saves de bateria por cartucho](docs/FORMATOS.md#saves-de-ds-e-n64) automaticamente. Para usar EEPROM ou FlashRAM em vez da SRAM padrão, escolha **Preferências → Memória de novos cartuchos do N64** antes de abrir o jogo pela primeira vez. No desktop, para avançar 256 instruções por vez, ative o modo desenvolvedor do console antes de abrir a ROM. A janela experimental oferece captura, trapaças e multiplayer local. O netplay experimental já aceita dois jogadores de N64; DS pela rede, estados salvos e rebobinagem ainda estão indisponíveis.
+DS e N64 gravam [saves de bateria por cartucho](docs/FORMATOS.md#saves-de-ds-e-n64) automaticamente e também oferecem estados salvos (**Emulação → Estados salvos…**, **F5/F7**, estado automático) e rebobinagem (**F9**) na janela principal do desktop. Para usar EEPROM ou FlashRAM em vez da SRAM padrão, escolha **Preferências → Memória de novos cartuchos do N64** antes de abrir o jogo pela primeira vez. No desktop, para avançar 256 instruções por vez, ative o modo desenvolvedor do console antes de abrir a ROM. A janela experimental oferece captura, trapaças e multiplayer local. O netplay experimental já aceita dois jogadores de N64; DS pela rede ainda está indisponível.
 
 ## Compilar e executar
 
@@ -92,7 +92,7 @@ Na janela principal, o rodapé mostra o console, a ROM, os FPS e eventuais aviso
 
 ## Estados, códigos e preferências
 
-Para GBA, GB/GBC e NES no desktop, use **Emulação → Estados salvos…** para gravar e carregar cinco slots por jogo, com miniatura e data. Em **Preferências**, ative o **Estado automático** para retomar ao reabrir a ROM. O mesmo menu oferece **Pausar ao perder o foco** e permite escolher português ou inglês. O idioma é aplicado ao reabrir o TouEmu.
+Para todos os cinco consoles no desktop (GBA, GB/GBC, NES, DS e N64), use **Emulação → Estados salvos…** para gravar e carregar cinco slots por jogo, com miniatura e data, **F5/F7** para estado rápido e **F9** para rebobinar. Em **Preferências**, ative o **Estado automático** para retomar ao reabrir a ROM. O mesmo menu oferece **Pausar ao perder o foco** e permite escolher português ou inglês. O idioma é aplicado ao reabrir o TouEmu.
 
 Em **Emulação → Códigos de trapaça…**, edite a lista do jogo. Use Game Genie no NES e GameShark ou CodeBreaker no GBA e GB/GBC. O DS aceita escritas simples de Action Replay e o N64 aceita escritas simples de GameShark. Nas prévias, use **Sessão → Trapaças…**. [Códigos aceitos](docs/FORMATOS.md#códigos-de-trapaça)
 

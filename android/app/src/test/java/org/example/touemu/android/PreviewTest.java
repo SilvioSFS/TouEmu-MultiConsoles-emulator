@@ -1,5 +1,7 @@
 package org.example.touemu.android;
 
+import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.Input.Button;
 import org.example.touemu.core.RomLoader;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.nds.NdsConsole;
@@ -85,5 +87,27 @@ public class PreviewTest {
             n64.store(saves, data);
             assertArrayEquals(data, n64.load(saves).orElseThrow());
         }
+    }
+
+    @Test public void androidGamepadMapperNormalizesTriggersAndMapsN64Z() {
+        assertEquals(0.0f, AndroidGamepadMapper.normalizeTrigger(-1.0f, -1.0f, 1.0f), 1e-4f);
+        assertEquals(0.5f, AndroidGamepadMapper.normalizeTrigger(0.0f, -1.0f, 1.0f), 1e-4f);
+        assertEquals(1.0f, AndroidGamepadMapper.normalizeTrigger(1.0f, -1.0f, 1.0f), 1e-4f);
+        assertEquals(0.6f, AndroidGamepadMapper.normalizeTrigger(0.6f, 0.0f, 1.0f), 1e-4f);
+
+        var n64 = AndroidGamepadMapper.mapMotion(ConsoleType.N64, -1.0f, 0f, 0.5f, -0.5f, 1.0f, -1.0f, 0.8f, 0.9f);
+        assertNotEquals(0, n64.buttonMask() & AndroidGamepadMapper.bit(Button.LEFT));
+        assertNotEquals(0, n64.buttonMask() & AndroidGamepadMapper.bit(Button.Z));
+        assertEquals(0, n64.buttonMask() & AndroidGamepadMapper.bit(Button.L));
+        assertNotEquals(0, n64.buttonMask() & AndroidGamepadMapper.bit(Button.R));
+        assertNotEquals(0, n64.buttonMask() & AndroidGamepadMapper.bit(Button.C_RIGHT));
+        assertNotEquals(0, n64.buttonMask() & AndroidGamepadMapper.bit(Button.C_UP));
+        assertEquals(new Preview.Point(40, 40), n64.stick());
+
+        var gba = AndroidGamepadMapper.mapMotion(ConsoleType.GBA, 0f, 1.0f, -0.8f, 0f, 0f, 0f, 0.8f, 0.9f);
+        assertNotEquals(0, gba.buttonMask() & AndroidGamepadMapper.bit(Button.DOWN));
+        assertNotEquals(0, gba.buttonMask() & AndroidGamepadMapper.bit(Button.LEFT));
+        assertNotEquals(0, gba.buttonMask() & AndroidGamepadMapper.bit(Button.L));
+        assertNotEquals(0, gba.buttonMask() & AndroidGamepadMapper.bit(Button.R));
     }
 }

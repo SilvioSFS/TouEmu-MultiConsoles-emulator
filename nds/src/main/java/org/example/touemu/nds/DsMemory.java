@@ -2,7 +2,10 @@ package org.example.touemu.nds;
 
 import org.example.touemu.core.Input;
 import org.example.touemu.core.Input.Button;
+import org.example.touemu.core.StateCodec;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;
@@ -11,6 +14,8 @@ import java.util.List;
 
 /** Address space for ARM9 (0) and ARM7 (1). */
 final class DsMemory {
+    static final VarHandle LE_INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+    static final VarHandle LE_SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
     private final byte[] main = new byte[4 << 20];
     private final byte[] shared = new byte[32 << 10];
     private final byte[] arm7 = new byte[64 << 10];
@@ -46,6 +51,8 @@ final class DsMemory {
     private final Arm9Cache dataCache = new Arm9Cache(main, 4096);
     private final byte[] attributes = new byte[4096];
     private boolean dma;
+    private boolean keypadIrq0, keypadIrq1;
+    boolean syncEvent;
 
     DsMemory(byte[] rom, Input input, DsFirmware files, int capacity) {
         eeprom = new Eeprom(capacity);
@@ -82,6 +89,7 @@ final class DsMemory {
         cpWrite(0x100, 0x0005707d);
         line = dot = timers = 0;
         wramControl = 3;
+        keypadIrq0 = keypadIrq1 = false;
         io[0][0x247] = 3;
         io[0][0x304] = 1;
         io[0][0x300] = io[1][0x300] = 1;
@@ -196,12 +204,35 @@ final class DsMemory {
         return 512 << Math.min(20, (region >>> 1) & 31);
     }
 
+    boolean inDtcm(int address) {
+        return Integer.compareUnsigned(address - dataBase, dataSize) < 0;
+    }
+
     int fetch(int core, int address, int size) {
-        if ((address >>> 24) == 2) {
-            if (core == 0 && (attributes[address >>> 12 & 4095] & 1) != 0) return codeCache.read(address, size);
+        int region = address >>> 24;
+        if (region == 2) {
+            if (core == 0 && (attributes[(address >>> 12) & 4095] & 1) != 0) {
+                int value = codeCache.read(address, size);
+                if (codeCache.stalls != 0) syncEvent = true;
+                return value;
+            }
             return get(main, address & 0x3fffff, size);
         }
-        if (core == 0 && Integer.compareUnsigned(address, instructionSize) < 0) return get(itcm, address & 32767, size);
+        if (core == 1) {
+            if (region == 3 && (address >= 0x03800000 || wramControl == 0)) {
+                return get(arm7, address & 0xffff, size);
+            }
+            if ((address >>> 14) == 0 && bios[1] != null) {
+                return get(bios[1], address & 0x3fff, size);
+            }
+        } else {
+            if (Integer.compareUnsigned(address, instructionSize) < 0) {
+                return get(itcm, address & 32767, size);
+            }
+            if ((address >>> 12) == 0xffff0 && bios[0] != null) {
+                return get(bios[0], address & 0xfff, size);
+            }
+        }
         return read(core, address, size);
     }
 
@@ -255,6 +286,25 @@ final class DsMemory {
     }
 
     int read(int core, int address, int size) {
+        int region = address >>> 24;
+        if (region == 2) {
+            if (core == 0 && !dma) {
+                if (Integer.compareUnsigned(address - dataBase, dataSize) < 0) return get(dtcm, address & 16383, size);
+                if ((attributes[(address >>> 12) & 4095] & 2) != 0) {
+                    int value = dataCache.read(address, size);
+                    if (dataCache.stalls != 0) syncEvent = true;
+                    return value;
+                }
+            }
+            return get(main, address & 0x3fffff, size);
+        }
+        byte[] local = local(core, address);
+        if (local != null) return get(local, address & (local.length - 1), size);
+        if (region == 3) {
+            byte[] bytes = ram(core, address);
+            if (bytes == shared) return get(bytes, sharedOffset(core, address), size);
+            if (bytes != null) return get(bytes, address & (bytes.length - 1), size);
+        }
         // DS software probes DSi-only SCFG registers to choose the boot path.
         if (address >= 0x04004000 && address < 0x04004020) return 0;
         if (core == 0 && address >= 0x04000640 && address < 0x040006a4) {
@@ -266,14 +316,8 @@ final class DsMemory {
             int gx = (get(io[0], 0x600, 4) & 0xc0000000) | 0x06000000;
             return (gx >>> ((address & 3) * 8)) & (-1 >>> (32 - size * 8));
         }
-        byte[] local = local(core, address);
-        if (local != null) return get(local, address & (local.length - 1), size);
-        if (address >>> 24 == 2) {
-            if (core == 0 && !dma && (attributes[address >>> 12 & 4095] & 2) != 0) return dataCache.read(address, size);
-            return get(main, address & 0x3fffff, size);
-        }
-        if (dma && address >>> 24 < 2) return 0;
-        if (address >>> 24 == 8 || address >>> 24 == 9) return -1 >>> (32 - 8 * size);
+        if (dma && region < 2) return 0;
+        if (region == 8 || region == 9) return -1 >>> (32 - 8 * size);
         if (core == 1 && DsWireless.contains(address, size)) return wireless.read(address, size);
         if (address == 0x04000130 && size == 4) return keypad() | (get(io[core], 0x132, 2) << 16);
         if (address >= 0x04000130 && address <= 0x04000132 - size) {
@@ -325,19 +369,39 @@ final class DsMemory {
     }
 
     void write(int core, int address, int size, int value) {
-        if (dma && address >>> 24 < 2) return;
+        int region = address >>> 24;
+        if (region == 2) {
+            if (core == 0 && !dma) {
+                if (Integer.compareUnsigned(address - dataBase, dataSize) < 0) {
+                    put(dtcm, address & 16383, size, value);
+                    return;
+                }
+                int flags = attributes[(address >>> 12) & 4095];
+                if ((flags & 2) != 0) {
+                    boolean handled = dataCache.write(address, size, value, (flags & 4) != 0);
+                    if (dataCache.stalls != 0) syncEvent = true;
+                    if (handled) return;
+                }
+            }
+            put(main, address & 0x3fffff, size, value);
+            return;
+        }
+        if (dma && region < 2) return;
         byte[] local = local(core, address);
         if (local != null) {
             if (local != bios[core]) put(local, address & (local.length - 1), size, value);
             return;
         }
-        if (address >>> 24 == 2) {
-            if (core == 0 && !dma) {
-                int flags = attributes[address >>> 12 & 4095];
-                if ((flags & 2) != 0 && dataCache.write(address, size, value, (flags & 4) != 0)) return;
+        if (region == 3) {
+            byte[] bytes = ram(core, address);
+            if (bytes == shared) {
+                put(bytes, sharedOffset(core, address), size, value);
+                return;
             }
-            put(main, address & 0x3fffff, size, value);
-            return;
+            if (bytes != null) {
+                put(bytes, address & (bytes.length - 1), size, value);
+                return;
+            }
         }
         if (core == 1 && DsWireless.contains(address, size)) {
             wireless.write(address, size, value);
@@ -347,7 +411,7 @@ final class DsMemory {
             audio.write(address - 0x04000400, size, value);
             return;
         }
-        if (core == 1 && address >>> 24 == 6) {
+        if (core == 1 && region == 6) {
             for (int i = 0; i < size; i++) video.arm7Write(address + i, value >>> (i * 8));
             return;
         }
@@ -356,6 +420,7 @@ final class DsMemory {
             return;
         }
         if (address == 0x04000188 && size == 4) {
+            syncEvent = true;
             var queue = fifo.get(core);
             if ((get(io[core], 0x184, 2) & 0x8000) != 0) {
                 if (queue.size() == 16) fifoError(core);
@@ -368,6 +433,7 @@ final class DsMemory {
             return;
         }
         if ((address & ~1) == 0x04000184) {
+            syncEvent = true;
             int old = get(io[core], 0x184, 2);
             if (size == 1) value = (address & 1) == 0 ? (old & 0x8400) | (value & 255) : (old & 4) | (value << 8);
             boolean cleared = (value & 8) != 0 && !fifo.get(core).isEmpty();
@@ -416,6 +482,7 @@ final class DsMemory {
             return;
         }
         if (offset == 0x180 || offset == 0x181) {
+            syncEvent = true;
             int bits = value << ((offset - 0x180) * 8);
             byte[] other = io[core ^ 1];
             registers[0x181] = (byte) ((bits >>> 8) & 0x4f);
@@ -443,6 +510,7 @@ final class DsMemory {
             return;
         }
         if (offset >= 0x100 && offset < 0x110) {
+            syncEvent = true;
             flushTimers();
             int timer = (offset - 0x100) >>> 2;
             int base = 0x100 + timer * 4;
@@ -459,7 +527,12 @@ final class DsMemory {
             return;
         }
         put(registers, offset, size, value);
-        if (offset <= 0x133 && offset + size > 0x132) checkKeys(core);
+        if (offset <= 0x133 && offset + size > 0x132) {
+            boolean enabled = (registers[0x133] & 64) != 0;
+            if (core == 0) keypadIrq0 = enabled;
+            else keypadIrq1 = enabled;
+            checkKeys(core);
+        }
         if (core == 0 && offset >= 0x280 && offset < 0x2c0) calculate(offset);
         if (core == 0 && offset >= 0x240 && offset <= 0x249) {
             video.mapBanks();
@@ -514,6 +587,24 @@ final class DsMemory {
         codeCache.stalls = dataCache.stalls = 0;
         return cycles;
     }
+
+    int clocksUntilEvent(int max) {
+        if (keypadIrq0 || keypadIrq1) return 1;
+        int limit = Math.min(max, (dot < 1536 ? 1536 : 2130) - dot);
+        if (timers != 0) {
+            limit = Math.min(limit, Math.max(1, deadline - elapsed));
+        }
+        return limit;
+    }
+
+    boolean hasActiveTimers() { return timers != 0; }
+    boolean hasCacheStalls() { return (codeCache.stalls | dataCache.stalls) != 0; }
+    byte[] mainRam() { return main; }
+    byte[] arm7Ram() { return arm7; }
+    byte[] cacheAttributes() { return attributes; }
+    int wramControl() { return wramControl; }
+
+    void advanceClocks(int clocks) { advance(clocks); }
 
     void clock() { advance(1); }
 
@@ -577,8 +668,8 @@ final class DsMemory {
                 }
             }
         }
-        if ((io[0][0x133] & 64) != 0) checkKeys(0);
-        if ((io[1][0x133] & 64) != 0) checkKeys(1);
+        if (keypadIrq0) checkKeys(0);
+        if (keypadIrq1) checkKeys(1);
     }
 
     private void checkKeys(int core) {
@@ -722,22 +813,125 @@ final class DsMemory {
 
     static int get(byte[] bytes, int offset, int size) {
         if (offset >= 0 && offset <= bytes.length - size) {
-            int low = bytes[offset] & 255;
-            if (size == 1) return low;
-            low |= (bytes[offset + 1] & 255) << 8;
-            if (size == 2) return low;
-            if (size == 4) return low | (bytes[offset + 2] & 255) << 16 | bytes[offset + 3] << 24;
+            if (size == 4) return (int) LE_INT.get(bytes, offset);
+            if (size == 2) return (short) LE_SHORT.get(bytes, offset) & 0xffff;
+            if (size == 1) return bytes[offset] & 255;
         }
         int value = 0;
-        for (int i = 0; i < size; i++) value |= (bytes[(offset + i) & (bytes.length - 1)] & 255) << (i * 8);
+        int mask = bytes.length - 1;
+        for (int i = 0; i < size; i++) value |= (bytes[(offset + i) & mask] & 255) << (i * 8);
         return value;
     }
 
     static void put(byte[] bytes, int offset, int size, int value) {
-        for (int i = 0; i < size; i++) bytes[(offset + i) & (bytes.length - 1)] = (byte) (value >>> (i * 8));
+        if (offset >= 0 && offset <= bytes.length - size) {
+            if (size == 4) {
+                LE_INT.set(bytes, offset, value);
+                return;
+            }
+            if (size == 2) {
+                LE_SHORT.set(bytes, offset, (short) value);
+                return;
+            }
+            if (size == 1) {
+                bytes[offset] = (byte) value;
+                return;
+            }
+        }
+        int mask = bytes.length - 1;
+        for (int i = 0; i < size; i++) bytes[(offset + i) & mask] = (byte) (value >>> (i * 8));
     }
 
     private static UnsupportedOperationException unmapped(int address) {
         return new UnsupportedOperationException(String.format("Endereço DS ainda indisponível: %08x", address));
+    }
+
+    void saveState(StateCodec.Writer out) {
+        out.writeSparseBytes(main);
+        out.writeSparseBytes(shared);
+        out.writeSparseBytes(arm7);
+        out.writeSparseBytes(itcm);
+        out.writeSparseBytes(dtcm);
+        out.writeBytes(io[0]);
+        out.writeBytes(io[1]);
+        for (int core = 0; core < 2; core++) {
+            ArrayDeque<Integer> queue = fifo.get(core);
+            out.writeInt(queue.size());
+            for (int value : queue) out.writeInt(value);
+        }
+        out.writeInts(fifoLast);
+        for (int core = 0; core < 2; core++) out.writeInts(timerCount[core]);
+        for (int core = 0; core < 2; core++) out.writeInts(timerDivider[core]);
+        out.writeInts(cardOffset);
+        out.writeInts(cardRemaining);
+        out.writeInt(wramControl);
+        out.writeBooleans(pending);
+        out.writeBooleans(halted);
+        out.writeBooleans(keypadMatch);
+        out.writeInt(spiResponse);
+        out.writeSparseInts(cp, 0);
+        out.writeInt(line);
+        out.writeInt(dot);
+        out.writeInt(timers);
+        out.writeInt(elapsed);
+        out.writeInt(deadline);
+        out.writeBoolean(dma);
+        out.writeBoolean(keypadIrq0);
+        out.writeBoolean(keypadIrq1);
+        codeCache.saveState(out);
+        dataCache.saveState(out);
+        video.saveState(out);
+        audio.saveState(out);
+        serial.saveState(out);
+        eeprom.saveState(out);
+        wireless.saveState(out);
+    }
+
+    void loadState(StateCodec.Reader in) {
+        in.readSparseBytes(main);
+        in.readSparseBytes(shared);
+        in.readSparseBytes(arm7);
+        in.readSparseBytes(itcm);
+        in.readSparseBytes(dtcm);
+        in.readBytes(io[0]);
+        in.readBytes(io[1]);
+        for (int core = 0; core < 2; core++) {
+            int count = in.readInt();
+            if (count < 0 || count > 64) throw new IllegalArgumentException("Fila IPC DS inválida no estado salvo.");
+            ArrayDeque<Integer> queue = fifo.get(core);
+            queue.clear();
+            for (int i = 0; i < count; i++) queue.addLast(in.readInt());
+        }
+        in.readInts(fifoLast);
+        for (int core = 0; core < 2; core++) in.readInts(timerCount[core]);
+        for (int core = 0; core < 2; core++) in.readInts(timerDivider[core]);
+        in.readInts(cardOffset);
+        in.readInts(cardRemaining);
+        wramControl = in.readInt();
+        in.readBooleans(pending);
+        in.readBooleans(halted);
+        in.readBooleans(keypadMatch);
+        spiResponse = in.readInt();
+        in.readSparseInts(cp, 0);
+        line = in.readInt();
+        dot = in.readInt();
+        timers = in.readInt();
+        elapsed = in.readInt();
+        deadline = in.readInt();
+        dma = in.readBoolean();
+        keypadIrq0 = in.readBoolean();
+        keypadIrq1 = in.readBoolean();
+        syncEvent = false;
+        mapCacheRegions();
+        dataBase = cp[0x910] & ~4095;
+        dataSize = (cp[0x100] & 0x10000) == 0 ? 0 : tcmSize(cp[0x910]);
+        instructionSize = (cp[0x100] & 0x40000) == 0 ? 0 : tcmSize(cp[0x911]);
+        codeCache.loadState(in);
+        dataCache.loadState(in);
+        video.loadState(in);
+        audio.loadState(in);
+        serial.loadState(in);
+        eeprom.loadState(in);
+        wireless.loadState(in);
     }
 }

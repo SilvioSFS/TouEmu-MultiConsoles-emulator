@@ -33,9 +33,9 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
     @Override public final boolean isPressed(Button button) { return input.isPressed(button); }
     @Override public final void setPressed(Button button, boolean isPressed) { input.setPressed(button, isPressed); }
     @Override public abstract ExperimentalAudio audio();
-    @Override public final boolean supportsSnapshots() { return false; }
-    @Override public final byte[] captureState() { throw unavailable(); }
-    @Override public final void restoreState(byte[] snapshot) { throw unavailable(); }
+    @Override public boolean supportsSnapshots() { return false; }
+    @Override public byte[] captureState() { throw unavailable(); }
+    @Override public void restoreState(byte[] snapshot) { throw unavailable(); }
     @Override public void runFrame() { throw unavailable(); }
     public abstract byte[] batteryData();
     public abstract void restoreBatteryData(byte[] data);

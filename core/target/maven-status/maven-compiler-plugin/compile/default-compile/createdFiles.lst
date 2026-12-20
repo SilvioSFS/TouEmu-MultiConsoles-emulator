@@ -1,6 +1,7 @@
 org/example/touemu/core/MgbaConsole.class
 org/example/touemu/core/Audio$Track.class
 org/example/touemu/core/LinkedConsole.class
+org/example/touemu/core/StateCodec$Writer.class
 org/example/touemu/core/Input$Button.class
 org/example/touemu/core/Cpu.class
 org/example/touemu/core/BlankVideo.class
@@ -13,11 +14,13 @@ org/example/touemu/core/BootRom.class
 org/example/touemu/core/ExperimentalConsole.class
 org/example/touemu/core/BootRom$Status.class
 org/example/touemu/core/SaveStorage.class
+org/example/touemu/core/StateCodec$Reader.class
 org/example/touemu/core/Audio.class
 org/example/touemu/core/ExperimentalConsole$1.class
 org/example/touemu/core/ExperimentalAudio.class
 org/example/touemu/core/RomLoader$1.class
 org/example/touemu/core/NativeLibrary.class
+org/example/touemu/core/StateCodec.class
 org/example/touemu/core/ConsoleType.class
 org/example/touemu/core/RomImage.class
 org/example/touemu/core/Input.class

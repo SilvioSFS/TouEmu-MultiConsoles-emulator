@@ -98,11 +98,17 @@ em hardware aparece como **não verificado** na [tabela de compatibilidade](#4-t
    (`firstKey`/`secondKey`) quanto no diálogo **Multiplayer local** (`ExperimentalControls`) e na
    escolha das quatro portas. O controle que dorme e reconecta volta ao mesmo jogador sem
    reiniciar o emulador.
-2. **Sem duplicados.** `GamepadBackend.poll()` agrupa por `GUID|série` e, quando o mesmo controle
-   aparece por USB e Bluetooth, mantém a conexão com fio (`preferWired`).
+2. **Sem duplicados nem fantasmas.** `GamepadBackend.deduplicate(...)` unifica controles
+   com o mesmo número de série mesmo quando USB e Bluetooth têm GUIDs com prefixo de barramento
+   diferente (`0300` vs. `0500`), mantendo a conexão com fio. Quando não há número de série, dois
+   controles iguais no mesmo barramento são preservados (sem perder o jogador 2), enquanto um par
+   USB + Bluetooth com a mesma assinatura de hardware (VID:PID do GUID ou nome) mantém a entrada
+   com fio. Controles desconectados ou com estado `SDL_JOYSTICK_CONNECTION_INVALID` são removidos
+   e fechados imediatamente para evitar fantasmas na lista.
 3. **Tipo normalizado.** Cada controle recebe um `Model` (`XBOX`, `PLAYSTATION`, `SWITCH`,
-   `GENERIC`) a partir de `SDL_GetGamepadType`, exposto como `family()`. A interface mostra o tipo
-   detectado ao lado do nome.
+   `GENERIC`) a partir de `SDL_GetGamepadType`, com fallback seguro pelo nome do dispositivo quando
+   o SDL informa `STANDARD`/`UNKNOWN`, exposto como `family()`. A interface mostra o tipo detectado
+   ao lado do nome.
 4. **Tela de diagnóstico.** Novo item **Controles → Diagnóstico do controle…**
    ([GamepadDiagnostics.java](../ui/src/main/java/org/example/touemu/ui/GamepadDiagnostics.java)):
    nome, tipo detectado, conexão, GUID, chave do perfil, mapeamento (padrão/bruto), vibração,
@@ -111,9 +117,10 @@ em hardware aparece como **não verificado** na [tabela de compatibilidade](#4-t
    ([MappingWizard.java](../ui/src/main/java/org/example/touemu/ui/MappingWizard.java)): conduz
    etapa por etapa e grava um perfil por dispositivo. Um controle **genérico sem mapeamento
    conhecido** abre o assistente sozinho (uma vez por dispositivo).
-6. **Latência.** O `poll()` foi movido para uma **thread própria** de polling; a lista de controles
-   é publicada em um campo `volatile` e o estado mais recente é coletado no `Timer` do Swing antes
-   de enviar os botões.
+6. **Latência.** O `poll()` roda em uma **thread própria** de polling (`TouEmu controles`, 4 ms),
+   publica a lista em campo `volatile` e `EmulationLoop` chama `InputController.deliverBeforeFrame()`
+   **imediatamente antes de cada quadro** (incluindo portas do N64/DS em `ExperimentalControls`),
+   evitando aguardar o `Timer` de 16 ms do Swing para entregar a entrada ao emulador.
 7. **Intensidade da vibração.** Nova opção global em **Controles → Configurar e testar…**
    (0–100%; 100 mantém a intensidade do próprio controle e 0 desliga). O valor é aplicado em
    `InputController.scaled(...)`.
@@ -122,9 +129,14 @@ em hardware aparece como **não verificado** na [tabela de compatibilidade](#4-t
 9. **Sobrescrita por GUID.** O arquivo `~/.emulador/controles-sdl.txt` é carregado no início e
    passado ao SDL com `SDL_AddGamepadMapping`, permitindo corrigir o mapeamento de um modelo
    específico sem alterar o código. Veja a [seção 6](#6-sobrescrita-de-mapeamento-por-guid).
-10. **Android.** Os gatilhos analógicos `AXIS_LTRIGGER`/`AXIS_RTRIGGER` agora viram os ombros L e R
-    em todos os consoles; o D-pad segue por `KEYCODE_DPAD_*` e por `AXIS_HAT_*`; o estado continua
-    guardado por `getDeviceId()`, estável dentro da sessão, e é limpo quando o aparelho sai.
+10. **Android.** A lógica de eixos e gatilhos foi isolada em
+    [AndroidGamepadMapper.java](../android/app/src/main/java/org/example/touemu/android/AndroidGamepadMapper.java)
+    (testável em JVM). Em `MainActivity`, `AXIS_LTRIGGER`/`AXIS_BRAKE` e
+    `AXIS_RTRIGGER`/`AXIS_GAS` são normalizados usando o intervalo do `InputDevice` (cobrindo
+    gatilhos em repouso em `-1` ou `0`): no N64 o gatilho esquerdo aciona `Z` (alinhado a
+    `KEYCODE_BUTTON_L2`) e o direito aciona `R`; nos demais consoles acionam `L` e `R`. O analógico
+    direito aceita `AXIS_Z`/`AXIS_RZ` com fallback para `AXIS_RX`/`AXIS_RY`, e o D-pad funciona por
+    `KEYCODE_DPAD_*` e `AXIS_HAT_*`.
 11. **Zona morta por analógico.** `InputBindings` passou a guardar **zona morta esquerda e direita**
     separadas (`deadZoneLeft`/`deadZoneRight`); `deadZoneFor(eixo)` aplica a esquerda aos eixos 0/1
     e a direita aos eixos 2/3. Os perfis salvos com a chave antiga `deadZone` continuam válidos (ela
@@ -143,12 +155,19 @@ verificado** (implementado, sem confirmação em hardware real).
 
 | Modelo e modo | Reconhecido como | Estado |
 | --- | --- | --- |
+| Xbox One / Series (USB) | Xbox | não verificado |
+| Xbox One / Series (Bluetooth) | Xbox | não verificado |
+| DualShock 4 (USB / Bluetooth) | PlayStation | não verificado |
+| DualSense (USB / Bluetooth) | PlayStation | não verificado |
+| Nintendo Switch Pro Controller | Switch | não verificado |
+| 8BitDo (XInput / DInput / Switch) | Xbox / Switch / Genérico | não verificado |
+| Gamepad genérico (USB / Bluetooth) | Genérico (mapeado ou sem mapeamento) | não verificado |
 | GameSir Nova Lite (DS4) | DualShock 4 / PlayStation | não verificado |
 | GameSir Nova Lite (receptor/XInput) | Xbox | não verificado |
 | GameSir Nova Lite (Switch) | Pro Controller / Switch | não verificado |
 | GameSir Nova Lite (Android) | Genérico | não verificado |
 | Controle virtual SDL (teste) | Genérico/padronizado | testado (testes automatizados) |
-| Android com controle Bluetooth | Xbox / PlayStation / Switch / Genérico | não verificado |
+| Android com controle Bluetooth (Xbox / PlayStation / Switch / Nova Lite / Genérico) | Mapeamento `InputDevice`/`MotionEvent` | não verificado |
 
 ## 5. Como testar
 
