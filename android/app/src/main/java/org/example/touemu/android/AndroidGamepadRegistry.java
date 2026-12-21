@@ -219,8 +219,10 @@ final class AndroidGamepadRegistry {
                 for (var entry : custom.entrySet()) {
                     if (entry.getValue() == keyCode) {
                         Button b = entry.getKey();
-                        if ((b == Button.X || b == Button.Y) && type != ConsoleType.NDS) return null;
-                        if ((b == Button.Z || b == Button.C_UP || b == Button.C_DOWN
+                        boolean hasXY = type == ConsoleType.NDS || type == ConsoleType.N3DS || type == ConsoleType.GAMECUBE;
+                        if ((b == Button.X || b == Button.Y) && !hasXY) return null;
+                        if (b == Button.Z && type != ConsoleType.N64 && type != ConsoleType.GAMECUBE) return null;
+                        if ((b == Button.C_UP || b == Button.C_DOWN
                                 || b == Button.C_LEFT || b == Button.C_RIGHT) && type != ConsoleType.N64) return null;
                         return b;
                     }
@@ -243,11 +245,13 @@ final class AndroidGamepadRegistry {
             case KEYCODE_DPAD_RIGHT -> Button.RIGHT;
             case KEYCODE_BUTTON_A, KEYCODE_BUTTON_1 -> Button.A;
             case KEYCODE_BUTTON_B, KEYCODE_BUTTON_2 -> Button.B;
-            case KEYCODE_BUTTON_X, KEYCODE_BUTTON_3 -> type == ConsoleType.NDS ? Button.X : null;
-            case KEYCODE_BUTTON_Y, KEYCODE_BUTTON_4 -> type == ConsoleType.NDS ? Button.Y : null;
+            case KEYCODE_BUTTON_X, KEYCODE_BUTTON_3 ->
+                    (type == ConsoleType.NDS || type == ConsoleType.N3DS || type == ConsoleType.GAMECUBE) ? Button.X : null;
+            case KEYCODE_BUTTON_Y, KEYCODE_BUTTON_4 ->
+                    (type == ConsoleType.NDS || type == ConsoleType.N3DS || type == ConsoleType.GAMECUBE) ? Button.Y : null;
             case KEYCODE_BUTTON_L2 -> type == ConsoleType.N64 ? Button.Z : Button.L;
-            case KEYCODE_BUTTON_R2 -> Button.R;
-            case KEYCODE_BUTTON_Z -> type == ConsoleType.N64 ? Button.Z : null;
+            case KEYCODE_BUTTON_R2 -> type == ConsoleType.GAMECUBE ? Button.Z : Button.R;
+            case KEYCODE_BUTTON_Z -> (type == ConsoleType.N64 || type == ConsoleType.GAMECUBE) ? Button.Z : null;
             case KEYCODE_BUTTON_L1 -> Button.L;
             case KEYCODE_BUTTON_R1 -> Button.R;
             case KEYCODE_BUTTON_START -> Button.START;
@@ -316,7 +320,11 @@ final class AndroidGamepadRegistry {
                     Button.A, Button.B, Button.Z, Button.L, Button.R, Button.START,
                     Button.C_UP, Button.C_DOWN, Button.C_LEFT, Button.C_RIGHT);
         }
-        if (type == ConsoleType.NDS) {
+        if (type == ConsoleType.GAMECUBE) {
+            return List.of(Button.UP, Button.DOWN, Button.LEFT, Button.RIGHT,
+                    Button.A, Button.B, Button.X, Button.Y, Button.Z, Button.L, Button.R, Button.START);
+        }
+        if (type == ConsoleType.NDS || type == ConsoleType.N3DS) {
             return List.of(Button.UP, Button.DOWN, Button.LEFT, Button.RIGHT,
                     Button.A, Button.B, Button.X, Button.Y, Button.L, Button.R, Button.START, Button.SELECT);
         }

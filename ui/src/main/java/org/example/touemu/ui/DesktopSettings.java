@@ -60,4 +60,15 @@ final class DesktopSettings {
             warning.accept(e.getMessage());
         }
     }
+
+    void remove(String key) {
+        if (values.remove(key) == null || file == null) {
+            return;
+        }
+        try {
+            DesktopFiles.update(file, properties -> properties.remove(key));
+        } catch (IOException e) {
+            warning.accept(e.getMessage());
+        }
+    }
 }

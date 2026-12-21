@@ -14,6 +14,7 @@ import org.example.touemu.core.Audio;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.core.GraphicsQuality;
 import org.example.touemu.core.Input;
 import org.example.touemu.core.LinkedConsole;
 import org.example.touemu.core.MgbaConsole;
@@ -21,6 +22,9 @@ import org.example.touemu.core.RomImage;
 import org.example.touemu.core.RomLoader;
 import org.example.touemu.gba.GbaConsole;
 import org.example.touemu.gbc.GbcConsole;
+import org.example.touemu.gamecube.GameCubeConsole;
+import org.example.touemu.n3ds.N3dsConsole;
+import org.example.touemu.n3ds.Pica200Gpu;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.n64.N64Controller;
 import org.example.touemu.nds.NdsConsole;
@@ -124,6 +128,11 @@ final class GameSession {
     private long metricsWindowStart;
     private int metricsFrames;
     private long metricsWorkNanos;
+    private final java.util.Properties qualityPolicyOverrides;
+    private final GraphicsQuality.Governor qualityGovernor = new GraphicsQuality.Governor();
+    private volatile GraphicsQuality.Settings activeQuality;
+    private long qualityCheckStart;
+    private int qualityCheckFrames;
 
     GameSession(GameSurface surface, ContentResolver resolver, Path cache, Path files, Listener listener) {
         this.surface = surface;
@@ -136,6 +145,7 @@ final class GameSession {
         this.library = new AndroidLibrary(files.resolve("library.properties"));
         this.bios = new AndroidBiosManager(files.resolve("bios"));
         this.rewind = new AndroidRewind(settings.number("rewind.mib", AndroidRewind.DEFAULT_MIB, 0, 64));
+        this.qualityPolicyOverrides = GraphicsQuality.loadOverrides(files.resolve("console-quality.properties"));
         this.fastSpeed = settings.option("speed.fast", AndroidSpeed.FAST_2);
         if (!fastSpeed.isFast()) fastSpeed = AndroidSpeed.FAST_2;
         AndroidText.use(settings.text("language", "pt"));
@@ -498,6 +508,17 @@ final class GameSession {
         });
     }
 
+    void setN3dsStereo3D(Pica200Gpu.Stereo3DMode mode) {
+        Pica200Gpu.Stereo3DMode next = mode == null ? Pica200Gpu.Stereo3DMode.OFF : mode;
+        settings.set("n3ds.stereo3d", next);
+        worker.execute(() -> {
+            if (console instanceof N3dsConsole n3ds) {
+                n3ds.setStereo3DMode(next);
+                renderCurrentFrame(false);
+            }
+        });
+    }
+
     private Console instantiateConsole(RomImage rom) throws IOException {
         return switch (rom.type()) {
             case GBA -> new GbaConsole(rom, bios.optionalPathFor(ConsoleType.GBA));
@@ -508,7 +529,7 @@ final class GameSession {
                 yield new NdsConsole(rom, bios.dsDirectory(), (n, s) -> java.util.Optional.empty(), saveBytes);
             }
             case N64 -> {
-                N64Console.SaveType saveType = settings.option("n64.saveType", N64Console.SaveType.SRAM);
+                N64Console.SaveType saveType = settings.option("n64.saveType", N64Console.SaveType.AUTO);
                 N64Console n64 = new N64Console(rom, bios.n64Directory(), saveType);
                 boolean perfMode = settings.flag("performance.mode", false);
                 N64Console.Resolution res = perfMode
@@ -521,6 +542,12 @@ final class GameSession {
                     n64.port(p).setConnected(p == 1 || acc != N64Controller.Accessory.NONE);
                 }
                 yield n64;
+            }
+            case GAMECUBE -> new GameCubeConsole(rom, bios.gameCubeDirectory());
+            case N3DS -> {
+                N3dsConsole n3ds = new N3dsConsole(rom, bios.n3dsDirectory());
+                n3ds.setStereo3DMode(settings.option("n3ds.stereo3d", Pica200Gpu.Stereo3DMode.OFF));
+                yield n3ds;
             }
         };
     }
@@ -546,6 +573,73 @@ final class GameSession {
         for (Audio.Track track : target.audio().tracks()) {
             boolean enabled = settings.flag("audio.track." + track.name(), true);
             target.audio().setTrackEnabled(track, enabled);
+        }
+        applySavedQualityLocked(target);
+    }
+
+    GraphicsQuality.Policy qualityPolicyForActive() {
+        ConsoleType type = activeType();
+        return GraphicsQuality.policyFor(type, qualityPolicyOverrides);
+    }
+
+    GraphicsQuality.Settings activeQuality() {
+        GraphicsQuality.Settings q = activeQuality;
+        if (q != null) return q;
+        return GraphicsQuality.forPreset(GraphicsQuality.Preset.ORIGINAL, activeType(), true);
+    }
+
+    boolean hasGameQualityOverride() {
+        String id = activeLibraryId;
+        return id != null && !settings.text(GraphicsQuality.gameSettingKey(id), "").isEmpty();
+    }
+
+    void saveQuality(GraphicsQuality.Settings chosen, boolean perGame, boolean clearGameOverride) {
+        worker.execute(() -> {
+            if (console == null) return;
+            ConsoleType type = console.type();
+            if (!GraphicsQuality.policyFor(type, qualityPolicyOverrides).enabled()) return;
+            if (clearGameOverride && activeLibraryId != null) {
+                settings.set(GraphicsQuality.gameSettingKey(activeLibraryId), (String) null);
+                applySavedQualityLocked(console);
+                return;
+            }
+            if (perGame && activeLibraryId != null) {
+                settings.set(GraphicsQuality.gameSettingKey(activeLibraryId), chosen.serialize());
+            } else {
+                settings.set(GraphicsQuality.consoleSettingKey(type), chosen.serialize());
+            }
+            qualityGovernor.reset();
+            applyQualityLocked(console, chosen);
+        });
+    }
+
+    private void applySavedQualityLocked(Console target) {
+        qualityGovernor.reset();
+        qualityCheckStart = 0;
+        qualityCheckFrames = 0;
+        ConsoleType type = target.type();
+        GraphicsQuality.Policy policy = GraphicsQuality.policyFor(type, qualityPolicyOverrides);
+        if (!policy.enabled()) {
+            applyQualityLocked(target, GraphicsQuality.forPreset(GraphicsQuality.Preset.ORIGINAL, type, true));
+            return;
+        }
+        String encoded = activeLibraryId == null ? "" : settings.text(GraphicsQuality.gameSettingKey(activeLibraryId), "");
+        if (encoded.isEmpty()) {
+            encoded = settings.text(GraphicsQuality.consoleSettingKey(type), "");
+        }
+        applyQualityLocked(target, GraphicsQuality.Settings.parse(encoded, type, true));
+    }
+
+    private void applyQualityLocked(Console target, GraphicsQuality.Settings chosen) {
+        activeQuality = chosen;
+        surface.setQuality(chosen);
+        if (target instanceof NdsConsole ds && GraphicsQuality.policyFor(ConsoleType.NDS, qualityPolicyOverrides).enabled()) {
+            ds.setTextureFiltering(chosen.textureFiltering3d());
+        } else if (target instanceof N64Console n64 && GraphicsQuality.policyFor(ConsoleType.N64, qualityPolicyOverrides).enabled()) {
+            boolean perfMode = settings.flag("performance.mode", false);
+            n64.setResolution(!perfMode && chosen.internalScale3d() >= 2
+                    ? N64Console.Resolution.DOUBLE : N64Console.Resolution.NATIVE);
+            n64.setTextureFiltering(chosen.textureFiltering3d());
         }
     }
 
@@ -737,7 +831,9 @@ final class GameSession {
         boolean wide = settings.flag("n64.wide", false);
         surface.setDisplayOptions(filter, disableHeavy, aspect, integer, wide);
         AndroidTheme.Palette theme = AndroidTheme.resolve(activeType(), settings);
-        surface.setThemeColors(theme.desk(), theme.accent());
+        surface.setThemeColors(theme.desk(), theme.accent(),
+                AndroidTheme.styleFor(activeType(), settings),
+                settings.flag("visual.reduceMotion", false));
         if (!settings.flag("performance.showMetrics", false)) {
             surface.setHudText("");
         }
@@ -1043,6 +1139,19 @@ final class GameSession {
                 applyMask(dsPeer.input(), p2);
                 dsPeer.setLayout(NdsConsole.Layout.VERTICAL, swap);
             }
+        } else if (console instanceof N3dsConsole n3ds) {
+            preview.applyInput(n3ds, surface.stylus(), playerSticks[0], surface.horizontal());
+        } else if (console instanceof GameCubeConsole gc) {
+            for (int p = 1; p <= 4; p++) {
+                int mask = p == 1 ? p1 : p == 2 ? p2 : playerButtons[p - 1];
+                Preview.Point st = playerSticks[p - 1];
+                var port = gc.port(p);
+                if (p > 1 && (mask != 0 || !st.equals(Preview.Point.CENTER))) {
+                    port.setConnected(true);
+                }
+                applyMask(port, mask);
+                port.setMainStickNormalized(st.x() / 80.0f, st.y() / 80.0f);
+            }
         }
     }
 
@@ -1105,6 +1214,24 @@ final class GameSession {
     }
 
     private void recordMetrics(long workNanos, long now) {
+        GraphicsQuality.Settings q = activeQuality;
+        if (console != null && q != null && q.autoDowngrade() && q.hasEnhancements()
+                && speed == AndroidSpeed.NORMAL && !userPaused) {
+            if (qualityCheckStart == 0) qualityCheckStart = now;
+            qualityCheckFrames++;
+            long qElapsed = now - qualityCheckStart;
+            if (qElapsed >= 1_000_000_000L) {
+                int fpsInt = (int) Math.round(qualityCheckFrames * 1e9 / qElapsed);
+                qualityCheckStart = now;
+                qualityCheckFrames = 0;
+                if (qualityGovernor.recordSecond(fpsInt, console.frameRate(), q)) {
+                    GraphicsQuality.Settings lowered = q.downgrade(console.type(), true);
+                    applyQualityLocked(console, lowered);
+                    listener.notice("Qualidade reduzida automaticamente para " + lowered.preset().label()
+                            + " devido à queda de FPS.");
+                }
+            }
+        }
         if (!settings.flag("performance.showMetrics", false)) return;
         if (metricsWindowStart == 0) metricsWindowStart = now;
         metricsFrames++;
@@ -1125,6 +1252,8 @@ final class GameSession {
         metricsWindowStart = 0;
         metricsFrames = 0;
         metricsWorkNanos = 0;
+        qualityCheckStart = 0;
+        qualityCheckFrames = 0;
     }
 
     private void playAudio() {

@@ -9,6 +9,8 @@ import org.example.touemu.core.InputState;
 import org.example.touemu.core.LinkedConsole;
 import org.example.touemu.core.RomImage;
 import org.example.touemu.core.Video;
+import org.example.touemu.gamecube.GameCubeConsole;
+import org.example.touemu.gamecube.GameCubeController;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.n64.N64Controller;
 
@@ -33,6 +35,8 @@ final class NetplayConsole implements Console {
             var controller = new N64Controller();
             controller.setConnected(true);
             localInput = controller;
+        } else if (machine instanceof GameCubeConsole) {
+            localInput = new GameCubeController(true);
         } else {
             localInput = new InputState();
         }
@@ -43,7 +47,7 @@ final class NetplayConsole implements Console {
             return new NetplayProtocol.Game(machine.type(), machine.rom().sha256(), link.secondRom().sha256(),
                     link.netplayCalendar(), fingerprint(machine));
         }
-        if (machine instanceof N64Console) {
+        if (machine instanceof N64Console || machine instanceof GameCubeConsole) {
             return new NetplayProtocol.Game(machine.type(), machine.rom().sha256(), new byte[32], 0, fingerprint(machine));
         }
         return new NetplayProtocol.Game(machine.type(), machine.rom().sha256(), new byte[0], 0, fingerprint(machine));
@@ -68,6 +72,10 @@ final class NetplayConsole implements Console {
                     for (int port = 1; port <= 4; port++) {
                         digest.update((byte) n64.port(port).accessory().ordinal());
                         digest.update((byte) (n64.port(port).connected() ? 1 : 0));
+                    }
+                } else if (machine instanceof GameCubeConsole gc) {
+                    for (int port = 1; port <= 4; port++) {
+                        digest.update((byte) (gc.port(port).isConnected() ? 1 : 0));
                     }
                 }
                 return ByteBuffer.wrap(digest.digest()).getLong();
@@ -111,7 +119,7 @@ final class NetplayConsole implements Console {
             remoteY = received.stickY();
         }
 
-        if (machine instanceof N64Console) {
+        if (machine instanceof N64Console || machine instanceof GameCubeConsole) {
             if (transport.host()) {
                 setInput(machine.input(), local, localX, localY);
                 setInput(machine.secondInput(), remote, remoteX, remoteY);
@@ -148,15 +156,29 @@ final class NetplayConsole implements Console {
         for (Input.Button button : Input.Button.values()) {
             input.setPressed(button, (mask & (1 << button.ordinal())) != 0);
         }
-        if (input instanceof N64Controller controller) controller.setStick(x, y);
+        if (input instanceof N64Controller controller) {
+            controller.setStick(x, y);
+        } else if (input instanceof GameCubeController controller) {
+            controller.setMainStick(
+                    GameCubeController.CENTER + Math.round(x * 127.0f / 80.0f),
+                    GameCubeController.CENTER + Math.round(y * 127.0f / 80.0f));
+        }
     }
 
     private static int stickX(Input input) {
-        return input instanceof N64Controller controller ? controller.stickX() : 0;
+        if (input instanceof N64Controller controller) return controller.stickX();
+        if (input instanceof GameCubeController controller) {
+            return Math.max(-80, Math.min(80, Math.round((controller.stickX() - GameCubeController.CENTER) * 80.0f / 127.0f)));
+        }
+        return 0;
     }
 
     private static int stickY(Input input) {
-        return input instanceof N64Controller controller ? controller.stickY() : 0;
+        if (input instanceof N64Controller controller) return controller.stickY();
+        if (input instanceof GameCubeController controller) {
+            return Math.max(-80, Math.min(80, Math.round((controller.stickY() - GameCubeController.CENTER) * 80.0f / 127.0f)));
+        }
+        return 0;
     }
 
     String roomStatus() {
@@ -165,9 +187,13 @@ final class NetplayConsole implements Console {
 
     String roomDetails() {
         String details = "Jogador remoto " + transport.peer() + " · atraso " + transport.delay() + " quadros";
-        return machine instanceof N64Console
-                ? details + " · N64 experimental: verificação visual/save, sem rollback"
-                : details;
+        if (machine instanceof N64Console) {
+            return details + " · N64 experimental: verificação visual/save, sem rollback";
+        }
+        if (machine instanceof GameCubeConsole) {
+            return details + " · GameCube experimental: verificação visual/save, sem rollback";
+        }
+        return details;
     }
 
     N64Console n64Machine() {
@@ -176,6 +202,10 @@ final class NetplayConsole implements Console {
 
     N64Controller n64Input() {
         return localInput instanceof N64Controller controller ? controller : null;
+    }
+
+    GameCubeController gameCubeInput() {
+        return localInput instanceof GameCubeController controller ? controller : null;
     }
 
     byte[] batteryData() {

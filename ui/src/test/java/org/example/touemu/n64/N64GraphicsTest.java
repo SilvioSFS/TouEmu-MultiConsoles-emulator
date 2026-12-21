@@ -241,4 +241,34 @@ class N64GraphicsTest {
         rdp.write(4, ram.position());
         assertEquals(0x00ff00ff, ram.getInt(512));
     }
+
+    @Test
+    void rgba32AlphaBlendingAndPrimLodFractionWorkInCombiner() {
+        var ram = ByteBuffer.allocate(2048);
+        var rdp = new Rdp(ram.array());
+        // RGBA32 (format 0, size 3), stride 4 at offset 512.
+        ram.putInt(0xff180003).putInt(512);
+        // Pre-fill pixel (0,0) with pure blue RGBA32 (0x0000ffff).
+        ram.putInt(512, 0x0000ffff);
+        // 1-cycle mode with alpha blending enabled (render bit 14 = 0x4000).
+        ram.putInt(0xef000000).putInt(0x00004000);
+        // SetPrimColor: prim_lod_frac = 0x80 (~50%), color = pure red with alpha 0x80 (~50%).
+        ram.putInt(0xfa000080).putInt(0xff000080);
+        // Combiner: RGB = (PRIM - 0) * PRIM_LOD_FRAC + 0 (a=3, b=15(0), c=14, d=7(0)), Alpha = PRIM (aa=7,ab=7,ac=7,ad=3).
+        int ccHigh = (3 << 5) | 14;
+        int ccLow = (15 << 24) | (7 << 6) | (7 << 21) | (7 << 3) | (7 << 18) | 3;
+        ram.putInt(0xfc000000 | ccHigh).putInt(ccLow);
+        // FillRect (0,0)-(1,1) in 1-cycle mode -> writes pixel (0,0) through combiner & RGBA32 blender.
+        ram.putInt(0xf6004004).putInt(0x00000000);
+        ram.putInt(0xe9000000).putInt(0);
+
+        rdp.write(0, 0);
+        assertTrue(rdp.write(4, ram.position()));
+        int out = ram.getInt(512);
+        int r = (out >>> 24) & 0xff;
+        int b = (out >>> 8) & 0xff;
+        // Combiner scaled red by ~0.5 (128), then blended at alpha ~0.5 over blue (255) -> r ~ 64, b ~ 127.
+        assertTrue(r >= 55 && r <= 75, String.format("Expected blended red ~64, got %08x", out));
+        assertTrue(b >= 120 && b <= 135, String.format("Expected blended blue ~127, got %08x", out));
+    }
 }

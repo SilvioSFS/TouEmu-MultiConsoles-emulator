@@ -41,6 +41,22 @@ Antes de abrir o jogo, vá a **Controles → Configurar e testar…** na janela 
 
 Na janela principal do N64, escolha os dispositivos em **Emulação → Multiplayer local → Atribuir controles…**. Nas prévias, use **Sessão → Atribuir controles…**. O segundo DS usa o perfil 2. Para dividir o teclado, configure também X/Y do segundo DS ou as ações específicas do N64 dos jogadores adicionais. As portas 3 e 4 do N64 têm padrão para gamepad e começam sem teclas. [Configuração de portas e acessórios](MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64)
 
+## Controles de Nintendo 3DS e GameCube (experimentais)
+
+Em **Controles → Configurar e testar…**, escolha **N3DS** ou **GAMECUBE** para editar os perfis de teclado e gamepad (incluindo Bluetooth/USB via SDL3 e perfis por GUID).
+
+| Ação | Teclado ou mouse | Gamepad padronizado |
+| --- | --- | --- |
+| 3DS · D-pad, A/B, X/Y, L/R, Start/Select | Setas, Z/X, D/F, A/S, Enter/Backspace | Direcional, sul/leste, oeste/norte, L1/R1, Start/Back |
+| 3DS · Circle Pad, C-stick e ZL/ZR | Setas + T/F/G/H + Q | Analógico esquerdo (Circle Pad), analógico direito (C-stick), gatilhos L2/R2 (ZL/ZR) |
+| 3DS · tela inferior sensível ao toque (`320×240`) | Clique ou arraste na tela inferior | Mouse no desktop ou toque direto no Android |
+| 3DS · acelerômetro e giroscópio | Opcionais (ativados por `hid:USER`, gravidade padrão) | Leitura física em aparelho Android: **não verificado** |
+| GameCube · 4 portas Joybus (`port(1)..port(4)`) | Jogadores 1 e 2 no teclado; portas 1–4 por gamepads | Até 4 controles Bluetooth/USB independentes com vibração (`rumble`) |
+| GameCube · A/B/X/Y, Start, Z e L/R | Z/X/C/V, Enter, Shift e Q/E | Sul/leste/oeste/norte, Start, L2/R1 (Z) e gatilhos analógicos L/R (`0..255`, clique digital em `>= 220`) |
+| GameCube · analógico principal e C-stick | W/A/S/D e T/F/G/H | Analógico esquerdo e analógico direito |
+
+No Android, `AndroidGamepadRegistry` inclui os botões **X/Y** para DS/3DS/GameCube e **Z** para N64/GameCube tanto no mapeamento automático quanto no assistente passo a passo **Mapear controle**, e `GameSession` encaminha toque/Circle Pad ao 3DS e os 4 jogadores/analógicos ao GameCube.
+
 ## Configurar e testar
 
 1. Abra **Controles → Configurar e testar…** e selecione **Console**, **Jogador** e **Perfil**. **Todos** define o mapeamento comum aos consoles. **Mapeamento geral** inclui o teclado e define o padrão dos gamepads daquele escopo. Para personalizar um controle, selecione o nome detectado. Perfis gravados ficam disponíveis mesmo após desconectar o dispositivo.

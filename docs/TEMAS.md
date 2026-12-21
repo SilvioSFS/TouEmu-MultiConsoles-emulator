@@ -37,7 +37,28 @@ O formato da moldura acompanha o console. A captura do jogo mantém a imagem ori
 | `frame`, `frame_light`, `frame_accent`, `recess` | Moldura, brilho, detalhes e contorno da tela |
 | `welcome`, `button_edge` | Fundo da tela inicial e borda do botão de abrir ROM |
 
-Também é possível adicionar os campos abaixo na raiz do JSON. Os arquivos ficam incorporados em Base64 no tema exportado.
+Também é possível adicionar o bloco opcional `visual` (nível de geração visual) e os campos de mídia abaixo na raiz do JSON. Os arquivos ficam incorporados em Base64 no tema exportado.
+
+```json
+  "visual": {
+    "generation": 5,
+    "pixelation": 0.1,
+    "depth": 0.82,
+    "bevel": 0.42,
+    "shadow": 0.55,
+    "gloss": 0.8,
+    "fontStyle": "VECTOR",
+    "animation": 0.8
+  }
+```
+
+| Chave em `visual` | Valores aceitos e efeito |
+| --- | --- |
+| `generation` | `1` (`NES`), `2` (`GBC`/`GBA`), `3` (`N64`), `4` (`GAMECUBE`), `5` (`DS`) ou `6` (`3DS`) — carrega os padrões da geração |
+| `pixelation`, `depth`, `bevel`, `shadow`, `gloss`, `animation` | Números de `0.0` a `1.0` controlando pixelação, profundidade/camadas, bisel, sombra, brilho e intensidade da transição/paralaxe |
+| `fontStyle` | `PIXEL`, `PIXEL_SOFT`, `GEOMETRIC` ou `VECTOR` (quando o tema não define `fontTtf` próprio) |
+
+Em **Preferências**, você pode ligar ou desligar **Evolução visual** (que adapta moldura, botões, menus, tela inicial e indicadores por geração com transição animada na troca de console) e **Reduzir movimento** (desativa transições animadas e paralaxe). O tema embutido **Alto contraste** mantém leitura máxima com contraste ≥ 4,5:1 e zero brilho/distração.
 
 | Campo | Arquivo e limite |
 | --- | --- |

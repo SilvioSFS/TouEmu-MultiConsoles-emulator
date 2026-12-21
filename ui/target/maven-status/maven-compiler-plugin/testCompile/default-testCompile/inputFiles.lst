@@ -9,8 +9,16 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/DsBootTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/ExperimentalConsoleTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/ExperimentalCpuTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/GraphicsQualityTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/LocalMultiplayerTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NetplayTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NextGenAudioTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NextGenCpuMemoryTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NextGenInfrastructureTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NextGenInputSaveTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NextGenParityTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NextGenRealEmulationTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NextGenVideoTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/PcmAudioTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/RewindTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/SdlGamepadTest.java

@@ -1,0 +1,234 @@
+package org.example.touemu.gamecube;
+
+import org.example.touemu.core.BootRom;
+import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.ExperimentalAudio;
+import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.core.Input;
+import org.example.touemu.core.RomImage;
+import org.example.touemu.core.StateCodec;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Arrays;
+
+/**
+ * Nintendo GameCube experimental console — Milestone 2 (PowerPC Gekko CPU + FPU/Paired Singles,
+ * MEM1 24 MiB + ARAM 16 MiB, DSP mailboxes/DMA, DVD DI/DOL loader and EXI Slot A Memory Card).
+ * Flipper 3D GPU (TEV/EFB) and DSP/AI audio follow in Milestones 3-4.
+ */
+public final class GameCubeConsole extends ExperimentalConsole {
+    public static final int WIDTH = 640;
+    public static final int HEIGHT = 480;
+    private static final int STATE_MAGIC = 0x5447_4353; // "TGCS"
+    private static final int STATE_VERSION = 1;
+    private static final int INSTRUCTIONS_PER_FRAME = 500_000;
+
+    private final GameCubeFirmware firmware;
+    private final GameCubeDisc disc;
+    private final GameCubeDsp dsp = new GameCubeDsp();
+    private final GameCubeDvd dvd;
+    private final GameCubeMemoryCard memoryCard = new GameCubeMemoryCard();
+    private final GameCubeMemory memory;
+    private final FlipperGpu gpu;
+    private final GekkoCpu cpu;
+    private final GameCubeAudio audio;
+    private final int[] framebuffer = new int[WIDTH * HEIGHT];
+    private GameCubeDvd.DolLoadResult loadResult = new GameCubeDvd.DolLoadResult(false, 0, 0, "");
+    private int frameCounter;
+
+    public GameCubeConsole(RomImage rom, Path firmwareDirectory) throws IOException {
+        super(rom, ConsoleType.GAMECUBE, WIDTH, HEIGHT);
+        this.firmware = GameCubeFirmware.inspect(firmwareDirectory);
+        this.disc = GameCubeDisc.parse(rom);
+        this.dvd = new GameCubeDvd(rom, disc);
+        this.memory = new GameCubeMemory(dsp, dvd, memoryCard);
+        this.gpu = new FlipperGpu(memory);
+        this.memory.attachGpu(gpu);
+        this.audio = new GameCubeAudio(memory, dsp);
+        this.dsp.attachAudio(audio);
+        this.memory.attachAudio(audio);
+        this.cpu = new GekkoCpu(memory);
+        reset();
+    }
+
+    public GameCubeFirmware firmware() { return firmware; }
+    public GameCubeDisc disc() { return disc; }
+    public GameCubeMemory memory() { return memory; }
+    public FlipperGpu gpu() { return gpu; }
+    public GameCubeAudio gcAudio() { return audio; }
+    public GekkoCpu cpu() { return cpu; }
+    public GameCubeDsp dsp() { return dsp; }
+    public GameCubeDvd dvd() { return dvd; }
+    public GameCubeMemoryCard memoryCard() { return memoryCard; }
+    public GameCubeDvd.DolLoadResult loadResult() { return loadResult; }
+    public GameCubeController port(int portOneBased) { return memory.controller(portOneBased); }
+
+    @Override public Input input() { return memory.controller(1); }
+    @Override public Input secondInput() { return memory.controller(2); }
+
+    @Override public BootRom bootRom() { return BootRom.notRequired(); }
+
+    @Override
+    public double frameRate() {
+        return disc.region() == GameCubeFirmware.Region.EUR ? 50.0 : 60_000.0 / 1001.0;
+    }
+
+    @Override public ExperimentalAudio audio() { return audio; }
+    @Override protected int batterySize() { return memoryCard.size(); }
+    @Override public byte[] batteryData() { return memoryCard.snapshot(); }
+    @Override public void restoreBatteryData(byte[] data) { memoryCard.restore(data); }
+    @Override public boolean supportsSnapshots() { return true; }
+
+    @Override
+    public byte[] captureState() {
+        StateCodec.Writer w = new StateCodec.Writer(STATE_MAGIC, STATE_VERSION, 131_072);
+        w.writeInt(frameCounter);
+        cpu.saveState(w);
+        memory.saveState(w);
+        dsp.saveState(w);
+        w.writeSparseBytes(memoryCard.snapshot());
+        w.writeSparseInts(framebuffer, 0xFF000000);
+        return w.toByteArray();
+    }
+
+    @Override
+    public void restoreState(byte[] data) {
+        StateCodec.Reader rd = new StateCodec.Reader(data, STATE_MAGIC, STATE_VERSION);
+        frameCounter = rd.readInt();
+        cpu.loadState(rd);
+        memory.loadState(rd);
+        dsp.loadState(rd);
+        byte[] card = new byte[memoryCard.size()];
+        rd.readSparseBytes(card);
+        memoryCard.restore(card);
+        rd.readSparseInts(framebuffer, 0xFF000000);
+        audio.resetAudio();
+        rd.finish();
+    }
+
+    @Override
+    public void reset() {
+        frameCounter = 0;
+        audio.resetAudio();
+        memory.reset();
+        gpu.reset();
+        memory.setIplRom(firmware.iplBytes(disc.region()));
+        try {
+            loadResult = dvd.bootIntoMemory(memory);
+        } catch (IOException e) {
+            loadResult = new GameCubeDvd.DolLoadResult(false, 0, 0, "Erro ao carregar DOL: " + e.getMessage());
+        }
+        cpu.reset(loadResult.loaded() ? loadResult.entryPoint() : 0x8000_3100, !loadResult.loaded());
+        renderDiagnosticScreen();
+    }
+
+    @Override
+    public int step() {
+        return cpu.step();
+    }
+
+    @Override
+    public void runFrame() {
+        frameCounter++;
+        memory.pollControllers();
+        int totalHalfLines = disc.region() == GameCubeFirmware.Region.EUR ? 625 : 525;
+        if (!cpu.isHalted()) {
+            int slices = 15;
+            int perSlice = INSTRUCTIONS_PER_FRAME / slices;
+            for (int s = 0; s < slices && !cpu.isHalted(); s++) {
+                memory.advanceViLine((s * totalHalfLines) / slices, totalHalfLines);
+                cpu.runSlice(perSlice);
+                audio.tickSlice(frameRate(), slices);
+            }
+        } else {
+            memory.advanceViLine(0, totalHalfLines);
+            audio.tickFrame(frameRate());
+        }
+        int xfb = memory.xfbPhysicalAddress();
+        if (xfb != 0) {
+            presentXfbYuy2(xfb);
+        } else if (frameCounter == 1) {
+            renderDiagnosticScreen();
+        }
+    }
+
+    @Override public int read8(int address) { return memory.read8(address); }
+    @Override public void write8(int address, int value) { memory.write8(address, value); }
+
+    @Override
+    public void copyArgbTo(int[] destination) {
+        System.arraycopy(framebuffer, 0, destination, 0, Math.min(framebuffer.length, destination.length));
+    }
+
+    @Override
+    public String firmwareSummary() {
+        GameCubeFirmware.Entry matched = firmware.entry(disc.region());
+        return "Nintendo GameCube (Experimental — Marco 3: Gekko PowerPC/FPU, Memória, DVD, MemCard e GPU Flipper)\n"
+                + "Formato: " + disc.format()
+                + " | Game ID: " + disc.gameId()
+                + " | Região: " + disc.region()
+                + " | Título: " + disc.title() + "\n"
+                + "Offsets: DOL=0x" + Long.toHexString(disc.dolOffset())
+                + " | FST=0x" + Long.toHexString(disc.fstOffset()) + " (" + disc.fstSize() + " B)\n"
+                + "Carregamento: " + loadResult.note() + "\n"
+                + "Execução: Gekko=" + cpu.executedInstructions() + " instr (PC=0x"
+                + Integer.toHexString(cpu.pc()) + ") | DVD DMAs=" + dvd.dmaReadCount()
+                + " | ARAM DMAs=" + dsp.arDmaTransfers() + " | MemCard 512 KiB (Slot A)\n"
+                + "Flipper: draws=" + gpu.drawCallCount() + " | tris=" + gpu.trianglesDrawn()
+                + " | EFB→XFB=" + gpu.efbCopies() + "\n"
+                + "Áudio DSP/AI: " + audio.aiSampleRate() + " Hz | AI DMAs=" + audio.dmaCompletedTransfers() + "\n"
+                + "Controles: 4 portas Joybus (P1 conectado) | MemCard 512 KiB (Slot A)\n"
+                + "IPL da região (" + disc.region() + "): " + matched.detail() + "\n"
+                + firmware.summary();
+    }
+
+    /** Converts GameCube External Framebuffer (XFB, YCbYCr / YUY2 4:2:2) into ARGB8888. */
+    private void presentXfbYuy2(int xfbPhys) {
+        byte[] mem1 = memory.mem1Raw();
+        int rowBytes = WIDTH * 2;
+        if (xfbPhys + rowBytes * HEIGHT > mem1.length) return;
+        for (int y = 0; y < HEIGHT; y++) {
+            int rowOff = xfbPhys + y * rowBytes;
+            int dstRow = y * WIDTH;
+            for (int x = 0; x < WIDTH; x += 2) {
+                int off = rowOff + x * 2;
+                int y0 = mem1[off] & 0xFF;
+                int cb = (mem1[off + 1] & 0xFF) - 128;
+                int y1 = mem1[off + 2] & 0xFF;
+                int cr = (mem1[off + 3] & 0xFF) - 128;
+                framebuffer[dstRow + x] = yuvToArgb(y0, cb, cr);
+                framebuffer[dstRow + x + 1] = yuvToArgb(y1, cb, cr);
+            }
+        }
+    }
+
+    private static int yuvToArgb(int y, int cb, int cr) {
+        int c = y - 16;
+        int r = clamp8((298 * c + 409 * cr + 128) >> 8);
+        int g = clamp8((298 * c - 100 * cb - 208 * cr + 128) >> 8);
+        int b = clamp8((298 * c + 516 * cb + 128) >> 8);
+        return 0xFF00_0000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static int clamp8(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    private void renderDiagnosticScreen() {
+        Arrays.fill(framebuffer, 0xFF16142A);
+        fillRect(24, 24, 592, 432, 0xFF231F44);
+        fillRect(24, 24, 592, 56, 0xFF6A5ACD);
+        int badgeColor = loadResult.loaded() ? 0xFF4CAF50
+                : (firmware.hasRegion(disc.region()) ? 0xFF66BB6A : 0xFFFFCA28);
+        fillRect(64, 220, 512, 24, badgeColor);
+    }
+
+    private void fillRect(int x, int y, int w, int h, int argb) {
+        int x1 = Math.min(WIDTH, x + w);
+        int y1 = Math.min(HEIGHT, y + h);
+        for (int py = Math.max(0, y); py < y1; py++) {
+            Arrays.fill(framebuffer, py * WIDTH + Math.max(0, x), py * WIDTH + x1, argb);
+        }
+    }
+}

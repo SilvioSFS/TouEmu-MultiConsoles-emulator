@@ -29,6 +29,8 @@ final class AndroidLibrary {
             return switch (console) {
                 case NDS -> "Nintendo DS";
                 case N64 -> "Nintendo 64";
+                case GAMECUBE -> "GameCube · exp.";
+                case N3DS -> "Nintendo 3DS · exp.";
                 default -> console.name();
             };
         }

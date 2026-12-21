@@ -1,5 +1,7 @@
 # TouEmu para Android
 
+> **TouEmu, o emulador da nostalgia**
+
 O aplicativo nativo roda GBA, GB/GBC e NES em aparelhos Android 13 ou mais recentes e inclui emulação **experimental por quadros completos** de Nintendo DS e Nintendo 64. O APK universal inclui as bibliotecas nativas de `arm64-v8a`, `armeabi-v7a` e `x86_64`. As Releases também oferecem um APK para cada arquitetura. A interface usa `SurfaceView`, `AudioTrack` e o seletor de arquivos do Android. [Entrada de controles no Android](https://developer.android.com/games/sdk/game-controller/controller-input)
 
 ## Se o APK não instalar

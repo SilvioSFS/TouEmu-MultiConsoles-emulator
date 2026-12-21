@@ -3,6 +3,9 @@ package org.example.touemu.ui;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.Input;
 import org.example.touemu.core.Input.Button;
+import org.example.touemu.gamecube.GameCubeConsole;
+import org.example.touemu.gamecube.GameCubeController;
+import org.example.touemu.n3ds.N3dsConsole;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.n64.N64Controller;
 
@@ -95,6 +98,8 @@ final class InputController implements AutoCloseable {
     private String firstKey;
     private String secondKey = "";
     private ExperimentalControls n64Ports;
+    private N3dsConsole n3dsTarget;
+    private GameCubeConsole gameCubeTarget;
     private boolean paused;
     private boolean gameRumble;
     private long rumbleRenewal;
@@ -218,11 +223,27 @@ final class InputController implements AutoCloseable {
         if (ports != null) ports.assign();
     }
 
+    void attach3ds(N3dsConsole console) {
+        attach(ConsoleType.N3DS, console.input(), null);
+        synchronized (inputLock) {
+            n3dsTarget = console;
+        }
+    }
+
+    void attachGameCube(GameCubeConsole console) {
+        attach(ConsoleType.GAMECUBE, console.input(), console.secondInput());
+        synchronized (inputLock) {
+            gameCubeTarget = console;
+        }
+    }
+
     void attach(ConsoleType consoleType, Input input, Input secondInput) {
         ExperimentalControls previous;
         synchronized (inputLock) {
             previous = n64Ports;
             n64Ports = null;
+            n3dsTarget = null;
+            gameCubeTarget = null;
             applyButtons(target, sent, Set.of());
             applyButtons(secondTarget, secondSent, Set.of());
             target = input;
@@ -370,10 +391,80 @@ final class InputController implements AutoCloseable {
                 long now = System.nanoTime();
                 applyButtons(target, sent, turbo.buttons(gameplay ? actions : Set.of(), now));
                 applyButtons(secondTarget, secondSent, secondTurbo.buttons(gameplay ? secondActions : Set.of(), now));
+                deliverNextGenAnalogsLocked(gameplay);
                 return;
             }
         }
         ports.deliverBeforeFrame();
+    }
+
+    private void deliverNextGenAnalogsLocked(boolean gameplay) {
+        if (n3dsTarget != null) {
+            var in = n3dsTarget.n3dsInput();
+            if (!gameplay || gamepads.isEmpty()) {
+                in.setCirclePad(0, 0);
+                in.setCStick(0, 0);
+                in.setZl(false);
+                in.setZr(false);
+            } else {
+                GamepadBackend.Gamepad pad = gamepads.get(0);
+                float[] ax = pad.axes();
+                float lx = ax.length > 0 ? applyDeadZone(ax[0], 0.15f) : 0f;
+                float ly = ax.length > 1 ? -applyDeadZone(ax[1], 0.15f) : 0f;
+                float rx = ax.length > 2 ? applyDeadZone(ax[2], 0.15f) : 0f;
+                float ry = ax.length > 3 ? -applyDeadZone(ax[3], 0.15f) : 0f;
+                in.setCirclePadNormalized(lx, ly);
+                in.setCStickNormalized(rx, ry);
+                in.setZl(ax.length > 4 && ax[4] > 0.35f);
+                in.setZr(ax.length > 5 && ax[5] > 0.35f);
+            }
+        } else if (gameCubeTarget != null) {
+            for (int p = 1; p <= 4; p++) {
+                GameCubeController port = gameCubeTarget.port(p);
+                boolean hasPad = p - 1 < gamepads.size();
+                port.setConnected(p == 1 || hasPad);
+                if (!gameplay || !hasPad) {
+                    port.setMainStick(GameCubeController.CENTER, GameCubeController.CENTER);
+                    port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
+                    port.setTriggers(0, 0);
+                } else {
+                    GamepadBackend.Gamepad pad = gamepads.get(p - 1);
+                    float[] ax = pad.axes();
+                    float lx = ax.length > 0 ? applyDeadZone(ax[0], 0.15f) : 0f;
+                    float ly = ax.length > 1 ? -applyDeadZone(ax[1], 0.15f) : 0f;
+                    float rx = ax.length > 2 ? applyDeadZone(ax[2], 0.15f) : 0f;
+                    float ry = ax.length > 3 ? -applyDeadZone(ax[3], 0.15f) : 0f;
+                    float lt = ax.length > 4 ? Math.max(0f, ax[4]) : 0f;
+                    float rt = ax.length > 5 ? Math.max(0f, ax[5]) : 0f;
+                    port.setMainStickNormalized(lx, ly);
+                    port.setCStickNormalized(rx, ry);
+                    port.setTriggersNormalized(lt, rt);
+                    if (p == 1) gameRumble = port.isRumbleActive();
+                }
+            }
+        } else if (target instanceof GameCubeController port) {
+            if (!gameplay || gamepads.isEmpty()) {
+                port.setMainStick(GameCubeController.CENTER, GameCubeController.CENTER);
+                port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
+                port.setTriggers(0, 0);
+            } else {
+                GamepadBackend.Gamepad pad = gamepads.get(0);
+                float[] ax = pad.axes();
+                float lx = ax.length > 0 ? applyDeadZone(ax[0], 0.15f) : 0f;
+                float ly = ax.length > 1 ? -applyDeadZone(ax[1], 0.15f) : 0f;
+                float rx = ax.length > 2 ? applyDeadZone(ax[2], 0.15f) : 0f;
+                float ry = ax.length > 3 ? -applyDeadZone(ax[3], 0.15f) : 0f;
+                float lt = ax.length > 4 ? Math.max(0f, ax[4]) : 0f;
+                float rt = ax.length > 5 ? Math.max(0f, ax[5]) : 0f;
+                port.setMainStickNormalized(lx, ly);
+                port.setCStickNormalized(rx, ry);
+                port.setTriggersNormalized(lt, rt);
+            }
+        }
+    }
+
+    private static float applyDeadZone(float value, float dz) {
+        return Math.abs(value) < dz ? 0f : value;
     }
 
     private void collectInputsLocked(EnumSet<ControlAction> actions, EnumSet<ControlAction> secondActions) {

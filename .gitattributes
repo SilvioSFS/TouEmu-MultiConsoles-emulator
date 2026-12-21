@@ -3,7 +3,13 @@
 
 # Exclude local firmware, ROMs, saves and build output from source archives.
 /BIOS export-ignore
+/BIOS/** export-ignore
 **/target export-ignore
+aes_keys.txt export-ignore
+boot9.bin export-ignore
+boot11.bin export-ignore
+seeddb.bin export-ignore
+*.torrent export-ignore
 *.gba export-ignore
 *.gb export-ignore
 *.gbc export-ignore
@@ -13,6 +19,16 @@
 *.n64 export-ignore
 *.v64 export-ignore
 *.u64 export-ignore
+*.3ds export-ignore
+*.cci export-ignore
+*.cia export-ignore
+*.cxi export-ignore
+*.3dsx export-ignore
+*.iso export-ignore
+*.gcm export-ignore
+*.ciso export-ignore
+*.gcz export-ignore
+*.rvz export-ignore
 *.agb export-ignore
 *.cgb export-ignore
 *.dmg export-ignore

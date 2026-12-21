@@ -20,6 +20,8 @@ import java.util.zip.ZipFile;
 public final class RomLoader {
     private static final int KIB = 1024;
     private static final int MAX_ROM_BYTES = 128 * KIB * KIB;
+    private static final long MAX_STREAMED_BYTES = 4L * KIB * KIB * KIB;
+    private static final int STREAMED_HEADER_BYTES = 64 * KIB;
     private static final int MAX_ZIP_ROM_BYTES = 64 * KIB * KIB;
     private static final int GBA_HEADER_BYTES = 0xC0;
     private static final int GB_HEADER_END = 0x150;
@@ -33,7 +35,13 @@ public final class RomLoader {
             Map.entry(".nes", ConsoleType.NES), Map.entry(".ines", ConsoleType.NES),
             Map.entry(".nds", ConsoleType.NDS), Map.entry(".srl", ConsoleType.NDS),
             Map.entry(".z64", ConsoleType.N64), Map.entry(".n64", ConsoleType.N64),
-            Map.entry(".v64", ConsoleType.N64), Map.entry(".u64", ConsoleType.N64));
+            Map.entry(".v64", ConsoleType.N64), Map.entry(".u64", ConsoleType.N64),
+            Map.entry(".3ds", ConsoleType.N3DS), Map.entry(".cci", ConsoleType.N3DS),
+            Map.entry(".cia", ConsoleType.N3DS), Map.entry(".cxi", ConsoleType.N3DS),
+            Map.entry(".3dsx", ConsoleType.N3DS),
+            Map.entry(".iso", ConsoleType.GAMECUBE), Map.entry(".gcm", ConsoleType.GAMECUBE),
+            Map.entry(".ciso", ConsoleType.GAMECUBE), Map.entry(".gcz", ConsoleType.GAMECUBE),
+            Map.entry(".rvz", ConsoleType.GAMECUBE), Map.entry(".dol", ConsoleType.GAMECUBE));
     private static final List<String> GENERIC = List.of(".bin", ".rom");
     private static final String INVALID_ZIP = "Arquivo .zip corrompido ou protegido por senha.";
 
@@ -47,14 +55,22 @@ public final class RomLoader {
         }
         ConsoleType expected = expectedType(source.getFileName().toString());
         long size = Files.size(source);
-        if (size > MAX_ROM_BYTES) {
-            throw new IOException("O arquivo de ROM excede o limite de 128 MiB.");
+        boolean canStream = expected == ConsoleType.N3DS || expected == ConsoleType.GAMECUBE;
+        if (size > (canStream ? MAX_STREAMED_BYTES : MAX_ROM_BYTES)) {
+            throw new IOException(canStream
+                    ? "O arquivo excede o limite de 4 GiB."
+                    : "O arquivo de ROM excede o limite de 128 MiB.");
         }
 
         try (var input = new DataInputStream(Files.newInputStream(source))) {
-            byte[] header = new byte[(int) Math.min(size, PROBE_BYTES)];
+            int probeLen = (int) Math.min(size, size > MAX_ROM_BYTES ? STREAMED_HEADER_BYTES : PROBE_BYTES);
+            byte[] header = new byte[probeLen];
             input.readFully(header);
             Format format = detect(expected, header, size);
+            if (size > MAX_ROM_BYTES) {
+                byte[] slice = format.offset() == 0 ? header : Arrays.copyOfRange(header, format.offset(), header.length);
+                return new RomImage(format.type(), source, null, slice, size - format.offset(), true);
+            }
 
             byte[] rom = Arrays.copyOfRange(header, format.offset(), (int) size);
             int copied = header.length - format.offset();
@@ -199,7 +215,8 @@ public final class RomLoader {
 
     private static Format probeGeneric(byte[] header, long size) {
         // Strong signatures first. Only consider a copier prefix if the original header fails.
-        var candidates = List.of(ConsoleType.N64, ConsoleType.NES, ConsoleType.NDS, ConsoleType.GBA, ConsoleType.GBC);
+        var candidates = List.of(ConsoleType.N3DS, ConsoleType.GAMECUBE, ConsoleType.N64,
+                ConsoleType.NES, ConsoleType.NDS, ConsoleType.GBA, ConsoleType.GBC);
         for (int offset : new int[]{0, COPIER_PREFIX}) {
             if (header.length < offset + NES_HEADER_BYTES) break;
             byte[] bytes = offset == 0 ? header : withoutPrefix(header);
@@ -223,6 +240,8 @@ public final class RomLoader {
             case NES -> NES_HEADER_BYTES;
             case NDS -> 0x160;
             case N64 -> 0x1000;
+            case GAMECUBE -> 0x40;
+            case N3DS -> 0x20;
         };
     }
 
@@ -238,7 +257,92 @@ public final class RomLoader {
                 }
                 n64SwapMask(header);
             }
+            case GAMECUBE -> validateGameCube(header, size);
+            case N3DS -> validateN3ds(header, size);
         }
+    }
+
+    private static void validateGameCube(byte[] header, long size) throws IOException {
+        if (header.length >= 0x20 && header[0] == 'C' && header[1] == 'I' && header[2] == 'S' && header[3] == 'O') {
+            int blockSize = ByteBuffer.wrap(header, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            if (blockSize < 32 * KIB || (blockSize & (blockSize - 1)) != 0 || size < 0x8000) {
+                throw new IOException("Cabeçalho CISO de GameCube inválido.");
+            }
+            return;
+        }
+        if (header.length >= 0x20 && ByteBuffer.wrap(header, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() == 0xB10BC001) {
+            int subType = ByteBuffer.wrap(header, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            if (subType != 0) {
+                throw new IOException("Imagem GCZ não corresponde a um disco de GameCube (subtipo " + subType + ").");
+            }
+            return;
+        }
+        if (header.length >= 0x20 && header[0] == 'R' && header[1] == 'V' && header[2] == 'Z' && header[3] == 1) {
+            if (size < 0x100) {
+                throw new IOException("Arquivo RVZ de GameCube truncado.");
+            }
+            return;
+        }
+        if (header.length >= 0x20 && ByteBuffer.wrap(header, 0x1C, 4).order(ByteOrder.BIG_ENDIAN).getInt() == 0xC2339F3D) {
+            return;
+        }
+        if (header.length >= 0x100) {
+            ByteBuffer be = ByteBuffer.wrap(header, 0, 0x100).order(ByteOrder.BIG_ENDIAN);
+            int entry = be.getInt(0xE0);
+            if ((entry & 0xFE00_0000) == 0x8000_0000) {
+                boolean hasSec = false;
+                for (int i = 0; i < 18; i++) {
+                    int off = be.getInt(i * 4);
+                    int addr = be.getInt(0x48 + i * 4);
+                    int sz = be.getInt(0x90 + i * 4);
+                    if (sz == 0) continue;
+                    if (off >= 0x100 && sz > 0 && off + (long) sz <= size && (addr & 0xFE00_0000) == 0x8000_0000) {
+                        hasSec = true;
+                    } else {
+                        hasSec = false;
+                        break;
+                    }
+                }
+                if (hasSec) return;
+            }
+        }
+        throw new IOException("Cabeçalho de disco GameCube inválido (esperado ISO/GCM, CISO, GCZ, RVZ ou DOL).");
+    }
+
+    private static void validateN3ds(byte[] header, long size) throws IOException {
+        if (header.length >= 0x20 && header[0] == '3' && header[1] == 'D' && header[2] == 'S' && header[3] == 'X') {
+            int hdrSize = Short.toUnsignedInt(ByteBuffer.wrap(header, 4, 2).order(ByteOrder.LITTLE_ENDIAN).getShort());
+            if (hdrSize < 0x20 || hdrSize > size) {
+                throw new IOException("Cabeçalho 3DSX inválido.");
+            }
+            return;
+        }
+        if (header.length >= 0x200 && header[0x100] == 'N' && header[0x101] == 'C'
+                && header[0x102] == 'S' && header[0x103] == 'D') {
+            return;
+        }
+        if (header.length >= 0x200 && header[0x100] == 'N' && header[0x101] == 'C'
+                && header[0x102] == 'C' && header[0x103] == 'H') {
+            return;
+        }
+        if (header.length >= 0x20) {
+            ByteBuffer le = ByteBuffer.wrap(header, 0, 0x20).order(ByteOrder.LITTLE_ENDIAN);
+            int hdrSize = le.getInt(0);
+            int type = Short.toUnsignedInt(le.getShort(4));
+            long certSize = Integer.toUnsignedLong(le.getInt(8));
+            long tikSize = Integer.toUnsignedLong(le.getInt(12));
+            long tmdSize = Integer.toUnsignedLong(le.getInt(16));
+            long contentSize = le.getLong(24);
+            if (hdrSize == 0x2020 && type == 0 && certSize > 0 && tikSize > 0 && tmdSize > 0 && contentSize > 0
+                    && align64(hdrSize) + align64(certSize) + align64(tikSize) + align64(tmdSize) <= size) {
+                return;
+            }
+        }
+        throw new IOException("Cabeçalho Nintendo 3DS inválido (esperado 3DS/CCI, CXI, CIA ou 3DSX).");
+    }
+
+    private static long align64(long value) {
+        return (value + 63L) & ~63L;
     }
 
     private static void validateNds(byte[] header, long size) throws IOException {

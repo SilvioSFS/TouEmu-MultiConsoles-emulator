@@ -16,7 +16,7 @@ public final class N64Console extends ExperimentalConsole {
     public enum Resolution { NATIVE, DOUBLE }
 
     public enum SaveType {
-        SRAM(32768), EEPROM_4K(512), EEPROM_16K(2048), FLASHRAM(131072);
+        AUTO(0), SRAM(32768), EEPROM_4K(512), EEPROM_16K(2048), FLASHRAM(131072);
         final int capacity;
         SaveType(int capacity) { this.capacity = capacity; }
     }
@@ -24,6 +24,7 @@ public final class N64Console extends ExperimentalConsole {
     private final N64Memory memory;
     private final MipsCpu cpu;
     private final BootRom pifRom;
+    private final SaveType activeSaveType;
     private final boolean hasZ64Archive;
     private boolean directBoot;
     private long audioClock;
@@ -36,7 +37,7 @@ public final class N64Console extends ExperimentalConsole {
     private long frameTickRemainder;
 
     public N64Console(RomImage rom, Path directory) throws IOException {
-        this(rom, directory, SaveType.SRAM);
+        this(rom, directory, SaveType.AUTO);
     }
 
     public N64Console(RomImage rom, Path directory, SaveType saveType) throws IOException {
@@ -44,7 +45,10 @@ public final class N64Console extends ExperimentalConsole {
         pifRom = BootRom.load(directory.resolve("pif.rom"), 1984);
         hasZ64Archive = pifRom.status() == BootRom.Status.MISSING
                 && Files.isRegularFile(directory.resolve("Z64 BIOS.7z"));
-        memory = new N64Memory(rom.bytes(), saveType);
+        activeSaveType = saveType == null || saveType == SaveType.AUTO
+                ? N64SaveDetector.detect(rom.bytes())
+                : saveType;
+        memory = new N64Memory(rom.bytes(), activeSaveType);
         cpu = new MipsCpu(memory);
         try {
             reset();
@@ -53,8 +57,16 @@ public final class N64Console extends ExperimentalConsole {
         }
     }
 
+    public SaveType activeSaveType() {
+        return activeSaveType;
+    }
+
     public void setResolution(Resolution resolution) {
         memory.video.setDoubleResolution(resolution == Resolution.DOUBLE);
+    }
+
+    public void setTextureFiltering(boolean enabled) {
+        memory.setTextureFiltering(enabled);
     }
 
     @Override public int width() { return memory.video.width(); }
@@ -101,7 +113,7 @@ public final class N64Console extends ExperimentalConsole {
     }
     @Override protected int batterySize() { return SaveType.FLASHRAM.capacity + N64Memory.PAKS; }
     @Override protected boolean validBatterySize(int size) {
-        for (SaveType type : SaveType.values()) if (size == type.capacity + N64Memory.PAKS) return true;
+        for (SaveType type : SaveType.values()) if (type.capacity > 0 && size == type.capacity + N64Memory.PAKS) return true;
         return false;
     }
 

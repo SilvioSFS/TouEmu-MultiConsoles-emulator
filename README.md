@@ -1,6 +1,8 @@
 # TouEmu
 
-TouEmu é um emulador em Java para Linux, Windows e Android. A interface desktop em Swing usa um tema retrô e oferece uma moldura para cada console. As duas interfaces aceitam cartuchos soltos ou em ZIP. GBA e GB/GBC usam o núcleo nativo mGBA, e NES usa o binjnes. O Nintendo DS e o Nintendo 64 têm núcleos experimentais próprios em Java.
+> **TouEmu, o emulador da nostalgia**
+
+Emulador em Java para Linux, Windows e Android. A interface desktop em Swing usa um tema retrô com evolução visual por geração e oferece uma moldura para cada console. As duas interfaces aceitam cartuchos soltos ou em ZIP. GBA e GB/GBC usam o núcleo nativo mGBA, e NES usa o binjnes. Nintendo DS, Nintendo 64, Nintendo GameCube e Nintendo 3DS têm núcleos experimentais próprios em Java.
 
 ## Baixar e instalar
 
@@ -37,6 +39,8 @@ sudo apt install ./TouEmu-0.1.0-linux-amd64.deb
 | NES | `.nes`, `.ines` com cabeçalho iNES ou NES 2.0 | Executa cartuchos aceitos pelo binjnes. A cobertura de mapeadores ainda é parcial |
 | Nintendo DS | `.nds`, `.srl` | Execução experimental por quadros completos, duas telas e toque no desktop e Android |
 | Nintendo 64 | `.z64`, `.n64`, `.v64`, `.u64` | Execução experimental por quadros completos, quatro portas no desktop e controles virtuais no Android |
+| Nintendo GameCube | `.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz`, `.dol` | **Experimental** — CPU PowerPC Gekko, MEM1/ARAM, DVD, Flipper (TEV/EFB/XFB), áudio DSP/AI, 4 portas Joybus, MemCard, save states, rewind, cheats e netplay TCP |
+| Nintendo 3DS | `.3ds`, `.cci`, `.cia`, `.cxi`, `.3dsx` | **Experimental** — CPUs ARM11/ARM9, serviços HLE, PICA200 + 3D estereoscópico, áudio DSP 24 vozes, HID/toque, SaveData, save states, rewind e cheats |
 
 Também é possível abrir `.bin` e `.rom` com cabeçalho válido de cartucho. O TouEmu [identifica o formato e ajusta a ordem dos bytes](docs/FORMATOS.md#cartuchos-aceitos) em memória, sem alterar o arquivo original.
 
@@ -76,7 +80,7 @@ Para gerar o instalador no sistema de destino, use `mvn -Pinstaller clean verify
 
 Em **Arquivo → BIOS**, use **Selecionar BIOS do GBA…** ou **Selecionar boot ROM do GBC…**. O TouEmu grava cada caminho em `~/.emulador/config.properties`. O binário de GBA deve ter 16.384 bytes e o de GBC, 2.304 bytes. Se o arquivo estiver ausente ou for inválido, o rodapé informa a causa e o console usa a inicialização direta. O NES dispensa BIOS.
 
-No desktop, DS e N64 usam por padrão uma única pasta externa `BIOS/` na raiz do projeto ou da instalação. Para trocar a pasta de um console, use **Arquivo → BIOS**. O DS aceita os três arquivos soltos ou lê diretamente `Nintendo DS Bios and Firmware.rar`. Cartuchos com área segura cifrada precisam da BIOS ARM7. O N64 inicia por software (HLE) e a PIF ROM é opcional. O pacote `Z64 BIOS.7z` é do acessório Z64. [Locais, nomes e tamanhos](docs/BIOS.md#firmware-experimental-de-nintendo-ds-e-nintendo-64)
+No desktop, DS, N64, GameCube e 3DS usam por padrão uma única pasta externa `BIOS/` na raiz do projeto ou da instalação (conferida em **Arquivo → BIOS → Assistente de BIOS e chaves…**). Para trocar a pasta de um console, use **Arquivo → BIOS**. O DS aceita os três arquivos soltos ou lê diretamente `Nintendo DS Bios and Firmware.rar`. O GameCube valida `USA/EUR/JAP IPL.bin` soltos ou dentro de `GCN_BIOS.zip`. O 3DS lê `boot9.bin`/`boot11.bin` soltos ou dentro de `3ds.zip` (extraindo automaticamente os 20 slots KeyX de `boot9.bin`) e aceita `aes_keys.txt`. O N64 inicia por software (HLE) e a PIF ROM é opcional. [Locais, nomes e tamanhos](docs/BIOS.md)
 
 ## Abrir jogos e ajustar a imagem
 
@@ -92,13 +96,13 @@ Na janela principal, o rodapé mostra o console, a ROM, os FPS e eventuais aviso
 
 ## Estados, códigos e preferências
 
-Para todos os cinco consoles no desktop (GBA, GB/GBC, NES, DS e N64), use **Emulação → Estados salvos…** para gravar e carregar cinco slots por jogo, com miniatura e data, **F5/F7** para estado rápido e **F9** para rebobinar. Em **Preferências**, ative o **Estado automático** para retomar ao reabrir a ROM. O mesmo menu oferece **Pausar ao perder o foco** e permite escolher português ou inglês. O idioma é aplicado ao reabrir o TouEmu.
+Para todos os sete consoles no desktop (GBA, GB/GBC, NES, DS, N64, GameCube e 3DS), use **Emulação → Estados salvos…** para gravar e carregar cinco slots por jogo, com miniatura e data, **F5/F7** para estado rápido e **F9** para rebobinar. Em **Preferências**, ative o **Estado automático** para retomar ao reabrir a ROM. O mesmo menu oferece **Pausar ao perder o foco**, **Evolução visual**, **Reduzir movimento** e permite escolher português ou inglês. O idioma é aplicado ao reabrir o TouEmu.
 
-Em **Emulação → Códigos de trapaça…**, edite a lista do jogo. Use Game Genie no NES e GameShark ou CodeBreaker no GBA e GB/GBC. O DS aceita escritas simples de Action Replay e o N64 aceita escritas simples de GameShark. Nas prévias, use **Sessão → Trapaças…**. [Códigos aceitos](docs/FORMATOS.md#códigos-de-trapaça)
+Em **Emulação → Códigos de trapaça…**, edite a lista do jogo. Use Game Genie no NES e GameShark ou CodeBreaker no GBA e GB/GBC. O DS aceita escritas simples de Action Replay, o N64 aceita GameShark, o GameCube aceita escritas Gecko/Action Replay (`00`/`02`/`04`) e o 3DS aceita escritas Gateway/AR (`0`/`1`/`2`). Nas prévias, use **Sessão → Trapaças…**. [Códigos aceitos](docs/FORMATOS.md#códigos-de-trapaça)
 
 ## Temas por console
 
-Em **Preferências → Temas por console…**, escolha o visual de GBA, GB/GBC, NES, DS ou N64. O desktop aplica a escolha ao abrir a ROM. As prévias experimentais usam **DS · Polar** e **N64 · Grafite** por padrão. Edite as cores, importe um JSON com paleta, fonte, logo e ícone ou selecione **Retrô** para recuperar o visual original. [Formato JSON e como personalizar](docs/TEMAS.md)
+Em **Preferências → Temas por console…**, escolha o visual de GBA, GB/GBC, NES, DS, N64, GameCube ou 3DS (incluindo **GameCube · Índigo**, **3DS · Aqua** e **Alto contraste**). O desktop aplica a escolha ao abrir a ROM com transição animada entre gerações. Edite as cores, importe um JSON com paleta, fonte, logo e ícone ou selecione **Retrô** para recuperar o visual original. [Formato JSON e como personalizar](docs/TEMAS.md)
 
 ## Áudio
 

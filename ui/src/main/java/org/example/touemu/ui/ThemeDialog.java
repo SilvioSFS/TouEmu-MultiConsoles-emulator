@@ -1,6 +1,7 @@
 package org.example.touemu.ui;
 
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.VisualGeneration;
 import org.example.touemu.ui.RetroTheme.Role;
 
 import javax.swing.BorderFactory;
@@ -15,6 +16,7 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JSlider;
 import javax.swing.JTextField;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
@@ -46,7 +48,7 @@ final class ThemeDialog extends JDialog {
             @Override
             public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                                                           boolean selected, boolean focus) {
-                Object label = value == ConsoleType.GBC ? "GB/GBC" : value == ConsoleType.NDS ? "DS" : value;
+                Object label = value instanceof ConsoleType c ? c.displayName() : value;
                 return super.getListCellRendererComponent(list, label, index, selected, focus);
             }
         });
@@ -128,13 +130,61 @@ final class ThemeDialog extends JDialog {
             });
             addField(palette, role.label, swatch);
         }
+        JPanel visualPanel = new JPanel(new GridLayout(0, 4, 8, 4));
+        visualPanel.setBorder(BorderFactory.createTitledBorder(UiText.text("Nível de geração visual")));
+        VisualGeneration.Style baseStyle = entry.theme().visual() != null
+                ? entry.theme().visual() : VisualGeneration.forConsole(selectedConsole());
+        String[] genLabels = new String[VisualGeneration.Level.values().length];
+        for (int i = 0; i < genLabels.length; i++) genLabels[i] = VisualGeneration.Level.values()[i].label();
+        JComboBox<String> genBox = new JComboBox<>(genLabels);
+        genBox.setSelectedIndex(Math.max(0, Math.min(genLabels.length - 1, baseStyle.generation() - 1)));
+        String[] fontLabels = new String[VisualGeneration.FontStyle.values().length];
+        for (int i = 0; i < fontLabels.length; i++) fontLabels[i] = VisualGeneration.FontStyle.values()[i].label();
+        JComboBox<String> fontBox = new JComboBox<>(fontLabels);
+        fontBox.setSelectedIndex(baseStyle.fontStyle().ordinal());
+        JSlider sPixel = new JSlider(0, 100, Math.round(baseStyle.pixelation() * 100));
+        JSlider sDepth = new JSlider(0, 100, Math.round(baseStyle.depth() * 100));
+        JSlider sBevel = new JSlider(0, 100, Math.round(baseStyle.bevel() * 100));
+        JSlider sShadow = new JSlider(0, 100, Math.round(baseStyle.shadow() * 100));
+        JSlider sGloss = new JSlider(0, 100, Math.round(baseStyle.gloss() * 100));
+        JSlider sAnim = new JSlider(0, 100, Math.round(baseStyle.animation() * 100));
+        genBox.addActionListener(e -> {
+            VisualGeneration.Style preset = VisualGeneration.Level.values()[genBox.getSelectedIndex()].style();
+            sPixel.setValue(Math.round(preset.pixelation() * 100));
+            sDepth.setValue(Math.round(preset.depth() * 100));
+            sBevel.setValue(Math.round(preset.bevel() * 100));
+            sShadow.setValue(Math.round(preset.shadow() * 100));
+            sGloss.setValue(Math.round(preset.gloss() * 100));
+            sAnim.setValue(Math.round(preset.animation() * 100));
+            fontBox.setSelectedIndex(preset.fontStyle().ordinal());
+        });
+        addField(visualPanel, "Geração", genBox);
+        addField(visualPanel, "Fonte", fontBox);
+        addField(visualPanel, "Pixelação", sPixel);
+        addField(visualPanel, "Profundidade", sDepth);
+        addField(visualPanel, "Bisel", sBevel);
+        addField(visualPanel, "Sombra", sShadow);
+        addField(visualPanel, "Brilho", sGloss);
+        addField(visualPanel, "Animação", sAnim);
+
         JPanel form = new JPanel(new BorderLayout(0, 8));
         form.add(naming, BorderLayout.NORTH);
         form.add(palette, BorderLayout.CENTER);
+        form.add(visualPanel, BorderLayout.SOUTH);
         while (JOptionPane.showConfirmDialog(this, form, UiText.text("Editar cores do tema"),
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
             try {
-                addChoice(files.add(entry.theme().withColors(title.getText(), overrides)));
+                VisualGeneration.Style editedStyle = new VisualGeneration.Style(
+                        genBox.getSelectedIndex() + 1,
+                        sPixel.getValue() / 100f,
+                        sDepth.getValue() / 100f,
+                        sBevel.getValue() / 100f,
+                        sShadow.getValue() / 100f,
+                        sGloss.getValue() / 100f,
+                        VisualGeneration.FontStyle.values()[fontBox.getSelectedIndex()],
+                        sAnim.getValue() / 100f
+                );
+                addChoice(files.add(entry.theme().withColorsAndVisual(title.getText(), overrides, editedStyle)));
                 return;
             } catch (IOException e) {
                 showError(e);

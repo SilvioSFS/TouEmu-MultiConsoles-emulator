@@ -25,6 +25,8 @@ final class BiosSettings {
             sessionDirectories.put(ConsoleType.GBC, directory);
             sessionDirectories.put(ConsoleType.NDS, directory);
             sessionDirectories.put(ConsoleType.N64, directory);
+            sessionDirectories.put(ConsoleType.GAMECUBE, directory);
+            sessionDirectories.put(ConsoleType.N3DS, directory);
         }
     }
 
@@ -136,6 +138,8 @@ final class BiosSettings {
             case GBC -> "bios.gbc";
             case NDS -> "firmware.nds.directory";
             case N64 -> "firmware.n64.directory";
+            case GAMECUBE -> "firmware.gamecube.directory";
+            case N3DS -> "firmware.n3ds.directory";
             default -> throw new IllegalArgumentException("O console não usa este tipo de BIOS.");
         };
     }

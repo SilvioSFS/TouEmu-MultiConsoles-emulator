@@ -1,18 +1,20 @@
 # Arquitetura do TouEmu
 
-O [POM raiz](../pom.xml) agrega sete módulos Maven. Os cinco módulos de consoles dependem de `core`. A interface Swing em `ui` depende dos seis. O [aplicativo Android](../android/app/build.gradle) usa Gradle e compartilha os fontes de `core` e dos consoles.
+O [POM raiz](../pom.xml) agrega nove módulos Maven. Os sete módulos de consoles dependem de `core`. A interface Swing em `ui` depende dos oito. O [aplicativo Android](../android/app/build.gradle) usa Gradle e compartilha os fontes Java de `core` e dos sete consoles.
 
 | Módulo | Responsabilidade | Tipos principais |
 | --- | --- | --- |
-| [core](../core) | Leitura de cartuchos e BIOS, contratos de emulação, caminhos de saves e build das bibliotecas JNI | `RomLoader`, `RomImage`, `BootRom`, `Console`, `Video`, `Audio`, `Input`, `InputState`, `SaveStorage`, `MgbaConsole`, `NativeLibrary` |
+| [core](../core) | Leitura de cartuchos e BIOS, contratos de emulação, codecs de estado (`StateCodec`), geração visual, caminhos de saves e build das bibliotecas JNI | `RomLoader`, `RomImage`, `BootRom`, `Console`, `Video`, `Audio`, `Input`, `InputState`, `StateCodec`, `VisualGeneration`, `GraphicsQuality`, `SaveStorage`, `MgbaConsole`, `NativeLibrary` |
 | [gba](../gba) | Associa ROM de GBA ao mGBA, com a configuração de BIOS de 16.384 bytes | `GbaConsole` |
 | [gbc](../gbc) | Associa ROM de GB/GBC ao mGBA, com a configuração de boot ROM de 2.304 bytes | `GbcConsole` |
 | [nes](../nes) | Associa a ROM de NES ao binjnes, com CPU, PPU, APU e entrada | `NesConsole` |
-| [nds](../nds) | Núcleo experimental Java com duas CPUs, telas, toque e comunicação local | `NdsConsole`, `ArmCpu`, `DsMemory`, `DsVideo`, `DsGeometry`, `DsAudio`, `DsWireless`, `Eeprom` |
-| [n64](../n64) | Núcleo experimental Java com CPU MIPS, coprocessadores e quatro portas de controle | `N64Console`, `MipsCpu`, `N64Memory`, `Rsp`, `Rdp`, `N64Video`, `N64Audio`, `Pif`, `N64Controller` |
-| [ui](../ui) | Inicialização, menus Swing, desenho Java2D, loop de emulação, áudio desktop e entrada | `Main`, `EmulatorWindow`, `DisplayPanel`, `EmulationLoop`, `AudioMenu`, `AudioOutput`, `InputController` |
+| [nds](../nds) | Núcleo experimental Java com duas CPUs, telas, toque, save states e comunicação local | `NdsConsole`, `ArmCpu`, `DsMemory`, `DsVideo`, `DsGeometry`, `DsAudio`, `DsWireless`, `Eeprom` |
+| [n64](../n64) | Núcleo experimental Java com CPU MIPS, coprocessadores, save states e quatro portas de controle | `N64Console`, `MipsCpu`, `N64Memory`, `Rsp`, `Rdp`, `N64Video`, `N64Audio`, `Pif`, `N64Controller` |
+| [gamecube](../gamecube) | Núcleo experimental Java com PowerPC Gekko/FPU/Paired Singles, MEM1/ARAM, DVD/DOL, Flipper (TEV/EFB/XFB), DSP/AI, 4 portas Joybus, MemCard e save states | `GameCubeConsole`, `GekkoCpu`, `GameCubeMemory`, `GameCubeDsp`, `GameCubeDvd`, `FlipperGpu`, `GameCubeAudio`, `GameCubeController`, `GameCubeMemoryCard`, `GameCubeFirmware` |
+| [3ds](../3ds) | Núcleo experimental Java com ARM11/VFPv2 + ARM9/PXI, serviços HLE, PICA200 + 3D estereoscópico, DSP 24 vozes, HID/toque, SaveData, criptografia NCCH e save states | `N3dsConsole`, `Arm11Cpu`, `Arm9Cpu`, `N3dsMemory`, `N3dsKernelHle`, `Pica200Gpu`, `N3dsDspAudio`, `N3dsInput`, `N3dsFileSystem`, `N3dsKeys`, `N3dsFirmware` |
+| [ui](../ui) | Inicialização, menus Swing, desenho Java2D, loop de emulação, áudio desktop, entrada SDL3, temas por geração e assistente de BIOS | `Main`, `EmulatorWindow`, `DisplayPanel`, `EmulationLoop`, `AudioMenu`, `AudioOutput`, `InputController`, `BiosAssistantDialog`, `NetplayConsole` |
 
-`Console` conecta a ROM a `Video`, `Audio` e `Input`. O mGBA e o binjnes executam quadros em C via JNI. [ExperimentalConsole](../core/src/main/java/org/example/touemu/core/ExperimentalConsole.java) implementa os contratos de console, CPU, memória, vídeo, entrada e armazenamento para DS e N64. Expõe `step()` para avançar a CPU, acesso por byte e saves de bateria. Os dois núcleos usam `ExperimentalAudio` para produzir PCM16. DS e N64 implementam `runFrame()` no desktop. A captura e a restauração do estado completo estão pendentes nos dois núcleos.
+`Console` conecta a ROM a `Video`, `Audio` e `Input`. O mGBA e o binjnes executam quadros em C via JNI. [ExperimentalConsole](../core/src/main/java/org/example/touemu/core/ExperimentalConsole.java) implementa os contratos de console, CPU, memória, vídeo, entrada e armazenamento para DS, N64, GameCube e 3DS. Todos os quatro núcleos experimentais suportam `runFrame()`, `batteryData()`/`restoreBatteryData()`, e captura/restauração de save states com CRC32 via `StateCodec` (habilitando slots e rebobinagem).
 
 O diretório `src/main/resources/archetype-resources/` contém arquivos de modelo do Maven e fica fora dos módulos da aplicação.
 
@@ -83,7 +85,7 @@ No Android, [GameSession](../android/app/src/main/java/org/example/touemu/androi
 - O POM raiz fixa `maven.compiler.release=17` e UTF-8. Gerencia Clean 3.2.0, Resources 3.4.0, Compiler 3.14.1, Surefire 3.5.4 e JAR 3.5.0.
 - O POM de `core` usa Exec Maven Plugin 3.5.0 em `generate-resources`. O CMake verifica o SHA-256 dos fontes e compila `touemu_mgba` com mGBA 0.10.5 e `touemu_nes` com os fontes de emulação do binjnes. [POM](../core/pom.xml) · [CMake](../core/src/main/native/CMakeLists.txt) · [Integração binjnes](../core/src/main/native/binjnes.cmake)
 - O POM de `ui` usa a integração SDL3 do LWJGL 3.4.3, com dependências nativas para Linux e Windows x64 e ARM64. Assembly Plugin 3.7.1 gera o JAR com dependências e define `org.example.touemu.ui.Main` como entrada. [POM](../ui/pom.xml) · [Instaladores](INSTALADORES.md)
-- O aplicativo Android inclui `nds` e `n64` em Java em todas as variantes. O CMake usa o NDK para as pontes nativas do mGBA e binjnes. [Módulo Android](ANDROID.md)
+- O aplicativo Android inclui `nds`, `n64`, `3ds` e `gamecube` em Java em todas as variantes. O CMake usa o NDK para as pontes nativas do mGBA e binjnes. [Módulo Android](ANDROID.md)
 
 ## Como adicionar um console
 

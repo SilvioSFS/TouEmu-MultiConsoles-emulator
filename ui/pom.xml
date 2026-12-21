@@ -72,6 +72,16 @@
       <version>${project.version}</version>
     </dependency>
     <dependency>
+      <groupId>${project.groupId}</groupId>
+      <artifactId>3ds</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>${project.groupId}</groupId>
+      <artifactId>gamecube</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
       <groupId>org.lwjgl</groupId>
       <artifactId>lwjgl</artifactId>
       <version>${lwjgl.version}</version>
@@ -242,7 +252,7 @@
                     <argument>--name</argument><argument>TouEmu</argument>
                     <argument>--app-version</argument><argument>${touemu.appVersion}</argument>
                     <argument>--vendor</argument><argument>TouEmu contributors</argument>
-                    <argument>--description</argument><argument>TouEmu multiconsole emulator</argument>
+                    <argument>--description</argument><argument>TouEmu, o emulador da nostalgia</argument>
                     <argument>--dest</argument><argument>${project.build.directory}/installers</argument>
                     <argument>--input</argument><argument>${jpackage.input}</argument>
                     <argument>--main-jar</argument><argument>${touemu.desktopJar}</argument>

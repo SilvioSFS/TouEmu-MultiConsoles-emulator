@@ -1,0 +1,31 @@
+{
+  "name": "3DS · Aqua",
+  "colors": {
+    "desk": "#0D1622",
+    "shell": "#15324A",
+    "edge": "#081018",
+    "panel": "#132436",
+    "accent": "#46D6E8",
+    "ink": "#F2FAFF",
+    "muted": "#B6D2E0",
+    "line": "#2B5B78",
+    "selection": "#1F5D7A",
+    "warning": "#FFD166",
+    "frame": "#1B4666",
+    "frame_light": "#4FB7D4",
+    "frame_accent": "#46D6E8",
+    "recess": "#0A111A",
+    "welcome": "#101E2E",
+    "button_edge": "#6EE7F5"
+  },
+  "visual": {
+    "generation": 6,
+    "pixelation": 0.0,
+    "depth": 1.0,
+    "bevel": 0.35,
+    "shadow": 0.75,
+    "gloss": 0.88,
+    "fontStyle": "VECTOR",
+    "animation": 1.0
+  }
+}

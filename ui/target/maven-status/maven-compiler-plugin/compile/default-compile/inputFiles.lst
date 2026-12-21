@@ -1,6 +1,7 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/AudioMenu.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/AudioOutput.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/Benchmark.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/BiosAssistantDialog.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/BiosSettings.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/ControlAction.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/ControlSettings.java
@@ -32,6 +33,7 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/PadControl.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/PcmRingBuffer.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/PcmSpeed.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/QualityDialog.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/RetroTheme.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/RewindHistory.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/SpeedMenu.java

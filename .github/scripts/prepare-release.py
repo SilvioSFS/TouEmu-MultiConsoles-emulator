@@ -11,6 +11,7 @@ HEADER = re.compile(r"^([a-z]+)(?:\([^()]+\))?(!)?:\s")
 BREAKING = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
 SKIP = "[skip release]"
 INITIAL = (0, 1, 0)
+SLOGAN = "TouEmu, o emulador da nostalgia"
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,7 @@ def notes(version: str, commits: list[Commit]) -> str:
     for commit in commits:
         group = {"feat": "Recursos", "fix": "Correções"}.get(commit.kind, "Outras alterações")
         groups[group].append(f"- {commit.subject} (`{commit.short_sha}`)")
-    lines = [f"# TouEmu {version}"]
+    lines = [f"# TouEmu {version}", "", SLOGAN]
     for group, changes in groups.items():
         if changes:
             lines.extend(["", f"## {group}", "", *changes])

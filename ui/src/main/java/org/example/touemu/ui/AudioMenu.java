@@ -147,6 +147,8 @@ final class AudioMenu extends JMenu {
             case DIRECT_SOUND_B -> "Direct Sound B";
             case DMC -> "DMC";
             case N64_AI -> "AI";
+            case N3DS_DSP -> "DSP 3DS";
+            case GC_DSP_AI -> "DSP / AI";
             default -> "Canal " + (track.ordinal() - Audio.Track.DS_0.ordinal());
         };
     }

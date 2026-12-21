@@ -11,6 +11,11 @@ final class Rdp {
     private final byte[] ram, dmem;
     private byte[][] samples;
     private boolean doubleResolution;
+    private boolean forceTextureFiltering;
+
+    void setForceTextureFiltering(boolean enabled) {
+        forceTextureFiltering = enabled;
+    }
     private byte[] target;
     private final double[] base = new double[7], stepX = new double[7], stepEdge = new double[7];
     private final CombineCycle firstCycle = new CombineCycle(), lastCycle = new CombineCycle();
@@ -136,7 +141,10 @@ final class Rdp {
                 case 0x37 -> color = second;
                 case 0x38 -> fog = second;
                 case 0x39 -> blend = second;
-                case 0x3a -> colors[3] = second; // Primitive
+                case 0x3a -> {
+                    colors[3] = second; // Primitive
+                    colors[14] = (first & 255) * 0x01010101; // Primitive LOD fraction
+                }
                 case 0x3b -> colors[5] = second; // Environment
                 case 0x3c -> {
                     firstCycle.configure(first, second, false);
@@ -281,7 +289,7 @@ final class Rdp {
         if (shaded) coefficients(rgba, 0, 4);
         if (textured) coefficients(stw, 4, 3);
         boolean zBuffer = (op & 1) != 0;
-        boolean filter = samples.length > 1 && (modes & 0x2000) != 0;
+        boolean filter = forceTextureFiltering || (samples.length > 1 && (modes & 0x2000) != 0);
         int z0 = zBuffer ? word(z) : 0, dzdx = zBuffer ? word(z + 4) : 0, dzde = zBuffer ? word(z + 8) : 0;
         int tile = (first >>> 16) & 7;
         boolean perspective = (modes & 0x80000) != 0;
@@ -390,6 +398,19 @@ final class Rdp {
                 int sum = ((rgba >>> 24) & 255) * alpha + (target[at] & 255) * invAlpha;
                 int value = (sum + 1 + (sum >>> 8)) >>> 8;
                 rgba = (value << 24) | (rgba & 0x00ffffff);
+            } else if (bytes == 2 && colorFormat == 3) {
+                int sum = ((rgba >>> 24) & 255) * alpha + (target[at] & 255) * invAlpha;
+                int value = (sum + 1 + (sum >>> 8)) >>> 8;
+                rgba = (value << 24) | (rgba & 0x00ffffff);
+            } else if (bytes == 4) {
+                int old = (int) N64Memory.BE_INT.get(target, at);
+                int rSum = ((rgba >>> 24) & 255) * alpha + ((old >>> 24) & 255) * invAlpha;
+                int gSum = ((rgba >>> 16) & 255) * alpha + ((old >>> 16) & 255) * invAlpha;
+                int bSum = ((rgba >>> 8) & 255) * alpha + ((old >>> 8) & 255) * invAlpha;
+                int r = (rSum + 1 + (rSum >>> 8)) >>> 8;
+                int g = (gSum + 1 + (gSum >>> 8)) >>> 8;
+                int b = (bSum + 1 + (bSum >>> 8)) >>> 8;
+                rgba = (r << 24) | (g << 16) | (b << 8) | alpha;
             }
         }
         if (hasDepth && (render & 32) != 0) {

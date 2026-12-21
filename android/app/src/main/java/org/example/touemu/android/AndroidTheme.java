@@ -1,6 +1,7 @@
 package org.example.touemu.android;
 
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.VisualGeneration;
 
 import java.util.Locale;
 
@@ -18,7 +19,8 @@ final class AndroidTheme {
         CRIMSON("Famicom / NES", 0xFF221A1D, 0xFF494951, 0xFFF28C88),
         COBALT("DS Azul", 0xFF161D2A, 0xFF2C364A, 0xFF8CC8FF),
         FOREST("N64 Esmeralda", 0xFF16211A, 0xFF2F3A32, 0xFF8CE6A8),
-        MIDNIGHT("Preto OLED", 0xFF000000, 0xFF141418, 0xFF80D8FF);
+        MIDNIGHT("Preto OLED", 0xFF000000, 0xFF141418, 0xFF80D8FF),
+        HIGH_CONTRAST("Alto contraste", 0xFF000000, 0xFF000000, 0xFFFFE600);
 
         final String label;
         final int desk;
@@ -45,6 +47,8 @@ final class AndroidTheme {
             case NES -> new Palette(0xFF1F1E22, 0xFF3A3A42, 0xFF2C2C33, 0xFF494951, 0xFFF28C88, 0xFFF7F2F2, 0xFFC9C2C2);
             case NDS -> new Palette(0xFF171D28, 0xFF263144, 0xFF1E2636, 0xFF2C364A, 0xFF8CC8FF, 0xFFF0F6FF, 0xFFB7C9DF);
             case N64 -> new Palette(0xFF17211B, 0xFF26352B, 0xFF1E2A22, 0xFF2F3A32, 0xFF8CE6A8, 0xFFF0FBF3, 0xFFB6D2BF);
+            case GAMECUBE -> new Palette(0xFF17162B, 0xFF3C356E, 0xFF252147, 0xFF4B428A, 0xFF9C8CFF, 0xFFF6F5FF, 0xFFC9C5E6);
+            case N3DS -> new Palette(0xFF0D1622, 0xFF15324A, 0xFF132436, 0xFF1B4666, 0xFF46D6E8, 0xFFF2FAFF, 0xFFB6D2E0);
         };
     }
 
@@ -57,8 +61,21 @@ final class AndroidTheme {
         if (settings == null) return base;
         Preset preset = settings.option(keyFor(console), Preset.DEFAULT);
         if (preset == Preset.DEFAULT) return base;
+        if (preset == Preset.HIGH_CONTRAST) {
+            return new Palette(0xFF000000, 0xFF000000, 0xFF000000, 0xFFFFFFFF, 0xFFFFE600, 0xFFFFFFFF, 0xFFE6E6E6);
+        }
         return new Palette(preset.desk, preset.frame, blendDark(preset.frame, preset.desk),
                 preset.frame, preset.accent, base.ink(), base.muted());
+    }
+
+    static VisualGeneration.Style styleFor(ConsoleType console, AndroidSettings settings) {
+        if (settings != null && !settings.flag("visual.evolution", true)) {
+            return VisualGeneration.FLAT_RETRO;
+        }
+        if (settings != null && settings.option(keyFor(console), Preset.DEFAULT) == Preset.HIGH_CONTRAST) {
+            return VisualGeneration.HIGH_CONTRAST;
+        }
+        return VisualGeneration.forConsole(console);
     }
 
     private static int blendDark(int a, int b) {

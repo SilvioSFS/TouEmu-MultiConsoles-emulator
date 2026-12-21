@@ -1,3 +1,4 @@
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/AppInfo.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/Audio.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/BlankVideo.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/BootRom.java
@@ -6,14 +7,17 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/Cpu.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/ExperimentalAudio.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/ExperimentalConsole.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/GraphicsQuality.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/Input.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/InputState.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/LinkedConsole.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/Memory.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/MgbaConsole.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/NativeLibrary.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/PixelScaler.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/RomImage.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/RomLoader.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/SaveStorage.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/StateCodec.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/Video.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/src/main/java/org/example/touemu/core/VisualGeneration.java

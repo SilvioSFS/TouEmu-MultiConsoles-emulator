@@ -1,0 +1,31 @@
+{
+  "name": "Alto contraste",
+  "colors": {
+    "desk": "#000000",
+    "shell": "#000000",
+    "edge": "#FFFFFF",
+    "panel": "#000000",
+    "accent": "#FFE600",
+    "ink": "#FFFFFF",
+    "muted": "#E6E6E6",
+    "line": "#FFFFFF",
+    "selection": "#FFE600",
+    "warning": "#FFE600",
+    "frame": "#000000",
+    "frame_light": "#FFFFFF",
+    "frame_accent": "#FFE600",
+    "recess": "#000000",
+    "welcome": "#000000",
+    "button_edge": "#FFFFFF"
+  },
+  "visual": {
+    "generation": 1,
+    "pixelation": 1.0,
+    "depth": 0.0,
+    "bevel": 0.0,
+    "shadow": 0.0,
+    "gloss": 0.0,
+    "fontStyle": "VECTOR",
+    "animation": 0.0
+  }
+}

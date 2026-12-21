@@ -1,0 +1,415 @@
+package org.example.touemu.n3ds;
+
+import org.example.touemu.core.StateCodec;
+
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Clean-room Nintendo 3DS virtual (ARM11 userland) and physical (ARM9) memory manager
+ * per public 3dbrew memory map specifications. Uses lazy 4 KiB page allocation to avoid
+ * up-front 256 MiB heap pressure on desktop and Android.
+ */
+public final class N3dsMemory {
+    public static final int PAGE_SHIFT = 12;
+    public static final int PAGE_SIZE = 1 << PAGE_SHIFT;
+    public static final int PAGE_MASK = PAGE_SIZE - 1;
+
+    // Standard 3DS ARM11 userland addresses (3dbrew Memory Layout)
+    public static final int CODE_BASE = 0x0010_0000;
+    public static final int HEAP_BASE = 0x0800_0000;
+    public static final int STACK_TOP = 0x1000_0000;
+    public static final int SHARED_MEM_BASE = 0x1000_0000;
+    public static final int HID_SHARED_MEM = 0x1000_0000;
+    public static final int GSP_SHARED_MEM = 0x1000_2000;
+    public static final int LINEAR_BASE = 0x1400_0000;
+    public static final int TLS_BASE = 0x1E80_0000;
+    public static final int TLS_STRIDE = 0x200;
+    public static final int CONFIG_MEM = 0x1FF8_0000;
+    public static final int SHARED_PAGE = 0x1FF8_1000;
+
+    // ARM9 physical regions
+    public static final int ARM9_ITCM_BASE = 0x01FF_8000;
+    public static final int ARM9_RAM_BASE = 0x0800_0000;
+    public static final int ARM9_IO_BASE = 0x1000_0000;
+    public static final int ARM9_DTCM_BASE = 0xFFF0_0000;
+    public static final int ARM9_BOOT9_BASE = 0xFFFF_0000;
+
+    private static final VarHandle LE_SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle LE_INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+
+    // ARM11 sparse 4 KiB pages (key = address >>> 12)
+    private final Map<Integer, byte[]> arm11Pages = new HashMap<>(256);
+    private int lastPageKey = -1;
+    private byte[] lastPageData;
+
+    // ARM9 dedicated regions
+    private final byte[] arm9Ram = new byte[1024 * 1024]; // 1 MiB ARM9 internal RAM
+    private final byte[] arm9Itcm = new byte[32 * 1024];
+    private final byte[] arm9Dtcm = new byte[16 * 1024];
+    private final byte[] arm9Boot9 = new byte[64 * 1024];
+    private boolean hasBoot9;
+
+    // PXI mailbox FIFOs between ARM11 and ARM9
+    private final int[] pxi11To9 = new int[16];
+    private int pxi11Head, pxi11Tail, pxi11Count;
+    private final int[] pxi9To11 = new int[16];
+    private int pxi9Head, pxi9Tail, pxi9Count;
+    private int pxiSync11To9;
+    private int pxiSync9To11;
+
+    public N3dsMemory() {
+        reset();
+    }
+
+    public void reset() {
+        arm11Pages.clear();
+        lastPageKey = -1;
+        lastPageData = null;
+        Arrays.fill(arm9Ram, (byte) 0);
+        Arrays.fill(arm9Itcm, (byte) 0);
+        Arrays.fill(arm9Dtcm, (byte) 0);
+        pxi11Head = pxi11Tail = pxi11Count = 0;
+        pxi9Head = pxi9Tail = pxi9Count = 0;
+        pxiSync11To9 = 0;
+        pxiSync9To11 = 0;
+        initSystemPages();
+    }
+
+    public void loadBoot9(byte[] boot9) {
+        Arrays.fill(arm9Boot9, (byte) 0);
+        if (boot9 == null) {
+            hasBoot9 = false;
+            return;
+        }
+        if (boot9.length == N3dsFirmware.BOOTROM_FULL_BYTES) {
+            System.arraycopy(boot9, 0, arm9Boot9, 0, boot9.length);
+            hasBoot9 = true;
+        } else if (boot9.length == N3dsFirmware.BOOTROM_PROT_BYTES) {
+            System.arraycopy(boot9, 0, arm9Boot9, 0x8000, boot9.length);
+            hasBoot9 = true;
+        }
+    }
+
+    public boolean hasBoot9() { return hasBoot9; }
+
+    private void initSystemPages() {
+        // ConfigMem (0x1FF80000): Kernel version 2.50, app mem 64 MiB, O3DS retail
+        write32(CONFIG_MEM + 0x00, 0x0232_0000); // Kernel version
+        write32(CONFIG_MEM + 0x30, 0x0400_0000); // AppMemSize = 64 MiB
+        write32(CONFIG_MEM + 0x40, 0x0400_0000); // AppMemAlloc = 64 MiB
+        write8(CONFIG_MEM + 0x14, 1);            // UnitInfo: retail
+        // SharedPage (0x1FF81000): 3D slider = 0.0f, battery = 100%, Wi-Fi = 0
+        write32(SHARED_PAGE + 0x00, 0);
+        write8(SHARED_PAGE + 0x83, 0x05);        // Battery level 5/5 + adapter
+        // Allocate initial main thread stack (64 KiB below STACK_TOP) & TLS page
+        mapRange(STACK_TOP - 0x10000, 0x10000);
+        mapRange(TLS_BASE, PAGE_SIZE);
+        mapRange(HID_SHARED_MEM, 0x2000);
+        mapRange(GSP_SHARED_MEM, 0x2000);
+    }
+
+    public void mapRange(int startAddress, int sizeBytes) {
+        int startPage = startAddress >>> PAGE_SHIFT;
+        int endPage = (startAddress + Math.max(1, sizeBytes) - 1) >>> PAGE_SHIFT;
+        for (int p = startPage; p <= endPage; p++) {
+            arm11Pages.computeIfAbsent(p, k -> new byte[PAGE_SIZE]);
+        }
+    }
+
+    public void unmapRange(int startAddress, int sizeBytes) {
+        int startPage = startAddress >>> PAGE_SHIFT;
+        int endPage = (startAddress + Math.max(1, sizeBytes) - 1) >>> PAGE_SHIFT;
+        for (int p = startPage; p <= endPage; p++) {
+            arm11Pages.remove(p);
+            if (p == lastPageKey) {
+                lastPageKey = -1;
+                lastPageData = null;
+            }
+        }
+    }
+
+    public boolean isMapped(int address) {
+        return arm11Pages.containsKey(address >>> PAGE_SHIFT);
+    }
+
+    public int mappedPageCount() {
+        return arm11Pages.size();
+    }
+
+    void saveState(StateCodec.Writer w) {
+        // Save all non-zero ARM11 4 KiB pages deterministically sorted by page index
+        int[] keys = arm11Pages.keySet().stream().mapToInt(Integer::intValue).sorted().toArray();
+        w.writeInt(keys.length);
+        for (int key : keys) {
+            w.writeInt(key);
+            w.writeBytes(arm11Pages.get(key));
+        }
+        w.writeSparseBytes(arm9Ram);
+        w.writeSparseBytes(arm9Itcm);
+        w.writeSparseBytes(arm9Dtcm);
+        w.writeInts(pxi11To9);
+        w.writeInt(pxi11Head); w.writeInt(pxi11Tail); w.writeInt(pxi11Count);
+        w.writeInts(pxi9To11);
+        w.writeInt(pxi9Head); w.writeInt(pxi9Tail); w.writeInt(pxi9Count);
+        w.writeInt(pxiSync11To9);
+        w.writeInt(pxiSync9To11);
+    }
+
+    void loadState(StateCodec.Reader rd) {
+        arm11Pages.clear();
+        lastPageKey = -1;
+        lastPageData = null;
+        int pageCount = rd.readInt();
+        if (pageCount < 0 || pageCount > 65536) throw new IllegalArgumentException("Estado 3DS inválido.");
+        for (int i = 0; i < pageCount; i++) {
+            int key = rd.readInt();
+            byte[] page = new byte[PAGE_SIZE];
+            rd.readBytes(page);
+            arm11Pages.put(key, page);
+        }
+        rd.readSparseBytes(arm9Ram);
+        rd.readSparseBytes(arm9Itcm);
+        rd.readSparseBytes(arm9Dtcm);
+        rd.readInts(pxi11To9);
+        pxi11Head = rd.readInt(); pxi11Tail = rd.readInt(); pxi11Count = rd.readInt();
+        rd.readInts(pxi9To11);
+        pxi9Head = rd.readInt(); pxi9Tail = rd.readInt(); pxi9Count = rd.readInt();
+        pxiSync11To9 = rd.readInt();
+        pxiSync9To11 = rd.readInt();
+    }
+
+    public void writeBytes(int address, byte[] src, int srcOff, int length) {
+        int pos = 0;
+        while (pos < length) {
+            int addr = address + pos;
+            byte[] page = getOrAllocPage(addr >>> PAGE_SHIFT);
+            int off = addr & PAGE_MASK;
+            int chunk = Math.min(length - pos, PAGE_SIZE - off);
+            System.arraycopy(src, srcOff + pos, page, off, chunk);
+            pos += chunk;
+        }
+    }
+
+    public void readBytes(int address, byte[] dst, int dstOff, int length) {
+        int pos = 0;
+        while (pos < length) {
+            int addr = address + pos;
+            byte[] page = getPage(addr >>> PAGE_SHIFT);
+            int off = addr & PAGE_MASK;
+            int chunk = Math.min(length - pos, PAGE_SIZE - off);
+            if (page != null) {
+                System.arraycopy(page, off, dst, dstOff + pos, chunk);
+            } else {
+                Arrays.fill(dst, dstOff + pos, dstOff + pos + chunk, (byte) 0);
+            }
+            pos += chunk;
+        }
+    }
+
+    public void zeroRange(int address, int length) {
+        int pos = 0;
+        while (pos < length) {
+            int addr = address + pos;
+            byte[] page = getOrAllocPage(addr >>> PAGE_SHIFT);
+            int off = addr & PAGE_MASK;
+            int chunk = Math.min(length - pos, PAGE_SIZE - off);
+            Arrays.fill(page, off, off + chunk, (byte) 0);
+            pos += chunk;
+        }
+    }
+
+    // ---- ARM11 accessors ----
+
+    public int read8(int address) {
+        byte[] page = getPage(address >>> PAGE_SHIFT);
+        return page == null ? 0 : (page[address & PAGE_MASK] & 0xFF);
+    }
+
+    public int read16(int address) {
+        int off = address & PAGE_MASK;
+        if (off <= PAGE_SIZE - 2) {
+            byte[] page = getPage(address >>> PAGE_SHIFT);
+            return page == null ? 0 : ((short) LE_SHORT.get(page, off) & 0xFFFF);
+        }
+        return read8(address) | (read8(address + 1) << 8);
+    }
+
+    public int read32(int address) {
+        int off = address & PAGE_MASK;
+        if (off <= PAGE_SIZE - 4) {
+            byte[] page = getPage(address >>> PAGE_SHIFT);
+            return page == null ? 0 : (int) LE_INT.get(page, off);
+        }
+        return read8(address) | (read8(address + 1) << 8)
+                | (read8(address + 2) << 16) | (read8(address + 3) << 24);
+    }
+
+    public long read64(int address) {
+        long lo = Integer.toUnsignedLong(read32(address));
+        long hi = Integer.toUnsignedLong(read32(address + 4));
+        return lo | (hi << 32);
+    }
+
+    public void write8(int address, int value) {
+        byte[] page = getOrAllocPage(address >>> PAGE_SHIFT);
+        page[address & PAGE_MASK] = (byte) value;
+    }
+
+    public void write16(int address, int value) {
+        int off = address & PAGE_MASK;
+        if (off <= PAGE_SIZE - 2) {
+            byte[] page = getOrAllocPage(address >>> PAGE_SHIFT);
+            LE_SHORT.set(page, off, (short) value);
+            return;
+        }
+        write8(address, value);
+        write8(address + 1, value >>> 8);
+    }
+
+    public void write32(int address, int value) {
+        int off = address & PAGE_MASK;
+        if (off <= PAGE_SIZE - 4) {
+            byte[] page = getOrAllocPage(address >>> PAGE_SHIFT);
+            LE_INT.set(page, off, value);
+            return;
+        }
+        write8(address, value);
+        write8(address + 1, value >>> 8);
+        write8(address + 2, value >>> 16);
+        write8(address + 3, value >>> 24);
+    }
+
+    public void write64(int address, long value) {
+        write32(address, (int) value);
+        write32(address + 4, (int) (value >>> 32));
+    }
+
+    private byte[] getPage(int key) {
+        if (key == lastPageKey) return lastPageData;
+        byte[] p = arm11Pages.get(key);
+        if (p != null) {
+            lastPageKey = key;
+            lastPageData = p;
+        }
+        return p;
+    }
+
+    private byte[] getOrAllocPage(int key) {
+        if (key == lastPageKey && lastPageData != null) return lastPageData;
+        byte[] p = arm11Pages.computeIfAbsent(key, k -> new byte[PAGE_SIZE]);
+        lastPageKey = key;
+        lastPageData = p;
+        return p;
+    }
+
+    // ---- ARM9 physical bus + PXI mailbox ----
+
+    public void pxiSendFromArm11(int word) {
+        if (pxi11Count < pxi11To9.length) {
+            pxi11To9[pxi11Tail] = word;
+            pxi11Tail = (pxi11Tail + 1) & 15;
+            pxi11Count++;
+        }
+    }
+
+    public int pxiRecvByArm11() {
+        if (pxi9Count == 0) return 0;
+        int w = pxi9To11[pxi9Head];
+        pxi9Head = (pxi9Head + 1) & 15;
+        pxi9Count--;
+        return w;
+    }
+
+    public int pxiArm11RecvCount() { return pxi9Count; }
+    public int pxiArm9RecvCount() { return pxi11Count; }
+
+    public int arm9Read8(int addr) {
+        int word = arm9Read32(addr & ~3);
+        return (word >>> ((addr & 3) * 8)) & 0xFF;
+    }
+
+    public int arm9Read16(int addr) {
+        int word = arm9Read32(addr & ~3);
+        return (word >>> ((addr & 2) * 8)) & 0xFFFF;
+    }
+
+    public int arm9Read32(int addr) {
+        int a = addr & ~3;
+        if (a >= ARM9_RAM_BASE && a < ARM9_RAM_BASE + arm9Ram.length) {
+            return (int) LE_INT.get(arm9Ram, a - ARM9_RAM_BASE);
+        }
+        if (a >= ARM9_ITCM_BASE && a < ARM9_ITCM_BASE + arm9Itcm.length) {
+            return (int) LE_INT.get(arm9Itcm, a - ARM9_ITCM_BASE);
+        }
+        if (a >= ARM9_DTCM_BASE && a < ARM9_DTCM_BASE + arm9Dtcm.length) {
+            return (int) LE_INT.get(arm9Dtcm, a - ARM9_DTCM_BASE);
+        }
+        if ((a & 0xFFFF_0000) == ARM9_BOOT9_BASE) {
+            return (int) LE_INT.get(arm9Boot9, a & 0xFFFF);
+        }
+        if (a == 0x1000_8000) { // PXI_SYNC (ARM9 side)
+            return (pxiSync11To9 & 0xFF) | ((pxiSync9To11 & 0xFF) << 8);
+        }
+        if (a == 0x1000_8004) { // PXI_CNT (ARM9 side)
+            int status = 0;
+            if (pxi9Count == 0) status |= 1;
+            if (pxi9Count == 16) status |= 2;
+            if (pxi11Count == 0) status |= 0x100;
+            if (pxi11Count == 16) status |= 0x200;
+            return status;
+        }
+        if (a == 0x1000_800C) { // PXI_RECV (ARM9 reads word from ARM11)
+            if (pxi11Count == 0) return 0;
+            int w = pxi11To9[pxi11Head];
+            pxi11Head = (pxi11Head + 1) & 15;
+            pxi11Count--;
+            return w;
+        }
+        return 0;
+    }
+
+    public void arm9Write8(int addr, int value) {
+        if (addr >= ARM9_RAM_BASE && addr < ARM9_RAM_BASE + arm9Ram.length) {
+            arm9Ram[addr - ARM9_RAM_BASE] = (byte) value;
+        } else if (addr >= ARM9_ITCM_BASE && addr < ARM9_ITCM_BASE + arm9Itcm.length) {
+            arm9Itcm[addr - ARM9_ITCM_BASE] = (byte) value;
+        } else if (addr >= ARM9_DTCM_BASE && addr < ARM9_DTCM_BASE + arm9Dtcm.length) {
+            arm9Dtcm[addr - ARM9_DTCM_BASE] = (byte) value;
+        }
+    }
+
+    public void arm9Write16(int addr, int value) {
+        int a = addr & ~1;
+        if (a >= ARM9_RAM_BASE && a < ARM9_RAM_BASE + arm9Ram.length) {
+            LE_SHORT.set(arm9Ram, a - ARM9_RAM_BASE, (short) value);
+        } else if (a >= ARM9_ITCM_BASE && a < ARM9_ITCM_BASE + arm9Itcm.length) {
+            LE_SHORT.set(arm9Itcm, a - ARM9_ITCM_BASE, (short) value);
+        } else if (a >= ARM9_DTCM_BASE && a < ARM9_DTCM_BASE + arm9Dtcm.length) {
+            LE_SHORT.set(arm9Dtcm, a - ARM9_DTCM_BASE, (short) value);
+        }
+    }
+
+    public void arm9Write32(int addr, int value) {
+        int a = addr & ~3;
+        if (a >= ARM9_RAM_BASE && a < ARM9_RAM_BASE + arm9Ram.length) {
+            LE_INT.set(arm9Ram, a - ARM9_RAM_BASE, value);
+        } else if (a >= ARM9_ITCM_BASE && a < ARM9_ITCM_BASE + arm9Itcm.length) {
+            LE_INT.set(arm9Itcm, a - ARM9_ITCM_BASE, value);
+        } else if (a >= ARM9_DTCM_BASE && a < ARM9_DTCM_BASE + arm9Dtcm.length) {
+            LE_INT.set(arm9Dtcm, a - ARM9_DTCM_BASE, value);
+        } else if (a == 0x1000_8000) {
+            pxiSync9To11 = (value >>> 8) & 0xFF;
+        } else if (a == 0x1000_8008) { // PXI_SEND (ARM9 sends word to ARM11)
+            if (pxi9Count < pxi9To11.length) {
+                pxi9To11[pxi9Tail] = value;
+                pxi9Tail = (pxi9Tail + 1) & 15;
+                pxi9Count++;
+            }
+        }
+    }
+}

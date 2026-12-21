@@ -1,6 +1,7 @@
 package org.example.touemu.ui;
 
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.VisualGeneration;
 
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
@@ -25,7 +26,11 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Font;
 import java.awt.FontFormatException;
+import java.awt.GradientPaint;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Insets;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.util.EnumMap;
@@ -59,27 +64,77 @@ final class RetroTheme {
     }
 
     private static final Font PIXEL = loadFont();
+    private static final Font GEOMETRIC = new Font(Font.SANS_SERIF, Font.BOLD, 16);
+    private static final Font VECTOR = new Font(Font.SANS_SERIF, Font.PLAIN, 16);
     private static final BufferedImage LOGO = loadImage("art/touemu-logo.png");
     private static final BufferedImage ICON = loadImage("art/touemu-icon.png");
-    static final RetroTheme DEFAULT = new RetroTheme(null, Map.of(), null, null, null);
+    static final RetroTheme DEFAULT = new RetroTheme(null, Map.of(), null, null, null, null, true);
 
     private final EnumMap<Role, Color> colors = new EnumMap<>(Role.class);
     private final Font typeface;
+    private final boolean customFont;
     private final BufferedImage logo;
     private final BufferedImage icon;
+    private final VisualGeneration.Style visual;
+    private final boolean evolutionEnabled;
 
     RetroTheme(ConsoleType console, Map<Role, Color> overrides, Font typeface, BufferedImage logo, BufferedImage icon) {
+        this(console, overrides, typeface, logo, icon, null, true);
+    }
+
+    RetroTheme(ConsoleType console, Map<Role, Color> overrides, Font typeface, BufferedImage logo, BufferedImage icon,
+               VisualGeneration.Style visual, boolean evolutionEnabled) {
         if (console != null) {
             switch (console) {
                 case GBA -> setFrame(0x50436E, 0x736493, 0xC5A7FF);
                 case GBC -> setFrame(0x344D4B, 0x5D7771, 0xB5E2AF);
                 case NES -> setFrame(0x494951, 0x73737D, 0xF28C88);
+                case NDS -> setFrame(0xD8E0E8, 0xF2F6FA, 0x1D97C2);
+                case N64 -> setFrame(0x484D55, 0x747C85, 0x39D592);
+                case GAMECUBE -> setFrame(0x4B428A, 0x7D73C4, 0x9C8CFF);
+                case N3DS -> setFrame(0x1B4666, 0x4FB7D4, 0x46D6E8);
             }
         }
         colors.putAll(overrides);
+        this.customFont = typeface != null;
         this.typeface = typeface == null ? PIXEL : typeface;
         this.logo = logo == null ? LOGO : logo;
         this.icon = icon == null ? ICON : icon;
+        this.evolutionEnabled = evolutionEnabled;
+        this.visual = evolutionEnabled
+                ? (visual != null ? visual : VisualGeneration.forConsole(console))
+                : VisualGeneration.FLAT_RETRO;
+    }
+
+    VisualGeneration.Style visual() {
+        return visual;
+    }
+
+    boolean evolutionEnabled() {
+        return evolutionEnabled;
+    }
+
+    static RetroTheme interpolate(RetroTheme from, RetroTheme to, float t) {
+        if (from == null || t >= 1f) return to;
+        if (to == null || t <= 0f) return from;
+        float e = t < 0.5f ? 4f * t * t * t : 1f - (float) Math.pow(-2f * t + 2f, 3) * 0.5f;
+        EnumMap<Role, Color> blended = new EnumMap<>(Role.class);
+        for (Role role : Role.values()) {
+            blended.put(role, blendColor(from.color(role), to.color(role), e));
+        }
+        VisualGeneration.Style style = VisualGeneration.interpolate(from.visual, to.visual, t);
+        RetroTheme pick = e < 0.5f ? from : to;
+        return new RetroTheme(null, blended, pick.customFont ? pick.typeface : null,
+                pick.logo, pick.icon, style, to.evolutionEnabled);
+    }
+
+    static Color blendColor(Color a, Color b, float t) {
+        int r = Math.round(a.getRed() + (b.getRed() - a.getRed()) * t);
+        int g = Math.round(a.getGreen() + (b.getGreen() - a.getGreen()) * t);
+        int bl = Math.round(a.getBlue() + (b.getBlue() - a.getBlue()) * t);
+        return new Color(Math.max(0, Math.min(255, r)),
+                Math.max(0, Math.min(255, g)),
+                Math.max(0, Math.min(255, bl)));
     }
 
     private void setFrame(int face, int light, int accent) {
@@ -89,6 +144,10 @@ final class RetroTheme {
     }
 
     Font font(float size) {
+        if (!customFont && evolutionEnabled && visual.usesVectorFont()) {
+            Font base = visual.fontStyle() == VisualGeneration.FontStyle.GEOMETRIC ? GEOMETRIC : VECTOR;
+            return base.deriveFont(size);
+        }
         return typeface.deriveFont(size);
     }
 
@@ -113,13 +172,14 @@ final class RetroTheme {
         SwingUtilities.updateComponentTreeUI(menuBar);
         menuBar.setBackground(color(SHELL));
         menuBar.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 2, 0, color(EDGE)),
+                BorderFactory.createMatteBorder(evolutionEnabled && visual.gloss() > 0.35f ? 1 : 0, 0,
+                        evolutionEnabled && visual.shadow() > 0.4f ? 3 : 2, 0, color(EDGE)),
                 BorderFactory.createEmptyBorder(5, 10, 5, 10)));
         for (int i = 0; i < menuBar.getMenuCount(); i++) {
             JMenu menu = menuBar.getMenu(i);
             menu.setOpaque(true);
             menu.setBorderPainted(true);
-            menu.setBorder(beveledBorder(color(LINE), color(EDGE), 5, 12));
+            menu.setBorder(generationBorder(color(LINE), color(EDGE), 5, 12));
             stylePopup(menu);
         }
     }
@@ -188,15 +248,66 @@ final class RetroTheme {
         button.setFont(font(18));
         button.setBackground(color(ACCENT));
         button.setForeground(text(EDGE, ACCENT));
-        button.setBorder(beveledBorder(color(INK), color(BUTTON_EDGE), 7, 16));
+        button.setBorder(generationBorder(color(INK), color(BUTTON_EDGE), 7, 16));
     }
 
-    private static Border beveledBorder(Color light, Color dark, int vertical, int horizontal) {
-        return BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(1, 1, 2, 2, dark),
-                BorderFactory.createCompoundBorder(
-                        BorderFactory.createMatteBorder(1, 1, 0, 0, light),
-                        BorderFactory.createEmptyBorder(vertical, horizontal, vertical, horizontal)));
+    Border indicatorBorder(int vertical, int horizontal) {
+        return generationBorder(color(LINE), color(EDGE), vertical, horizontal);
+    }
+
+    private Border generationBorder(Color light, Color dark, int vertical, int horizontal) {
+        if (!evolutionEnabled || (visual.pixelation() >= 0.9f && visual.bevel() < 0.1f && visual.depth() < 0.1f)) {
+            return BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(dark, 2),
+                    BorderFactory.createEmptyBorder(vertical, horizontal, vertical, horizontal));
+        }
+        int radius = visual.cornerRadius(12);
+        if (radius <= 2) {
+            int bevelPx = visual.bevel() >= 0.6f ? 2 : 1;
+            return BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(1, 1, 1 + bevelPx, 1 + bevelPx, dark),
+                    BorderFactory.createCompoundBorder(
+                            BorderFactory.createMatteBorder(bevelPx, bevelPx, 0, 0, light),
+                            BorderFactory.createEmptyBorder(vertical, horizontal, vertical, horizontal)));
+        }
+        return new GenerationBorder(light, dark, radius, visual.gloss(), visual.shadow(), vertical, horizontal);
+    }
+
+    private record GenerationBorder(Color light, Color dark, int radius, float gloss, float shadow,
+                                    int vertical, int horizontal) implements Border {
+        @Override
+        public void paintBorder(Component c, Graphics g, int x, int y, int w, int h) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                if (shadow > 0.25f) {
+                    g2.setColor(new Color(0, 0, 0, Math.min(110, Math.round(shadow * 95))));
+                    g2.drawRoundRect(x + 1, y + 2, w - 3, h - 3, radius, radius);
+                }
+                if (gloss > 0.35f) {
+                    int alpha = Math.min(90, Math.round(gloss * 85));
+                    g2.setPaint(new GradientPaint(x, y, new Color(255, 255, 255, alpha),
+                            x, y + Math.max(4, h / 2), new Color(255, 255, 255, 0)));
+                    g2.fillRoundRect(x + 1, y + 1, w - 2, Math.max(2, h / 2), radius, radius);
+                }
+                g2.setColor(dark);
+                g2.drawRoundRect(x, y, w - 1, h - 1, radius, radius);
+                g2.setColor(new Color(light.getRed(), light.getGreen(), light.getBlue(), 150));
+                g2.drawRoundRect(x + 1, y + 1, w - 3, h - 3, Math.max(1, radius - 1), Math.max(1, radius - 1));
+            } finally {
+                g2.dispose();
+            }
+        }
+
+        @Override
+        public Insets getBorderInsets(Component c) {
+            return new Insets(vertical + 2, horizontal + 2, vertical + 2, horizontal + 2);
+        }
+
+        @Override
+        public boolean isBorderOpaque() {
+            return false;
+        }
     }
 
     private static void putColor(String key, Color color) {

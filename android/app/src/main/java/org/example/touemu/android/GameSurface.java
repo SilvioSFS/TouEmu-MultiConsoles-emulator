@@ -1,5 +1,10 @@
 package org.example.touemu.android;
 
+import org.example.touemu.core.AppInfo;
+import org.example.touemu.core.GraphicsQuality;
+import org.example.touemu.core.PixelScaler;
+import org.example.touemu.core.VisualGeneration;
+
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -69,7 +74,11 @@ final class GameSurface extends SurfaceView implements SurfaceHolder.Callback {
     private final Paint crtPaint = new Paint();
     private final Paint hudBgPaint = new Paint();
     private final Paint hudTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint welcomeTitlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint welcomeSloganPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint welcomeSubPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private volatile boolean ready;
+    private volatile boolean hasFrame;
     private volatile boolean horizontal;
     private volatile Preview.Viewport touchArea;
     private volatile Preview.Point stylus;
@@ -78,8 +87,14 @@ final class GameSurface extends SurfaceView implements SurfaceHolder.Callback {
     private volatile Aspect aspect = Aspect.NATIVE;
     private volatile boolean integerScale;
     private volatile boolean n64Widescreen;
+    private volatile GraphicsQuality.Settings quality;
+    private Bitmap scaledBitmap;
+    private int[] sourcePixels;
+    private int[] scaledPixels;
     private volatile int backgroundColor = 0xFF14121B;
     private volatile int accentColor = 0xFFCAB8FF;
+    private volatile VisualGeneration.Style visualStyle = VisualGeneration.Level.GBC_GBA.style();
+    private volatile boolean reduceMotion;
     private volatile String hudText = "";
     private int pointer = -1;
     private int crtX, crtY, crtW, crtH;
@@ -90,13 +105,27 @@ final class GameSurface extends SurfaceView implements SurfaceHolder.Callback {
         setKeepScreenOn(true);
         hudBgPaint.setColor(0xB814121B);
         hudTextPaint.setColor(0xFFCAB8FF);
-        hudTextPaint.setTextSize(context.getResources().getDisplayMetrics().density * 12f);
+        float density = context.getResources().getDisplayMetrics().density;
+        hudTextPaint.setTextSize(density * 12f);
+        welcomeTitlePaint.setColor(0xFFF3EEFF);
+        welcomeTitlePaint.setTextAlign(Paint.Align.CENTER);
+        welcomeTitlePaint.setTextSize(density * 28f);
+        welcomeSloganPaint.setColor(0xFFCAB8FF);
+        welcomeSloganPaint.setTextAlign(Paint.Align.CENTER);
+        welcomeSloganPaint.setTextSize(density * 15f);
+        welcomeSubPaint.setColor(0xFFB5AACD);
+        welcomeSubPaint.setTextAlign(Paint.Align.CENTER);
+        welcomeSubPaint.setTextSize(density * 13f);
     }
 
-    @Override public void surfaceCreated(SurfaceHolder holder) { ready = true; }
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        ready = true;
+        if (!hasFrame) drawWelcome();
+    }
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         horizontal = width > height;
         clearTouch();
+        if (!hasFrame) drawWelcome();
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         ready = false;
@@ -115,10 +144,46 @@ final class GameSurface extends SurfaceView implements SurfaceHolder.Callback {
         this.n64Widescreen = n64Widescreen;
     }
 
-    void setThemeColors(int deskColor, int accentColor) {
+    void setQuality(GraphicsQuality.Settings quality) {
+        this.quality = quality;
+    }
+
+    void setThemeColors(int deskColor, int accentColor, VisualGeneration.Style style, boolean reduceMotion) {
         this.backgroundColor = deskColor;
         this.accentColor = accentColor;
+        this.visualStyle = style == null ? VisualGeneration.FLAT_RETRO : style;
+        this.reduceMotion = reduceMotion;
         hudTextPaint.setColor(accentColor);
+        welcomeSloganPaint.setColor(accentColor);
+        if (ready && !hasFrame) drawWelcome();
+    }
+
+    void drawWelcome() {
+        if (!ready) return;
+        SurfaceHolder holder = getHolder();
+        Canvas canvas = holder.lockCanvas();
+        if (canvas == null) return;
+        try {
+            int cw = canvas.getWidth();
+            int ch = canvas.getHeight();
+            canvas.drawColor(backgroundColor);
+            VisualGeneration.Style v = visualStyle;
+            if (v.depth() >= 0.75f) {
+                int inset = Math.max(12, Math.min(cw, ch) / 16);
+                int shift = v.depth() >= 0.90f && !reduceMotion ? 10 : 5;
+                overlayPaint.setColor(Color.argb(36, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)));
+                canvas.drawRect(inset + shift, inset + shift, cw - inset + shift, ch - inset + shift, overlayPaint);
+                overlayPaint.setColor(Color.argb(24, 255, 255, 255));
+                canvas.drawRect(inset, inset, cw - inset, ch - inset, overlayPaint);
+            }
+            float cx = cw * 0.5f;
+            float cy = ch * 0.5f;
+            canvas.drawText(AppInfo.NAME, cx, cy - welcomeTitlePaint.getTextSize() * 0.7f, welcomeTitlePaint);
+            canvas.drawText(AppInfo.SLOGAN, cx, cy + welcomeSloganPaint.getTextSize() * 0.4f, welcomeSloganPaint);
+            canvas.drawText("GBA · GB/GBC · NES · DS · N64", cx, cy + welcomeSloganPaint.getTextSize() * 2.1f, welcomeSubPaint);
+        } finally {
+            holder.unlockCanvasAndPost(canvas);
+        }
     }
 
     void setHudText(String text) {
@@ -156,8 +221,32 @@ final class GameSurface extends SurfaceView implements SurfaceHolder.Callback {
         return true;
     }
 
+    private Bitmap applyPixelScaler(Bitmap srcBmp, int sw, int sh, GraphicsQuality.Settings q) {
+        int count = sw * sh;
+        if (sourcePixels == null || sourcePixels.length != count) sourcePixels = new int[count];
+        srcBmp.getPixels(sourcePixels, 0, sw, 0, 0, sw, sh);
+        GraphicsQuality.Upscaler2D up = q.upscaler2d();
+        int outW = up == GraphicsQuality.Upscaler2D.NONE ? sw : sw * 2;
+        int outH = up == GraphicsQuality.Upscaler2D.NONE ? sh : sh * 2;
+        int outCount = outW * outH;
+        if (scaledPixels == null || scaledPixels.length != outCount) scaledPixels = new int[outCount];
+        if (scaledBitmap == null || scaledBitmap.getWidth() != outW || scaledBitmap.getHeight() != outH) {
+            scaledBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        }
+        if (up == GraphicsQuality.Upscaler2D.SCALE2X) {
+            PixelScaler.scale2x(sourcePixels, sw, sh, scaledPixels);
+        } else if (up == GraphicsQuality.Upscaler2D.EDGE_SMOOTH) {
+            PixelScaler.edgeSmooth2x(sourcePixels, sw, sh, scaledPixels);
+        } else {
+            PixelScaler.antiAlias(sourcePixels, sw, sh, scaledPixels);
+        }
+        scaledBitmap.setPixels(scaledPixels, 0, outW, 0, 0, outW, outH);
+        return scaledBitmap;
+    }
+
     void drawFrame(Bitmap bitmap, Rect destination, boolean ds, boolean dsSingle, boolean dsInverted, boolean n64) {
         if (!ready) return;
+        hasFrame = true;
         SurfaceHolder holder = getHolder();
         Canvas canvas = holder.lockCanvas();
         if (canvas == null) return;
@@ -169,9 +258,28 @@ final class GameSurface extends SurfaceView implements SurfaceHolder.Callback {
             computeDestination(cw, ch, sw, sh, n64, destination);
             canvas.drawColor(backgroundColor);
 
-            Filter active = disableHeavyFilters ? Filter.PIXEL : filter;
-            bitmapPaint.setFilterBitmap(active == Filter.SMOOTH || active == Filter.CRT);
-            canvas.drawBitmap(bitmap, null, destination, bitmapPaint);
+            GraphicsQuality.Settings q = quality;
+            boolean enhanced = q != null && q.hasEnhancements();
+            Filter active;
+            boolean bilinear;
+            Bitmap toDraw = bitmap;
+            if (enhanced) {
+                active = disableHeavyFilters ? Filter.PIXEL : switch (q.overlay()) {
+                    case NONE -> Filter.PIXEL;
+                    case SCANLINES -> Filter.SCANLINES;
+                    case LCD -> Filter.LCD;
+                    case CRT -> Filter.CRT;
+                };
+                bilinear = q.bilinear() || active == Filter.CRT;
+                if (!disableHeavyFilters && (q.upscaler2d() != GraphicsQuality.Upscaler2D.NONE || q.antiAliasing3d())) {
+                    toDraw = applyPixelScaler(bitmap, sw, sh, q);
+                }
+            } else {
+                active = disableHeavyFilters ? Filter.PIXEL : filter;
+                bilinear = active == Filter.SMOOTH || active == Filter.CRT;
+            }
+            bitmapPaint.setFilterBitmap(bilinear);
+            canvas.drawBitmap(toDraw, null, destination, bitmapPaint);
             drawFilterOverlay(canvas, active, destination, sw, sh);
             drawHud(canvas);
 
@@ -197,7 +305,9 @@ final class GameSurface extends SurfaceView implements SurfaceHolder.Callback {
         }
         int w;
         int h;
-        if (integerScale && aspect == Aspect.NATIVE && !(n64 && n64Widescreen) && cw >= sw && ch >= sh) {
+        GraphicsQuality.Settings q = quality;
+        boolean useInteger = q != null && q.hasEnhancements() ? q.integerScale() : integerScale;
+        if (useInteger && aspect == Aspect.NATIVE && !(n64 && n64Widescreen) && cw >= sw && ch >= sh) {
             int factor = Math.max(1, Math.min(cw / sw, ch / sh));
             w = sw * factor;
             h = sh * factor;

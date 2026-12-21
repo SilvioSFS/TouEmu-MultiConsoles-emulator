@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.VisualGeneration;
 import org.example.touemu.ui.RetroTheme.Role;
 
 import javax.imageio.ImageIO;
@@ -46,24 +47,37 @@ final class ThemeFiles {
         private static final Assets BUILTIN = new Assets(null, null, null, null, null, null);
     }
 
-    record Theme(String name, Map<Role, Color> colors, Assets assets) {
+    record Theme(String name, Map<Role, Color> colors, Assets assets, VisualGeneration.Style visual) {
+        Theme(String name, Map<Role, Color> colors, Assets assets) {
+            this(name, colors, assets, null);
+        }
+
         Theme {
             colors = Map.copyOf(colors);
         }
 
         RetroTheme appearance(ConsoleType console) {
-            return new RetroTheme(console, colors, assets.font(), assets.logo(), assets.icon());
+            return appearance(console, true);
+        }
+
+        RetroTheme appearance(ConsoleType console, boolean evolutionEnabled) {
+            return new RetroTheme(console, colors, assets.font(), assets.logo(), assets.icon(), visual, evolutionEnabled);
         }
 
         Theme withColors(String editedName, Map<Role, Color> editedColors) throws IOException {
-            return new Theme(checkedName(editedName), editedColors, assets);
+            return new Theme(checkedName(editedName), editedColors, assets, visual);
+        }
+
+        Theme withColorsAndVisual(String editedName, Map<Role, Color> editedColors,
+                                  VisualGeneration.Style editedVisual) throws IOException {
+            return new Theme(checkedName(editedName), editedColors, assets, editedVisual);
         }
     }
 
     record Entry(String id, Theme theme) { }
 
-    static final Entry BUILTIN = new Entry("retro", new Theme("Retrô", Map.of(), Assets.BUILTIN));
-    private static final List<String> BUNDLED = List.of("nds", "n64");
+    static final Entry BUILTIN = new Entry("retro", new Theme("Retrô", Map.of(), Assets.BUILTIN, null));
+    private static final List<String> BUNDLED = List.of("high-contrast", "nds", "n64", "gamecube", "n3ds");
     private final Path directory;
 
     ThemeFiles(Path directory) {
@@ -92,6 +106,8 @@ final class ThemeFiles {
         String fallback = switch (console) {
             case NDS -> "nds";
             case N64 -> "n64";
+            case GAMECUBE -> "gamecube";
+            case N3DS -> "n3ds";
             default -> BUILTIN.id();
         };
         return settings.text(key(console), fallback);
@@ -169,6 +185,7 @@ final class ThemeFiles {
         requireObject(json.nextToken());
         String name = "";
         EnumMap<Role, Color> colors = new EnumMap<>(Role.class);
+        VisualGeneration.Style visual = null;
         byte[] fontTtf = null;
         byte[] logoPng = null;
         byte[] iconPng = null;
@@ -178,6 +195,7 @@ final class ThemeFiles {
             switch (key) {
                 case "name" -> name = readText(json);
                 case "colors" -> readColors(json, colors);
+                case "visual" -> visual = readVisual(json);
                 case "fontTtf" -> fontTtf = readAsset(json);
                 case "logoPng" -> logoPng = readAsset(json);
                 case "iconPng" -> iconPng = readAsset(json);
@@ -188,7 +206,7 @@ final class ThemeFiles {
             throw new IOException("O arquivo de tema contém JSON inválido.");
         }
         return new Theme(checkedName(name), colors, new Assets(fontTtf, logoPng, iconPng,
-                readFont(fontTtf), readPng(logoPng, 512), readPng(iconPng, 256)));
+                readFont(fontTtf), readPng(logoPng, 512), readPng(iconPng, 256)), visual);
     }
 
     private static void requireObject(JsonToken token) throws IOException {
@@ -230,6 +248,73 @@ final class ThemeFiles {
         if (!json.hasToken(JsonToken.END_OBJECT)) {
             throw new IOException("O arquivo de tema contém JSON inválido.");
         }
+    }
+
+    private static VisualGeneration.Style readVisual(JsonParser json) throws IOException {
+        requireObject(json.currentToken());
+        VisualGeneration.Style base = VisualGeneration.Level.GBC_GBA.style();
+        Integer generation = null;
+        Float pixelation = null, depth = null, bevel = null, shadow = null, gloss = null, animation = null;
+        VisualGeneration.FontStyle fontStyle = null;
+        while (json.nextToken() == JsonToken.FIELD_NAME) {
+            String key = json.currentName();
+            json.nextToken();
+            switch (key) {
+                case "generation" -> {
+                    VisualGeneration.Level level;
+                    if (json.hasToken(JsonToken.VALUE_NUMBER_INT)) {
+                        int g = json.getIntValue();
+                        if (g < 1 || g > 6) throw new IOException("Campo de tema inválido: generation");
+                        level = VisualGeneration.levelFor(g);
+                    } else if (json.hasToken(JsonToken.VALUE_STRING)) {
+                        level = VisualGeneration.parseLevel(json.getText());
+                        if (level == null) throw new IOException("Campo de tema inválido: generation");
+                    } else {
+                        throw new IOException("Campo de tema inválido: generation");
+                    }
+                    base = level.style();
+                    generation = level.generation();
+                }
+                case "pixelation" -> pixelation = readUnitFloat(json, key);
+                case "depth" -> depth = readUnitFloat(json, key);
+                case "bevel" -> bevel = readUnitFloat(json, key);
+                case "shadow" -> shadow = readUnitFloat(json, key);
+                case "gloss" -> gloss = readUnitFloat(json, key);
+                case "animation" -> animation = readUnitFloat(json, key);
+                case "fontStyle" -> {
+                    try {
+                        fontStyle = VisualGeneration.FontStyle.valueOf(readText(json).trim().toUpperCase(Locale.ROOT));
+                    } catch (IllegalArgumentException e) {
+                        throw new IOException("Campo de tema inválido: fontStyle");
+                    }
+                }
+                default -> throw new IOException("Campo de tema desconhecido: visual." + key);
+            }
+        }
+        if (!json.hasToken(JsonToken.END_OBJECT)) {
+            throw new IOException("O arquivo de tema contém JSON inválido.");
+        }
+        return new VisualGeneration.Style(
+                generation != null ? generation : base.generation(),
+                pixelation != null ? pixelation : base.pixelation(),
+                depth != null ? depth : base.depth(),
+                bevel != null ? bevel : base.bevel(),
+                shadow != null ? shadow : base.shadow(),
+                gloss != null ? gloss : base.gloss(),
+                fontStyle != null ? fontStyle : base.fontStyle(),
+                animation != null ? animation : base.animation()
+        );
+    }
+
+    private static float readUnitFloat(JsonParser json, String key) throws IOException {
+        if (!json.hasToken(JsonToken.VALUE_NUMBER_FLOAT) && !json.hasToken(JsonToken.VALUE_NUMBER_INT)) {
+            throw new IOException("Campo de tema inválido: " + key);
+        }
+        float val = json.getFloatValue();
+        if (Float.isNaN(val) || val < 0f || val > 1f) {
+            throw new IOException("Campo de tema inválido: " + key);
+        }
+        return val;
     }
 
     private static byte[] readAsset(JsonParser json) throws IOException {
@@ -283,6 +368,19 @@ final class ThemeFiles {
                     }
                 }
                 json.writeEndObject();
+                if (theme.visual() != null) {
+                    VisualGeneration.Style v = theme.visual();
+                    json.writeObjectFieldStart("visual");
+                    json.writeNumberField("generation", v.generation());
+                    json.writeNumberField("pixelation", Math.round(v.pixelation() * 100f) / 100.0);
+                    json.writeNumberField("depth", Math.round(v.depth() * 100f) / 100.0);
+                    json.writeNumberField("bevel", Math.round(v.bevel() * 100f) / 100.0);
+                    json.writeNumberField("shadow", Math.round(v.shadow() * 100f) / 100.0);
+                    json.writeNumberField("gloss", Math.round(v.gloss() * 100f) / 100.0);
+                    json.writeStringField("fontStyle", v.fontStyle().name());
+                    json.writeNumberField("animation", Math.round(v.animation() * 100f) / 100.0);
+                    json.writeEndObject();
+                }
                 if (theme.assets().fontTtf() != null) {
                     json.writeBinaryField("fontTtf", theme.assets().fontTtf());
                 }

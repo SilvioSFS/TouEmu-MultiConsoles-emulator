@@ -1,5 +1,6 @@
 package org.example.touemu.ui;
 
+import org.example.touemu.core.AppInfo;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.RomImage;
 import org.example.touemu.core.RomLoader;
@@ -291,6 +292,29 @@ class DesktopFeaturesTest {
             result.append("APZLGITYEOXUKSVN".charAt(nibble));
         }
         return result.toString();
+    }
+
+    @Test
+    void welcomeScreenAndBrandingUseOfficialSloganWithoutChangingAppName() {
+        assertEquals("TouEmu", AppInfo.NAME);
+        assertEquals("TouEmu, o emulador da nostalgia", AppInfo.SLOGAN);
+        var panel = new DisplayPanel(() -> { });
+        panel.setSize(panel.getPreferredSize());
+        assertTrue(panel.getAccessibleContext().getAccessibleName().contains(AppInfo.SLOGAN));
+        var canvas = new java.awt.image.BufferedImage(panel.getWidth(), panel.getHeight(), java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        var g = canvas.createGraphics();
+        try {
+            panel.paintComponent(g);
+        } finally {
+            g.dispose();
+        }
+        try {
+            UiText.use("en");
+            assertEquals("Help", UiText.text("Ajuda"));
+            assertEquals("About TouEmu…", UiText.text("Sobre o TouEmu…"));
+        } finally {
+            UiText.use("pt");
+        }
     }
 
     private static int indexOf(byte[] bytes, String marker) {

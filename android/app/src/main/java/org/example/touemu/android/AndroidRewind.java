@@ -32,7 +32,7 @@ final class AndroidRewind {
 
     static int intervalFor(Console console) {
         ConsoleType type = console.type();
-        return type == ConsoleType.NDS || type == ConsoleType.N64 ? LARGE_FRAME_INTERVAL : FRAME_INTERVAL;
+        return type != null && type.experimental() ? LARGE_FRAME_INTERVAL : FRAME_INTERVAL;
     }
 
     int interval() {

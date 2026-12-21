@@ -1,6 +1,422 @@
 # Estado do projeto
 
-Atualizado em 20 de dezembro de 2026.
+Atualizado em 21 de dezembro de 2026.
+
+## Evolução para emulação real — Nintendo GameCube e Nintendo 3DS · experimental (primeiros quadros reais verificados em *Luigi's Mansion* e *Pokémon X*)
+
+Evoluímos os núcleos limpos (licença MIT, sem cópia de código de terceiros) de **Nintendo GameCube** (`gamecube/`) e **Nintendo 3DS** (`3ds/`) do boot parcial sem vídeo até os **primeiros quadros reais renderizados pelas GPUs Flipper e PICA200** nos dois jogos comerciais de teste locais (fora do Git), mantendo ambos marcados explicitamente como **experimentais** e com **Tela → Qualidade gráfica (Parte 2)** desativada até atingirem jogabilidade estável:
+
+- **Nintendo GameCube (`gamecube/`) — primeiro vídeo 3D real em 640×480 de *Luigi's Mansion*:**
+  - **Interrupções e temporização de hardware (`GekkoCpu`, `GameCubeMemory`, `GameCubeDsp`, `GameCubeAudio`, `GameCubeConsole`):** `DEC` sensível a nível (`dec < 0` com `MSR.EE`), `PI_INTSR` sensível a nível para `DSP`/`EXI`/`SI`/`DI`/`VI`/`PE`, posição vertical da `VI` em **meias-linhas** (`1..525` NTSC / `1..625` PAL) com detecção exata de cruzamento de `VI_DI0..DI3`, `PE_SR` (`PE_FINISH` e `PE_TOKEN`), protocolo de boot DSP IROM (`0x8071FEED`, `0x80F3`/`0x80F4` → `0xDCD10000`), **AI DMA contínuo** (recarregando endereço/blocos e disparando `AIDINT` fatiado durante o quadro para o driver de áudio MusyX avançar), `AI_SAMPLE_COUNTER` e dispositivo `EXI0` Device 1 (`IPL`/`RTC`/`SRAM`).
+  - **GPU Flipper e GX FIFO (`GameCubeMemory`, `FlipperGpu`, `GameCubeDvd`):** janela completa do **Write Gather Pipe** (`0xCC008000`, corrigindo escritas 64 bits `stfd`/`psq_st` que perdiam a segunda palavra), sincronização `PI_FIFO_WP`/`CP`, comandos `GX_CALL_DISPLAY_LIST (0x40)`, `GX_LOAD_INDX_A/B/C/D`, `GX_INVAL_VERTEX_CACHE`, `BP 0x45` (`PE_DONE`) e `BP 0x47/0x48` (`PE_TOKEN`), prefixo de índices de matriz `VCD` (`PNMTXIDX` + `TEX0..7MTXIDX`) + `RGBA6` + `TexCoord1..7`, remoção do deslocamento fixo de `+342,0` no viewport do Flipper, decodificadores de textura em blocos (`I4`, `IA4`, `IA8`, `CMPR`/DXT1) e correção de carregamento `BI2`/BSS em `GameCubeDvd`.
+  - **Resultado real verificado (*Luigi's Mansion (USA).nkit.iso*, externo ao Git):** renderiza a cena noturna completa da mansão em **640×480** (silhueta da mansão, janelas e entrada verdes iluminadas, céu azul-esverdeado em degradê, árvores, cerca, caminho de pedra e lápides — **62.089 pixels não pretos**, **471 DMAs de DVD**, **718 DMAs de ARAM**, **260 DMAs de áudio AI**, **1,63 MiB no GX FIFO**, **651 chamadas de desenho**, **1.302 triângulos** e **356 cópias EFB→XFB**) a **13,4 FPS** em benchmark headless (`30` aquecimento + `240` quadros).
+- **Nintendo 3DS (`3ds/`) — primeiro vídeo real com Vertex Shader PICA200 de *Pokémon X*:**
+  - **Carregador dinâmico `ldr:ro` (`N3dsCroLoader`, novo) e escalonamento cooperativo (`N3dsKernelHle`, `N3dsConsole`, `Arm11Cpu`):** implementação limpa de `ldr:ro` (`Initialize`/`LoadCRO`/`LoadCRO_New`/`UnloadCRO`) conforme especificação pública `CRO0` do 3dbrew (mapeamento, relocações internas ARM ELF com `symSeg` em `+0x05`, imports nomeados/indexados/anônimos e ligação reversa em `static.crs` via `StaticAnonymousSymbolTable`), **RomFS nível 3 em modo *streaming*** para jogos de 2+ GiB, instrução ARMv6K `UQSUB8`, threads cooperativas ARM11 (bloqueio real em `SVC 0x24`/`0x25` com timeout infinito e liberação *one-shot* em `apt:resume`), `dsp::DSP` (`RegisterInterruptEvents`, `ReadPipeIfPossible` com buffer estático em `TLS+0x184` e `ConvertProcessAddressFromDspDram` na Região 1) e `APT:GetSharedFont` (movido para `0x18800000` sem colidir com VRAM).
+  - **GPU PICA200 (`Pica200VertexShader` novo, `Pica200Gpu`, `N3dsKernelHle`):** interpretador de Vertex Shader PICA200 (`DVLE`: `ADD`, `DP3`, `DP4`, `DPH`, `EX2`, `LG2`, `MUL`, `SGE`, `SLT`, `FLR`, `MAX`, `MIN`, `RCP`, `RSQ`, `MOVA`, `MOV`, `MAD`, `MADI`, `CMP`, `CALL/C/U`, `IFU/IFC`, `LOOP`, `BREAK/C`, `JMPC/U`, `END` + uniformes `float24`/`float32`), pacotes de comando de **11 bits** (`& 0x7FF`), encadeamento `CMDBUF_JUMP0/1`, múltiplos buffers de vértice + atributos fixos + `VSH_NUM_ATTR (0x2B9)` + `SH_OUTMAP`, fila de interrupções GSP (`PSC0`/`PSC1`/`PDC0`/`PDC1`/`P3D`/`DMA`/`PPF`) e troca de framebuffers duplos no VBlank, correção de ordem dos parâmetros em `SetMemoryFill`, ordem de bytes **RGBA8** (`0xRRGGBBAA` LE) no framebuffer PICA200, TEV alfa separado e decodificadores Morton (`RGB5A1`, `RGBA4`, `LA8`, `L8`, `A8`, `LA4`, `L4`, `A4`).
+  - **Resultado real verificado (*Pokémon X (USA).3ds*, externo ao Git):** sobe **6 threads cooperativas ARM11**, carrega e reloca **4 módulos `.cro`** (executando código CRO em `0x006A6A2C`), processa **346 listas PICA200**, **1.323 chamadas de desenho**, **1.134 triângulos via VSH**, **131 MemoryFills** e **130 DisplayTransfers**, apresentando na tela inferior o fundo verde-azulado em degradê da tela de seleção de idioma (com limpeza RGBA8 correta na tela superior e no topo da inferior — **56.429 pixels não pretos**) a **31,1 FPS** em benchmark headless (`30` aquecimento + `150` quadros).
+
+**Verificação e itens parciais / não verificados:**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **169 testes** (0 falhas, 0 erros), incluindo os **6 novos testes** de [NextGenRealEmulationTest.java](../ui/src/test/java/org/example/touemu/ui/NextGenRealEmulationTest.java) cobrindo `DEC`/`PI` sensíveis a nível, `VI` em meias-linhas + `PE_TOKEN`/`PE_FINISH`, WGP 64 bits + `GX_CALL_DISPLAY_LIST` + `+342` viewport + `CMPR`, ARMv6K `UQSUB8` + threads/eventos cooperativos, `dsp::DSP` + `ldr:ro` (`CRO0` + ligação reversa em `static.crs`) e PICA200 VSH + fila GSP `SetMemoryFill`.
+  - Todas as 19 classes Android compilaram em `--release 17` contra os 8 JARs (`core`, `gba`, `gbc`, `nes`, `nds`, `n64`, `3ds`, `gamecube`) com **9/9** testes em `PreviewTest` aprovados.
+  - Auditoria do fat JAR `ui/target/ui-0.1.0-jar-with-dependencies.jar`: **0 arquivos** de `BIOS/`, chaves ou ROMs empacotados.
+  - Capturas reais headless verificadas visualmente (fora do repositório) em *Luigi's Mansion* (**13,4 FPS**) e *Pokémon X* (**31,1 FPS**), registradas em [DESEMPENHO.md](DESEMPENHO.md).
+- **Parcial / Não verificado:**
+  - **Jogabilidade comercial completa ainda em progresso (ambos continuam experimentais):**
+    - **GameCube (*Luigi's Mansion*):** já exibe cena 3D completa de abertura/título, porém ainda roda em interpretador Java puro (**13,4 FPS**, sem JIT/OpenGL) e com DSP HLE simplificado (áudio real de microcódigo AX/MusyX e progressão completa até gameplay interativo permanecem **parciais**).
+    - **Nintendo 3DS (*Pokémon X*):** já renderiza o gradiente da tela de seleção de idioma via PICA200 VSH, mas textos/botões completos da interface (que dependem de Geometry Shaders, texturas ETC1/ETC1A4 e passes adicionais de UI/fonte) e áudio DSP completo permanecem **parciais**.
+  - **Qualidade gráfica (Parte 2):** continua **desativada** por configuração para GameCube e 3DS até que ambos atinjam execução jogável estável.
+  - **Não verificado neste ambiente:** renderização OpenGL dedicada (`lwjgl-opengl` ausente no cache offline), janela GUI Swing interativa, controle Bluetooth físico (GameSir Nova Lite) nos dois consoles, Windows, instaladores `.deb`/`.exe` e APK em aparelho Android real.
+
+### Como validar a evolução para emulação real (GameCube e 3DS)
+
+1. Execute a suíte completa de testes e empacotamento:
+   `mvn -o -pl ui -am -Djava.awt.headless=true verify` (**169 testes**, 0 falhas).
+2. Abra o emulador desktop:
+   `java -Xmx2g -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Teste o **Nintendo GameCube** abrindo `Luigi's Mansion (USA).nkit.iso`:
+   - Aguarde alguns segundos de carregamento do disco (o jogo executa ~470 leituras de DVD e compila as listas GX); a cena 3D noturna da mansão em `640×480` deve aparecer na tela.
+4. Teste o **Nintendo 3DS** abrindo `Pokemon X (USA) (En,Ja,Fr,De,Es,It,Ko).3ds`:
+   - Após ~1–2 segundos de inicialização e carga dos módulos `.cro`, o vídeo muda da tela de diagnóstico para a renderização PICA200 (fundo verde-azulado em degradê na tela inferior).
+5. Confirme que **GBA, GBC, NES, DS e N64** continuam operando normalmente e que **Tela → Qualidade gráfica** continua desativada para GameCube e 3DS.
+
+**Commit sugerido:** `feat(gamecube,n3ds): evolui GameCube e 3DS para primeiros quadros reais em Luigi's Mansion e Pokemon X`
+
+## Parte 4 · Marco 6 — Paridade de funcionalidades de Nintendo 3DS e GameCube · experimental (verificado em testes automatizados)
+
+Concluímos o **Marco 6 (paridade arquitetural e funcional)** para **Nintendo 3DS** (`3ds/`) e **Nintendo GameCube** (`gamecube/`) no desktop e no Android, mantendo ambos marcados explicitamente como **experimentais** e **Qualidade gráfica (Parte 2)** desativada por configuração até atingirem execução comercial completa:
+
+- **Save states, 5 slots, estado automático e rebobinagem (`Rewind`):**
+  - **Nintendo 3DS (`N3dsConsole`, `Arm11Cpu`, `Arm9Cpu`, `N3dsMemory`, `N3dsKernelHle`, `Pica200Gpu`):** implementa `supportsSnapshots() == true`, `captureState()` e `restoreState(byte[])` com `StateCodec` esparso (magic `0x54334453` `"T3DS"` v1 + CRC32), salvando núcleos ARM11, ARM9, páginas alocadas da memória virtual/ARM9/PXI, estado HLE, registradores PICA200, `SaveData` e framebuffer 400×480.
+  - **Nintendo GameCube (`GameCubeConsole`, `GekkoCpu`, `GameCubeMemory`, `GameCubeDsp`):** implementa `supportsSnapshots() == true`, `captureState()` e `restoreState(byte[])` com `StateCodec` esparso (magic `0x54474353` `"TGCS"` v1 + CRC32), salvando CPU Gekko (GPR/FPR/Paired Singles/SPR/BAT/GQR), MEM1 esparsa, Locked L1 Cache, MMIO (`VI`/`PI`/`SI`/`EXI`), DSP/ARAM esparsa, MemCard 512 KiB e framebuffer 640×480.
+  - **`GameFiles` e `AndroidStateStore`:** limite máximo de snapshot ampliado para **64 MiB** para acomodar jogos maiores de GameCube/3DS sem erros, integrando automaticamente os 5 slots com miniatura, **F5/F7**, `auto.state` e **F9 (Rewind)** com intervalo adaptativo (`LARGE_FRAME_INTERVAL = 12`).
+- **Trapaças (`ExperimentalCheats`, `AndroidCheats`, `AndroidDialogs`):**
+  - **GameCube:** escritas RAM Gecko / Action Replay big-endian em MEM1 (`00` 8 bits, `02` 16 bits, `04` 32 bits — ex.: `04010108 CAFEBABE`).
+  - **Nintendo 3DS:** escritas RAM Gateway / AR little-endian em 28 bits (`2` 8 bits, `1` 16 bits, `0` 32 bits — ex.: `08000108 12345678`).
+- **Perfis de controle (incluindo Bluetooth), teclado e Android (`InputBindings`, `InputController`, `AndroidGamepadRegistry`, `GameSession`):**
+  - Perfis padrão de teclado e gamepad padronizado SDL3/Bluetooth para **3DS** (X, Y, ZL, C-stick) e **GameCube** (4 jogadores, X, Y, Z, L/R, analógico principal, C-stick), além de encaminhamento de analógicos no modo Netplay do GameCube (`InputController`).
+  - No Android, `AndroidGamepadRegistry` libera `X`/`Y` para 3DS e GameCube, `Z` para GameCube, atualiza o assistente **Mapear controle** (`wizardSteps`), e `GameSession` entrega toque/Circle Pad ao 3DS e 4 portas/analógicos ao GameCube.
+- **Multiplayer local e Netplay TCP experimental (`NetplayConsole`, `EmulatorWindow`, `AndroidNetplay`):**
+  - **GameCube:** multiplayer local em até 4 portas Joybus (`port(1)..port(4)`) e **Netplay experimental TCP de 2 jogadores** no protocolo `TOUN` rev 2 (trocando botões e analógico principal codificado no eixo `-80..+80`, com fingerprint visual + MemCard + portas conectadas).
+  - **Nintendo 3DS:** comunicação local sem fio/multiplayer em rede permanece **pendente / não verificado** (o 3DS não possui 2º controle local no mesmo aparelho; exige emulação de UDS/NWM).
+- **Biblioteca, `.zip`, temas por console e instaladores (`.deb`, `.exe`, APK):**
+  - Leitura direta e por `.zip` validada para `.3dsx`/`.3ds`/`.dol`/`.iso` na biblioteca; temas **GameCube · Índigo** (geração 4) e **3DS · Aqua** (geração 6) integrados; `ui/pom.xml`, `android/app/build.gradle` e `.github/workflows/release.yml` conferidos — o workflow agora valida explicitamente a presença de `N3dsConsole` e `GameCubeConsole` e **bloqueia** qualquer vazamento de `BIOS/`, `boot9.bin`, `boot11.bin`, `aes_keys.txt` ou `IPL.bin` no JAR dos instaladores.
+  - Documentação atualizada em [README.md](../README.md), [ARQUITETURA.md](ARQUITETURA.md), [ENTRADA.md](ENTRADA.md), [ESTADO-DO-PROJETO.md](ESTADO-DO-PROJETO.md) e [CHANGELOG.md](CHANGELOG.md).
+
+**Verificação e itens não verificados (Marco 6):**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **163 testes** (0 falhas, 0 erros), incluindo os **5 novos testes** de [NextGenParityTest.java](../ui/src/test/java/org/example/touemu/ui/NextGenParityTest.java): save states + CRC32 + `GameFiles` + `RewindHistory` para 3DS e GameCube; `ExperimentalCheats` para GameCube e 3DS; perfis `InputBindings`, leitura de `.zip` e temas por geração; e partida **Netplay TCP loopback de 2 jogadores no GameCube** (66 quadros sincronizados com botões e analógico).
+  - Auditoria direta do fat JAR `ui/target/ui-0.1.0-jar-with-dependencies.jar`: contém `N3dsConsole.class`, `GameCubeConsole.class`, `n3ds.json` e `gamecube.json`, e **0 arquivos** de `BIOS/` ou chaves.
+  - Todas as 19 classes Android compilaram em `--release 17` contra os 8 JARs (`core`, `gba`, `gbc`, `nes`, `nds`, `n64`, `3ds`, `gamecube`) com **9/9** testes em `PreviewTest` aprovados.
+- **Parcial / Não verificado:**
+  - **Execução comercial jogável:** *Luigi's Mansion* e *Pokémon X* seguem em boot parcial (milhões de instruções sem travar, porém ainda sem vídeo final), portanto ambos os consoles continuam marcados como **experimentais** e com **Tela → Qualidade gráfica (Parte 2)** desativada.
+  - **Multiplayer sem fio do 3DS (UDS/NWM):** pendente / não implementado.
+  - **Caminho OpenGL dedicado** para PICA200 e Flipper: pendente / não verificado (`lwjgl-opengl` ausente no cache offline).
+  - **Ambiente físico e empacotamento final:** testes interativos na GUI Swing, controle Bluetooth físico (GameSir Nova Lite) nos dois consoles, geração/instalação real dos pacotes `.deb` e `.exe` (`jpackage`), build Gradle/APK assinado e execução em aparelho Android real permanecem **não verificados**.
+
+### Como validar a Parte 4 · Marco 6
+
+1. Execute a suíte completa de testes e empacotamento:
+   `mvn -o -pl ui -am -Djava.awt.headless=true verify` (163 testes, 0 falhas).
+2. Abra o JAR desktop (`java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`) e teste com um arquivo de 3DS ou GameCube (`.3dsx`, `.3ds`, `.dol`, `.iso`, `.nkit.iso` ou dentro de `.zip`):
+   - **Estados salvos e Rewind:** teste **F5** / **F7**, **Emulação → Estados salvos…** (5 slots) e **F9** (rebobinar).
+   - **Trapaças:** abra **Emulação → Códigos de trapaça…** e adicione um código Gecko/AR no GameCube (`04010108 CAFEBABE`) ou Gateway/AR no 3DS (`08000108 12345678`).
+   - **Controles e temas:** confira **Controles → Configurar e testar…** (perfis **N3DS** e **GAMECUBE** com 4 portas) e **Preferências → Temas por console…** (**GameCube · Índigo** e **3DS · Aqua**).
+   - **Netplay experimental (GameCube):** com um jogo de GameCube aberto, confira que **Emulação → Online experimental** está habilitado para criar/entrar em sala TCP.
+   - **Qualidade gráfica:** confirme que **Tela → Qualidade gráfica** continua desativado com aviso de console experimental para 3DS e GameCube, e habilitado para GBA/GBC/NES.
+
+**Commit sugerido:** `feat(n3ds,gamecube,ui,android): conclui Marco 6 com paridade de save states, rewind, cheats, controles, netplay GameCube e verificação de instaladores`
+
+## Parte 4 · Marco 5 — Entrada, saves e primeiros testes reais em *Luigi's Mansion* e *Pokémon X* · experimental (verificado em testes automatizados e sondagem real)
+
+Implementamos a entrada completa e a persistência de saves para **Nintendo 3DS** e **Nintendo GameCube** (desktop + Android) e executamos a primeira rodada de diagnósticos e correções reais usando os dois jogos comerciais adicionados na pasta local de testes do usuário (fora do Git):
+
+- **Nintendo 3DS — Entrada completa e SaveData (`N3dsInput`, `N3dsKernelHle`, `N3dsFileSystem`, `N3dsConsole`, `DsTouch`, `InputController`, Android `Preview`):**
+  - **Botões, Circle Pad, C-stick, ZL/ZR, toque inferior e sensores opcionais:** grava na memória compartilhada HID (`0x10000000`: Pad + Circle Pad `-156..+156`, Touchscreen `320×240` em `+0xC8`, Acelerômetro em `+0x128` com gravidade padrão `(0, -512, 0)` e Giroscópio em `+0x178` habilitados por `hid:USER`), além de C-stick e ZL/ZR ligados aos controles Bluetooth/USB no desktop e toque inferior no mouse (`DsTouch.attach3ds`) e Android (`Preview`).
+  - **Saves (`SaveData`):** serialização/restauração determinística (`"3DSV"`) via `batteryData()` / `restoreBatteryData()` para persistir arquivos gravados via `fs:USER` em `.sav`.
+- **Nintendo GameCube — 4 portas Joybus/SI, analógicos, C-stick, gatilhos analógicos, Z e Cartão de Memória (`GameCubeController`, `GameCubeMemory`, `GameCubeConsole`, `InputController`, Android `Preview`):**
+  - **4 portas independentes (`port(1)..port(4)`):** botões digitais (`A/B/X/Y/Z/START/L/R/D-pad`), analógico principal (`0..255`), C-stick (`0..255`), gatilhos analógicos `L/R` (`0..255`, acionando o clique digital em `>= 220`) e motor de vibração (`rumble`).
+  - **Hardware SI (`0xCC006400..0xCC0064FF`):** registradores `SIC0..3` (`OUTBUF`/`INBUFH`/`INBUFL`), `SI_POLL`, `SICOMCSR`, `SISR` e comandos Joybus (`0x00` Probe → ID `0x09000000`, `0x40` Poll + Rumble, `0x41` Origins) com `PI_IRQ_SI`.
+  - **Cartão de Memória (Slot A, 512 KiB / 59 blocos):** mantido persistido via `batteryData()` / `restoreBatteryData()`.
+- **Sondagem e correções reais em jogos comerciais (externos ao repositório):**
+  - ***Pokémon X (USA)* (`.3ds`, 2,0 GiB, NoCrypto):** detectado em modo *streaming*, `.code` de **5,15 MiB** descomprimido via BLZ e carregado em `0x100000`. A sondagem revelou um bug real de máscara em `Arm11Cpu` (`LDREX`/`STREX`: `0x0F90_00F0` → `0x0F80_00F0`), que travava o jogo no primeiro mutex atômico (`svcs=1`). Após a correção, o jogo saltou para **3,6 milhões de instruções ARM11**, **39.136 SVCs** e **19.565 chamadas IPC** em 30 quadros (**71,9 FPS**), avançando até `0x00133974` (**parcial: ainda sem vídeo GSP/PICA200**).
+  - ***Luigi's Mansion (USA)* (`.nkit.iso`, 187 MiB):** detectado em modo *streaming* (`GLME01`, DOL de **3,8 MiB** carregado em `0x80003100`). A sondagem revelou dois detalhes reais do `DSP_CSR` (`0xCC00500A`) em `GameCubeDsp` (auto-clear do bit 0 `RESET` e envio do mail de boot `0xDCD10000` ao retirar `HALT`). Após as correções, o jogo passou o reset/unhalt do DSP, executou **2 DMAs reais de ARAM** e avançou para `0x801DBAF8` em 30 quadros (**159,1 FPS**, **parcial: ainda sem vídeo XFB/GX**).
+
+**Verificação e itens não verificados (Marco 5):**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **158 testes** (0 falhas, 0 erros), incluindo [NextGenInputSaveTest.java](../ui/src/test/java/org/example/touemu/ui/NextGenInputSaveTest.java) (HID Shared Memory completo de 3DS + SaveData persistido; 4 portas GameCube SI/Joybus + analógicos + C-stick + gatilhos + Z + rumble).
+  - Sondagem real sem crashes em *Luigi's Mansion* (`159,1 FPS`, 4,5M instr., 2 ARAM DMAs) e *Pokémon X* (`71,9 FPS`, 3,6M instr., 19.565 IPCs) registradas em [DESEMPENHO.md](DESEMPENHO.md).
+  - Todas as 19 classes Android compilaram em `--release 17` com **9/9** testes em `PreviewTest` aprovados.
+- **Parcial / Não verificado:**
+  - **Marco 6 pendente:** paridade completa (save states, rewind, cheats, perfis Bluetooth dedicados, multiplayer local/netplay experimental, biblioteca, instaladores `.deb`/`.exe`/APK e documentação final).
+  - Chegar a telas jogáveis/vídeo completo em *Luigi's Mansion* e *Pokémon X* (exige completar microcódigos/handshakes adicionais de DSP/OS/serviços HLE), controle Bluetooth físico (GameSir Nova Lite) nos dois consoles, giroscópio físico em celular Android, GUI Swing interativa e Windows permanecem **parciais / não verificados**.
+
+### Como validar a Parte 4 · Marco 5
+
+1. Rode a suíte completa de testes (`mvn -o -pl ui -am -Djava.awt.headless=true verify` — 158 testes).
+2. Abra o JAR desktop (`java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`) e teste abrir *Luigi's Mansion (USA).nkit.iso* ou *Pokemon X (USA)...3ds*: ambos abrem sem travar a interface (em modo *streaming*), executam milhões de instruções reais e respondem ao fechamento/reset sem erros.
+
+**Commit sugerido:** `feat(n3ds,gamecube): implementa Marco 5 de entrada/saves e corrige LDREX/STREX e DSP_CSR testados em Pokemon X e Luigi's Mansion`
+
+## Parte 4 · Marco 4 — Áudio de Nintendo 3DS (DSP) e GameCube (DSP + AI) + ajuste de tela do DS · experimental (verificado em testes automatizados)
+
+Implementamos do zero (licença MIT) os subsistemas de áudio do **Nintendo 3DS** e do **Nintendo GameCube**, integrados ao controle de volume, mudo, seleção de canais e gravação WAV do desktop e do Android, além de corrigir o dimensionamento das duas telas do **Nintendo DS** (e **3DS**) na janela desktop:
+
+- **Nintendo 3DS — Áudio DSP do sistema (`N3dsDspAudio`, `N3dsKernelHle`, `N3dsConsole`, `Audio.Track.N3DS_DSP`):**
+  - Mixer estéreo de **24 vozes** operando na taxa nativa do DSP (`32.728 Hz`) com reamostragem para `44.100 Hz` / `48.000 Hz`, suportando **PCM8**, **PCM16** (mono/estéreo), **Nintendo DSP-ADPCM de 4 bits** (blocos de 8 bytes → 14 amostras com 16 coeficientes e histórico), ganho independente L/R, taxa por voz e loop.
+  - Serviço HLE **`dsp::DSP`** em `N3dsKernelHle`: `RecvDataIsReady`, `SendDataIsEmpty`, `ConvertProcessAddressFromDspDram`, `WriteProcessPipe`, `ReadPipe`/`ReadPipeIfPossible`, `GetPipeReadableSize` (entregando a tabela de 15 offsets da memória compartilhada DSP no Pipe 2), `LoadComponent`/`UnloadComponent`, `GetSemaphoreEventHandle` e `GetHeadphoneStatus`.
+- **Nintendo GameCube — Áudio DSP e AI (`GameCubeAudio`, `GameCubeDsp`, `GameCubeMemory`, `GameCubeConsole`, `Audio.Track.GC_DSP_AI`):**
+  - Reprodução via **AI DMA** (`0xCC005030..0xCC00503A`): lê PCM16 estéreo big-endian direto da MEM1 em blocos de 32 bytes, suporta taxas nativas de **48 kHz** e **32 kHz** (`AI_CONTROL` bit 6), aplica volume esquerdo/direito de hardware (`AI_VOLUME` `0xCC006C04`), atualiza `AI_SAMPLE_COUNTER` (`0xCC006C08`) e dispara **`AIDINT`** (`DSP_CSR` bit 3 + `PI_IRQ_DSP`) ao fim da transferência.
+  - Inclui decodificador **DSP-ADPCM de 4 bits** lendo direto da ARAM de 16 MiB.
+- **Ajuste de tamanho da tela do Nintendo DS (e 3DS) (`DisplayPanel`):**
+  - Em telas duplas (`ConsoleType.NDS` e `ConsoleType.N3DS`), `DisplayPanel.fittedFrame()` não reduz mais o fator de escala para `1×` (via `Math.floor`) nem fica preso em `2×` quando a janela é maior ou menor que a escala fixa: agora as duas telas escalam proporcionalmente para preencher o espaço útil disponível da janela mantendo 4:3 por tela, dobradiça preservada e mapeamento exato da stylus.
+
+**Verificação e itens não verificados (Marco 4):**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **156 testes** (0 falhas, 0 erros), incluindo [NextGenAudioTest.java](../ui/src/test/java/org/example/touemu/ui/NextGenAudioTest.java) (3DS DSP Pipe 2 + mixagem PCM16/ADPCM + mudo do canal `N3DS_DSP`; GameCube AI DMA + volume L/R + `AIDINT` + `PI_IRQ_DSP` + ARAM ADPCM; e preenchimento de janela do DS em `900×760` e `1600×980`) e todos os 8 testes de `ThemeTest`.
+  - Todas as 19 classes Android compilaram em `--release 17` com **9/9** testes em `PreviewTest` aprovados.
+- **Parcial / Não verificado:**
+  - **Marcos 5 e 6 pendentes:** controles completos (Circle Pad/C-stick/ZL/ZR/toque/giroscópio no 3DS; analógicos/C-stick/gatilhos analógicos/Z/4 portas no GameCube) e paridade completa (save states, rewind, cheats, perfis Bluetooth, multiplayer/netplay, biblioteca, instaladores).
+  - Execução de microcódigo nativo do DSP (TeakLite no 3DS / DSP 16-bit no GameCube), audição subjetiva em jogos comerciais reais, GUI Swing interativa do ajuste de tela do DS, Windows e APK real em aparelho Android permanecem **não verificados**.
+
+### Como validar a Parte 4 · Marco 4 (e o ajuste de tela do DS)
+
+1. Execute a suíte completa de testes:
+   `mvn -o -pl ui -am -Djava.awt.headless=true verify`
+2. Abra o JAR desktop (`java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`):
+   - **Nintendo DS:** abra qualquer jogo de DS e redimensione/maximize a janela — as telas agora crescem para cobrir o espaço vago vertical/horizontal sem encolher para `1×` nem desalinhar o toque.
+   - **Áudio 3DS / GameCube:** ao abrir um arquivo `.3dsx`/`.dol`/`.gcm`, confira em **Áudio → Canais** os novos canais **DSP 3DS** e **DSP / AI** integrados ao controle de volume, mudo e gravação WAV.
+
+**Commit sugerido:** `feat(n3ds,gamecube,ui): implementa Marco 4 de áudio DSP/AI e ajusta preenchimento de tela do DS`
+
+## Parte 4 · Marco 3 — Vídeo de Nintendo 3DS (PICA200) e GameCube (Flipper) · experimental (verificado em testes automatizados e benchmark sintético)
+
+Implementamos do zero (licença MIT, renderização por software sem alocações por quadro em desktop e Android) as GPUs **PICA200** (Nintendo 3DS) e **Flipper** (GameCube), mantendo **Tela → Qualidade gráfica (Parte 2)** desativada para ambos enquanto continuam experimentais:
+
+- **Nintendo 3DS — GPU PICA200, duas telas e 3D estereoscópico (`Pica200Gpu`, `N3dsKernelHle`, `N3dsConsole`, desktop e Android):**
+  - **Fila de comandos GSP (`TriggerCmdReqQueue`):** processa `RequestDma (0x00)`, `SubmitCmdList (0x01)`, `SetMemoryFill (0x02)`, `SetDisplayTransfer (0x03)` e `SetTextureCopy (0x04)` diretamente da memória compartilhada GSP.
+  - **Pipeline PICA200:** decodificador de listas de comandos (pares `[parâmetro, cabeçalho]` com máscara de bytes e modo consecutivo), registradores internos (`VIEWPORT` float24, `FB_DIM`, `COLOR_LOC`/`DEPTH_LOC`, `TEXUNIT0`, `DEPTH_TEST`, `COLOR_OP`), carregamento de atributos de vértice (`DRAW_ARRAYS` / `DRAW_ELEMENTS`, listas/strips/fans), **texturas 8×8 com desentrelaçamento Morton Z-order** (`RGBA8`, `RGB8`, `RGB565`), **6 estágios TEV** (`REPLACE`, `MODULATE`, `ADD`, `INTERPOLATE`, `SUBTRACT`), Z-buffer de 24 bits e mistura alfa.
+  - **Duas telas e 3D estereoscópico opcional (`Stereo3DMode`):**
+    - **Desligado** (padrão: superior 400×240 + inferior 320×240 centralizada), **Anaglifo (vermelho/ciano)** e **Lado a lado (SBS)** na tela superior sem distorcer a tela inferior, atualizando automaticamente o controle deslizante 3D em `SharedPage` (`0x1FF81080`).
+    - Menu **Tela → 3D estereoscópico (3DS)** adicionado no desktop (`EmulatorWindow`) e no Android (`AndroidDialogs` / `GameSession`) com persistência (`n3ds.stereo3d`).
+- **Nintendo GameCube — GPU Flipper (`FlipperGpu`, `GameCubeMemory`, `GameCubeConsole`):**
+  - **GX FIFO (`0xCC008000`):** fila de escrita conectada ao barramento `GameCubeMemory` decodificando `GX_NOP (0x00)`, `GX_LOAD_CP_REG (0x08)`, `GX_LOAD_XF_REG (0x10)`, `GX_LOAD_BP_REG (0x61)` e primitivas (`GX_QUADS`, `GX_TRIANGLES`, `GX_TRIANGLE_STRIP`, `GX_TRIANGLE_FAN`) em modos `DIRECT` e indexado (`INDEX8`/`INDEX16`).
+  - **XF, Texturas em tiles e TEV de 16 estágios:** transformação ModelView 4×3 + Projeção (perspectiva/ortográfica) + Viewport; texturas em blocos 4×4/8×4 (`I8`, `RGB565`, `RGB5A3`, `RGBA8`); combinador **TEV de 16 estágios** (`LERP(A, B, C) + D`, `SUB`, escala/clamp, registradores `PREV`/`C0..C2`/`TEXC`/`RASC`).
+  - **EFB 640×528 e cópia EFB → XFB (`BP 0x52`):** rasterização no Embedded Framebuffer com Z-buffer de 24 bits e mistura alfa, seguida de cópia EFB→XFB com conversão RGB→YUY2 diretamente para a MEM1 (com limpeza opcional por `CLEAR_AR`/`CLEAR_GB`/`CLEAR_Z`) e exibição via `VI_TFBL`.
+- **Observação sobre OpenGL e Parte 2:** o cache Maven offline não inclui `lwjgl-opengl`, portanto o caminho OpenGL dedicado permanece **pendente / não verificado**; **Tela → Qualidade gráfica** continua **desativada** por configuração em `console-quality.properties` para 3DS e GameCube.
+
+**Verificação, FPS medidos e itens não verificados (Marco 3):**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **153 testes** (0 falhas, 0 erros), incluindo [NextGenVideoTest.java](../ui/src/test/java/org/example/touemu/ui/NextGenVideoTest.java) validando ponta a ponta `Pica200Gpu` (GSP `SubmitCmdList` + textura Morton 8×8 + TEV + `OFF`/`ANAGLYPH`/`SIDE_BY_SIDE` + `SharedPage`) e `FlipperGpu` (GX FIFO `0xCC008000` + CP/XF/BP + textura RGB565 4×4 + TEV + EFB→XFB YUY2 + apresentação VI + política de qualidade desativada).
+  - Benchmark sintético (Linux x86-64, OpenJDK 27.0.1.0.3, 30 aquecimento + 120 quadros, registrado em [DESEMPENHO.md](DESEMPENHO.md)): **153,50 FPS (6,51 ms/q)** no 3DS PICA200 sintético e **189,24 FPS (5,28 ms/q)** no GameCube Flipper sintético.
+  - Todas as 19 classes Android compilaram em `--release 17` com `3ds` e `gamecube` atualizados e **9/9** testes em `PreviewTest` aprovados.
+- **Parcial / Não verificado:**
+  - **Marcos 4 a 6 ainda pendentes:** áudio real (DSP do 3DS e DSP/AI do GameCube), controles completos (Circle Pad/C-stick/ZL/ZR/toque/giroscópio no 3DS; analógicos/C-stick/gatilhos analógicos/Z/4 portas no GameCube) e paridade completa (save states, rewind, cheats, multiplayer/netplay, instaladores).
+  - Shaders de vértice programáveis completos do PICA200, texturas `CMPR`/DXT1 completas e efeitos avançados de tev/iluminação do Flipper, caminho OpenGL dedicado, demos homebrew externas, jogos comerciais reais de 3DS/GameCube, GUI Swing interativa, Windows e APK real permanecem **não verificados**.
+
+### Como validar a Parte 4 · Marco 3
+
+1. Execute a suíte completa de testes (inclui PICA200 + 3D estereoscópico + Flipper GX/TEV/EFB→XFB):
+   `mvn -o -pl ui -am -Djava.awt.headless=true verify`
+2. Execute o JAR desktop (`java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`) e confira:
+   - Novo submenu **Tela → 3D estereoscópico (3DS)** com **Desligado**, **Anaglifo (vermelho/ciano)** e **Lado a lado (SBS)** (salvo entre sessões).
+   - **Tela → Qualidade gráfica** continua desativado ao abrir arquivos de **3DS** ou **GameCube**, com explicação de console experimental.
+   - Os consoles estáveis (GBA, GBC, NES, DS, N64) seguem sem alterações.
+
+**Commit sugerido:** `feat(n3ds,gamecube): implementa Marco 3 com GPUs PICA200 (3D estereoscópico) e Flipper (GX FIFO, TEV, texturas e EFB/XFB)`
+
+## Parte 4 · Marco 2 — CPUs e memória de Nintendo 3DS e GameCube · experimental (verificado com binários ARM11 e PowerPC de teste)
+
+Implementamos do zero (licença MIT, baseado exclusivamente na documentação pública listada em [FONTES-E-INSPIRACOES.md](FONTES-E-INSPIRACOES.md)) os núcleos de CPU, memória, barramento de hardware, serviços HLE e armazenamento de **Nintendo 3DS** e **Nintendo GameCube** em paralelo:
+
+- **Nintendo 3DS (`3ds/` — Marco 2 · experimental):**
+  - **CPUs ARM11 MPCore e ARM946E-S (`Arm11Cpu`, `Arm9Cpu`):**
+    - `Arm11Cpu` (núcleos 0 AppCore e 1 SysCore): conjunto ARMv6K 32 bits + Thumb-1 16 bits + **VFPv2** (`s0..s31` / `d0..d15`, `VLDR/VSTR/VLDM/VSTM/VMOV/VADD/VSUB/VMUL/VDIV/VMLA/VSQRT/VCMP/VMRS/VCVT`), CP15 (`TPIDRURO` `c13,c0,3` para TLS/IPC e `MPIDR`), instruções de mídia (`UXT*/SXT*/REV*/PKH*`) e exclusivas (`LDREX/STREX/CLREX`).
+    - `Arm9Cpu`: processador ARM946E-S operando no barramento físico ARM9 (`RAM` 1 MiB, `ITCM`, `DTCM`, `boot9.bin` mapeado em `0xFFFF0000` e FIFOs PXI `0x10008000` entre ARM11 e ARM9).
+  - **Memória virtual, carregador e sistema de arquivos (`N3dsMemory`, `N3dsLoader`, `N3dsFileSystem`):**
+    - Páginas sob demanda de 4 KiB (`CODE` `0x00100000`, `HEAP` `0x08000000`, pilha, `LINEAR` `0x14000000`, `TLS` `0x1E800000`, `ConfigMem` `0x1FF80000`, `SharedPage` `0x1FF81000`).
+    - Carregador real de `.3dsx` (seções `code`/`rodata`/`data`/`bss`, tabelas de relocação absoluta/relativa e `RomFS` embutido) e `.code` de NCCH/ExeFS (incluindo descompressor **BLZ** / reverse-LZSS).
+    - Sistema de arquivos virtual com parser de **RomFS** (tabelas de diretórios e arquivos), **SDMC** e **SaveData** em memória.
+  - **Kernel e serviços HLE (`N3dsKernelHle`, `N3dsConsole`):**
+    - SVCs essenciais (`ControlMemory`, `QueryMemory`, `ExitProcess`, threads/mutex/semáforos/eventos, `CreateMemoryBlock`/`MapMemoryBlock`, `WaitSynchronization1/N`, `GetSystemTick`, `ConnectToPort`, `SendSyncRequest`, `OutputDebugString`).
+    - Serviços IPC HLE: `srv:`, `apt:u`/`apt:s`, `gsp::Gpu` (`SetBufferSwap` conectado diretamente ao framebuffer 400×480 em `N3dsConsole`!), `hid:USER` (memória compartilhada atualizada no VBlank), `fs:USER`, `dsp::DSP`, `cfg:u`, `am:app`, `ndm:u` e `ptm:u`.
+- **Nintendo GameCube (`gamecube/` — Marco 2 · experimental):**
+  - **CPU PowerPC Gekko + FPU + Paired Singles (`GekkoCpu`):**
+    - 32 GPRs, 32 FPRs em pares (`ps0`/`ps1`), `CR`, `LR`, `CTR`, `XER`, `MSR`, `FPSCR`, `GQR[0..7]`, `HID0`/`HID2`, `IBAT`/`DBAT`, `SR[0..15]`, `TimeBase`, `Decrementer` e exceções (`0x80000500` externa, `0x80000900` decrementer, `0x80000C00` syscall, `rfi`).
+    - Conjunto inteiro PowerPC 32 bits, unidade **FPU IEEE 754** simples/dupla (`lfs/lfd/stfs/stfd/fadd/fsub/fmul/fdiv/fmadd/fmsub/fsel/frsp/fctiw/fcmp*`) e **Paired Singles** do Gekko (`psq_l`/`psq_st` com quantização `GQR` `float`/`u8`/`u16`/`s8`/`s16` e `ps_add/sub/mul/div/madd/sum/merge/sel/res/rsqrte/cmp*`).
+  - **Memória, DSP/ARAM, DVD/DOL e Cartão de Memória (`GameCubeMemory`, `GameCubeDsp`, `GameCubeDvd`, `GameCubeMemoryCard`, `GameCubeConsole`):**
+    - **MEM1** 24 MiB (`0x80000000`/`0xC0000000`/`0x00000000`), **Locked L1 Cache** 16 KiB (`0xE0000000`) e MMIO (`CP`, `PE`, `VI` com apresentação YUY2→ARGB do XFB apontado por `VI_TFBL`, `PI`, `MI`, `DSP`, `DI`, `SI`, `EXI`, `AI`, `GX FIFO`).
+    - **DSP + ARAM 16 MiB (`GameCubeDsp`):** mailboxes CPU↔DSP com reconhecimento HLE e DMA bidirecional MEM1↔ARAM com IRQ no PI.
+    - **DVD (`GameCubeDvd`):** registradores DI `0xCC006000` com DMA de leitura de disco (`ISO/GCM`, `CISO` e `GCZ` com descompressão `zlib`), carregador de executáveis **`.dol`** (tanto de discos quanto arquivos `.dol` homebrew soltos aceitos em `RomLoader`) e inicialização das globais OS em `0x80000000..0x800000FF`.
+    - **Cartão de Memória (`GameCubeMemoryCard`):** protocolo EXI Slot A (512 KiB / 59 blocos — `Get ID`, `Status`, `Read`, `Sector Erase`, `Page Program` em modos IMM e DMA) persistido automaticamente via `batteryData()` / `restoreBatteryData()`.
+
+**Verificação e itens não verificados (Marco 2):**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **151 testes** (0 falhas, 0 erros), incluindo os novos testes de execução real de código de máquina em [NextGenCpuMemoryTest.java](../ui/src/test/java/org/example/touemu/ui/NextGenCpuMemoryTest.java):
+    - **3DS:** executável `.3dsx` real em ARM11 exercitando `MRC` CP15 TLS, `VFPv2` (`100,0f + 155,0f → 255`), `SVC 0x3D`, `srv:GetServiceHandle("gsp::Gpu")` e `SetBufferSwap` pintando pixel verde real no framebuffer 400×480; comunicação ARM9↔ARM11 via PXI; Thumb-1; e `N3dsFileSystem`.
+    - **GameCube:** executável `.dol` real em PowerPC Gekko exercitando laço `CTR`/`bdnz`, FPU `fadds`, Paired Singles `psq_l`/`ps_add`/`psq_st` e escrita YUY2 no XFB exibida no framebuffer 640×480; disco `.gcm` executando DI DMA (`0xA8`) → MEM1 → ARAM DMA → MEM1; e Cartão de Memória EXI Slot A com gravação/leitura DMA e persistência de bateria.
+  - Todas as 19 classes Android compilaram em `--release 17` com `3ds` e `gamecube` atualizados e **9/9** testes em `PreviewTest` aprovados.
+- **Parcial / Não verificado:**
+  - **Marcos 3 a 6 ainda pendentes:** GPUs 3D (**PICA200** com shaders/rasterização 3D/estereoscopia no 3DS e **Flipper** com TEV/texturas/EFB no GameCube), áudio real (**DSP** do 3DS e **DSP/AI** do GameCube), controles completos (Circle Pad/C-stick/toque/giroscópio no 3DS; analógicos/C-stick/gatilhos/4 portas no GameCube) e paridade completa (save states, rewind, cheats, netplay, instaladores).
+  - **Qualidade gráfica (Parte 2)** permanece desativada para 3DS e GameCube até os consoles estarem funcionais.
+  - Demos homebrew externas de terceiros, jogos comerciais reais de 3DS/GameCube, janela gráfica Swing interativa, Windows e APK em aparelho Android real permanecem **não verificados**.
+
+### Como validar a Parte 4 · Marco 2
+
+1. Execute a suíte automatizada completa (inclui a execução real dos binários ARM11 `.3dsx` e PowerPC `.dol`/`.gcm`):
+   `mvn -o -pl ui -am -Djava.awt.headless=true verify`
+2. Execute o JAR desktop (`java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`) e teste:
+   - Abrir um homebrew `.3dsx` (3DS) ou `.dol`/`.gcm`/`.iso` (GameCube): a janela passa a executar instruções reais da CPU ARM11/Gekko por quadro, exibindo pixels reais se o programa configurar o framebuffer GSP (3DS) ou XFB via `VI_TFBL` (GameCube), e mostrando contadores reais de instruções/SVCs/DMAs em **Arquivo → BIOS → Assistente / diagnóstico**.
+   - Conferir que os consoles estáveis (GBA, GBC, NES, DS, N64) continuam intactos e que **Tela → Qualidade gráfica** continua desativado para 3DS e GameCube.
+
+**Commit sugerido:** `feat(n3ds,gamecube): implementa Marco 2 com CPUs ARM11/ARM9, serviços HLE, FS, PowerPC Gekko/FPU, DSP/ARAM, DVD e MemCard`
+
+## Parte 4 · Marco 1 — Infraestrutura de Nintendo 3DS e GameCube · experimental (infraestrutura verificada em testes)
+
+Iniciamos a integração paralela de **Nintendo 3DS** e **Nintendo GameCube** como consoles **experimentais**, seguindo a regra permanente do projeto (estudo prévio documentado em [FONTES-E-INSPIRACOES.md](FONTES-E-INSPIRACOES.md), implementação limpa do zero sob licença MIT e proteção total contra envio de BIOS/chaves/ROMs no Git e nos instaladores):
+
+- **Inventário de `BIOS/` e proteção no Git (`.gitignore`, `.gitattributes`, [BIOS.md](BIOS.md)):**
+  - `.gitignore` e `.gitattributes` (`export-ignore`) bloqueiam `/BIOS/`, `BIOS/**`, arquivos de chaves/BootROM (`aes_keys.txt`, `boot9.bin`, `boot11.bin`, `seeddb.bin`, `*.torrent`) e todas as extensões de imagem 3DS e GameCube (`*.3ds`, `*.cci`, `*.cia`, `*.cxi`, `*.3dsx`, `*.iso`, `*.gcm`, `*.ciso`, `*.gcz`, `*.rvz`).
+  - **Inspeção real da pasta `BIOS/` local:**
+    - **GameCube (`BIOS/GCN_BIOS.zip`):** **Aceito** — detectou e validou diretamente em memória `USA/IPL.bin` (2 MiB), `EUR/IPL.bin` (2 MiB) e `JAP/IPL.bin` (2 MiB), além de aceitar arquivos soltos (`IPL.bin`, `ipl_usa.bin`, `ipl_eur.bin`, `ipl_jap.bin`, `gc_bios*.bin`).
+    - **Nintendo 3DS (`BIOS/3ds.zip`):** **Aceito diretamente em memória** — `boot9.bin` (64 KiB · SHA-256 retail verificado, com extração automática em memória dos **20 slots KeyX `0x2C..0x3F`**) e `boot11.bin` (64 KiB · SHA-256 retail verificado). Para decifrar jogos comerciais cifrados, falta apenas `aes_keys.txt` com `generator` (constante do KeyScrambler de hardware, ausente do `boot9.bin`) e chaves 7.x/9.x (`0x25`/`0x18`/`0x1B`); homebrews `.3dsx` e ROMs decifradas abrem normalmente.
+- **Módulos Maven e integração em `core/`, `ui/` e `android/`:**
+  - Novos módulos `3ds/` (`org.example.touemu.n3ds`) e `gamecube/` (`org.example.touemu.gamecube`) registrados em [pom.xml](../pom.xml), [ui/pom.xml](../ui/pom.xml) e [android/app/build.gradle](../android/app/build.gradle).
+  - `ConsoleType` adiciona `GAMECUBE` e `N3DS` (`experimental() == true`); `RomImage` e `RomLoader` suportam leitura de cabeçalhos em memória ou em modo *streaming* via `FileChannel` para imagens grandes (> 128 MiB até 4 GiB, sem estourar heap) e leitura dentro de `.zip`.
+  - **Qualidade gráfica (Parte 2):** mantida **desativada** por configuração (`console-quality.properties`) tanto para `GAMECUBE` quanto para `N3DS` até que os consoles passem a funcionar.
+  - **Temas por geração (Parte 3):** novos temas embutidos `gamecube.json` (**GameCube · Índigo**, geração 4) e `n3ds.json` (**3DS · Aqua**, geração 6), integrados ao desktop e ao Android.
+- **Nintendo 3DS (`3ds/` — Marco 1 · experimental):**
+  - Detecção por extensão e cabeçalho (`N3dsCartridge`): `.3dsx` (`3DSX`), `.3ds`/`.cci` (`NCSD` em `0x100`), `.cxi` (`NCCH` em `0x100`) e `.cia` (cabeçalho de 32 bytes + validação de tamanhos).
+  - Criptografia CTR (`N3dsKeys`): leitura de `aes_keys.txt` (`slot0xXXKeyX`/`KeyY`/`KeyN`/`generator`) e extração automática em memória dos 20 slots KeyX `0x2C..0x3F` do `boot9.bin`/`boot9_prot.bin` (solto ou dentro de `3ds.zip`) com mesclagem (`N3dsKeys.merge`), derivação de chave normal via KeyScrambler de 128 bits (`ROL128((ROL128(KeyX, 2) ^ KeyY) + C, 87)`), derivação de IV por seção NCCH e decifragem `AES/CTR/NoPadding` do ExHeader (validada em teste sintético ponta a ponta).
+  - Diagnóstico de firmware/chaves (`N3dsFirmware`, com leitura direta em `.zip` e validação SHA-256 retail de `boot9.bin`/`boot11.bin`) e núcleo esqueleto `N3dsConsole` (`400 × 480`, 60 Hz, tela de diagnóstico do Marco 1).
+- **Nintendo GameCube (`gamecube/` — Marco 1 · experimental):**
+  - Detecção por extensão e cabeçalho (`GameCubeDisc`): `.iso`/`.gcm` (magic `0xC2339F3D` em `0x1C`, Game ID, região, título, offsets DOL/FST), `.ciso` (`CISO`), `.gcz` (magic `0xB10BC001` com descompressão `zlib` do bloco 0) e `.rvz` (`RVZ\x01` + leitura do cabeçalho de disco WIA em `0x58`).
+  - Validação de IPL (`GameCubeFirmware`, inclusive leitura direta dentro de `GCN_BIOS.zip`) e núcleo esqueleto `GameCubeConsole` (`640 × 480`, 59,94 Hz NTSC / 50 Hz PAL, tela de diagnóstico do Marco 1).
+- **Assistente de BIOS e chaves (`BiosAssistantDialog`, `BiosSettings`, `EmulatorWindow`, `AndroidBiosManager`):**
+  - Novo menu **Arquivo → BIOS → Assistente de BIOS e chaves…** no desktop (além de seletores de pasta para GameCube e 3DS) inspecionando todos os 7 consoles em uma única janela com relatório copiável em português; Android atualizado com validação/importação de GameCube e 3DS.
+
+**Verificação e itens não verificados (Marco 1):**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **147 testes** (0 falhas, 0 erros) nos 10 módulos Maven, incluindo [NextGenInfrastructureTest.java](../ui/src/test/java/org/example/touemu/ui/NextGenInfrastructureTest.java) (3DS `.3dsx`, `.zip`, NCSD/NCCH cifrado em AES-128-CTR + KeyScrambler, `.cia`, `N3dsFirmware`, GameCube ISO/CISO/GCZ/RVZ, `GCN_BIOS.zip`, política de qualidade desativada e temas de geração 4 e 6).
+  - Inspeção real na pasta `BIOS/` local confirmou `GCN_BIOS.zip` (`USA/IPL.bin`, `EUR/IPL.bin`, `JAP/IPL.bin` — 2 MiB cada, status **Aceito**) e `3ds.zip` (`boot9.bin` 64 KiB · retail verificado com 20 slots KeyX `0x2C..0x3F` extraídos em memória + `boot11.bin` 64 KiB · retail verificado, e diagnóstico parcial de `aes_keys.txt`).
+  - Todas as 19 classes Android compilaram em `--release 17` com `3ds` e `gamecube` no classpath e **9/9** testes em `PreviewTest` aprovados na JVM.
+- **Parcial / Não verificado:**
+  - **Marcos 2 a 6 ainda pendentes:** CPUs/memória (ARM11/ARM9 + HLE no 3DS; PowerPC Gekko + MEM1/ARAM/DVD no GameCube), vídeo (PICA200 e Flipper), áudio (DSP/AI), controles completos/saves e paridade/instalações finais. Os núcleos atuais exibem tela de diagnóstico do Marco 1 e ainda não executam código de jogos.
+  - ROMs comerciais reais de 3DS (cifradas com `aes_keys.txt` real) e GameCube (`.iso`/`.rvz` reais), janela gráfica Swing interativa, Windows e APK em aparelho Android real permanecem **não verificados**.
+
+### Como validar a Parte 4 · Marco 1
+
+1. Execute o JAR desktop:
+   `java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+2. Abra **Arquivo → BIOS → Assistente de BIOS e chaves…**:
+   - Confira que **GameCube** aponta `GCN_BIOS.zip → USA/IPL.bin`, `EUR/IPL.bin` e `JAP/IPL.bin` como **Aceito (2 MiB)**.
+   - **Nintendo 3DS:** confira `3ds.zip → boot9.bin` (64 KiB · retail verificado · 20 slots KeyX `0x2C..0x3F` extraídos) e `3ds.zip → boot11.bin` (64 KiB · retail verificado), além do status **Parcial** indicando que falta apenas `aes_keys.txt` com `generator` e chaves 7.x/9.x caso queira abrir jogos comerciais cifrados.
+3. Confira em **Preferências → Temas por console…** os novos temas **GameCube · Índigo** (geração 4) e **3DS · Aqua** (geração 6), e ao abrir qualquer arquivo `.3dsx`/`.3ds`/`.cia`/`.iso`/`.gcm`/`.ciso`/`.gcz`/`.rvz` (ou `.zip`), confirme que **Tela → Qualidade gráfica** permanece desativado com aviso de console experimental e a tela de diagnóstico exibe os metadados detectados.
+
+**Commit sugerido:** `feat(n3ds,gamecube): implementa Marco 1 de infraestrutura, leitores de imagem, criptografia 3DS e assistente de BIOS`
+
+## Parte 3 — Evolução visual por geração (do pixel ao 3D) · verificado em testes automatizados
+
+Implementamos o sistema de **nível de geração visual** nos temas JSON e na interface desktop e Android, evoluindo do pixel puro (NES) até camadas de profundidade com paralaxe (3DS):
+
+- **Modelo de geração visual (`core/VisualGeneration.java`):** define os 6 níveis com `pixelation`, `depth`, `bevel`, `shadow`, `gloss`, `fontStyle` (`PIXEL`, `PIXEL_SOFT`, `GEOMETRIC`, `VECTOR`) e `animation`, além de interpolação cúbica suave (`VisualGeneration.interpolate`) e `FLAT_RETRO`:
+  - **1 · NES:** pixel puro (fonte pixelada, bordas duras, sem degradês nem sombra).
+  - **2 · GBC / GBA:** pixel com sombras suaves e leve bisel.
+  - **3 · N64:** 3D low-poly com blocos de sombreamento chapado e bisel marcante.
+  - **4 · GameCube:** volumes arredondados, brilho especular, degradês e sombras suaves (pronto para a Parte 4).
+  - **5 · DS:** camadas de vidro translúcido com profundidade e fonte vetorial suave.
+  - **6 · 3DS:** profundidade real em camadas com paralaxe, brilho e fonte vetorial suave (pronto para a Parte 4).
+- **Temas JSON editáveis, importáveis, exportáveis e Alto contraste (`ThemeFiles`, `ThemeDialog`, `high-contrast.json`, `n64.json`, `nds.json`, `docs/TEMAS.md`):**
+  - Bloco opcional `"visual"` nos temas JSON com validação estrita, preservação em `Editar cores…` (incluindo seletor de geração e sliders dos parâmetros), importação e exportação.
+  - Novo tema embutido **Alto contraste** (`high-contrast.json` no desktop e `AndroidTheme.Preset.HIGH_CONTRAST` no Android), mantendo contraste garantido ≥ 4,5:1 via `RetroTheme.readable()` sem brilho ou paralaxe que prejudiquem a legibilidade.
+- **Aplicação na interface e transição animada (`RetroTheme`, `DisplayPanel`, `EmulatorWindow`, `AndroidTheme`, `GameSurface`, `AndroidDialogs`):**
+  - Moldura (`paintBezel`), tela inicial (`paintWelcome`), botões (`RetroTheme.button`), barra de menus (`applyMenus`) e indicador de FPS (`indicatorBorder`) adaptam-se ao nível visual ativo.
+  - Na troca de console/tema no desktop, uma transição suave (~240–380 ms a 60 FPS via `javax.swing.Timer` leve) interpola cores e parâmetros de geração de pixel para 3D, atualizando os menus apenas ao final para não travar a interface.
+  - Opções **Preferências → Evolução visual** (ligada por padrão) e **Preferências → Reduzir movimento** (acessibilidade, desativa animações e paralaxe) disponíveis no desktop e no Android.
+
+**Verificação e itens não verificados:**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **145 testes** (0 falhas, 0 erros), incluindo 2 novos testes em [ThemeTest.java](../ui/src/test/java/org/example/touemu/ui/ThemeTest.java) validando os 6 níveis, interpolação `VisualGeneration`/`RetroTheme`, renderização de todos os níveis em `DisplayPanel`, ida e volta JSON do bloco `"visual"`, rejeição de JSON inválido e legibilidade do tema **Alto contraste**.
+  - Todas as 19 classes Android compilaram em `--release 17` com **9/9** testes em `PreviewTest` aprovados na JVM.
+- **Não verificado:** inspeção visual interativa das transições animadas na janela desktop Swing, Windows, e build Gradle/APK + execução em aparelho Android real.
+
+### Como validar a Parte 3
+
+1. Execute o JAR desktop:
+   `java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+2. Abra **Preferências → Temas por console…**:
+   - Confira os temas embutidos (**Retrô**, **Alto contraste**, **DS · Polar**, **N64 · Grafite**) e clique em **Editar cores…** para ver o painel **Nível de geração visual** (geração 1–6, fonte e sliders), salvar uma cópia e testar **Exportar JSON…** / **Importar JSON…**.
+3. Alterne entre ROMs de **NES**, **GBA/GBC**, **N64** e **DS** para observar a evolução da moldura, botões, fontes, indicadores e a transição animada; teste ligar/desligar **Preferências → Evolução visual** e **Preferências → Reduzir movimento**.
+
+**Commit sugerido:** `feat(ui): implementa evolução visual por geração nos temas JSON, transição animada e tema Alto contraste`
+
+## Parte 2 — Qualidade gráfica (`Tela > Qualidade gráfica`) · parcial (software verificado; OpenGL dedicado pendente)
+
+Implementamos a opção **Tela → Qualidade gráfica** com presets (**Original**, **Melhorada** e **Alta**) e **Ajustes avançados…** no desktop e no Android, sem alterar a precisão da emulação no modo **Original**:
+
+- **Disponibilidade por configuração (`core/.../console-quality.properties` e `GraphicsQuality.Policy`):**
+  - **Habilitados por padrão (consoles estáveis):** **GBA**, **GB/GBC** e **NES** (modo 2D).
+  - **Desabilitados por padrão (consoles experimentais):** **Nintendo DS** e **Nintendo 64** (modo 3D), exibindo dica/mensagem explicando que a opção será liberada quando o console sair do estado experimental.
+  - **Extensível sem mexer no código:** quando um console passar a funcionar, basta alterar `<CONSOLE>.enabled=true` em `console-quality.properties` (no recurso ou em `~/.emulador/console-quality.properties` / `files/console-quality.properties` no Android) para habilitar automaticamente o menu e os ajustes 3D correspondentes.
+- **Consoles 2D (`PixelScaler` implementado do zero sob licença MIT):**
+  - **Scale2x / EPX** (expansão 2× de pixel art que suaviza diagonais de 45° mantendo linhas nítidas) e **Ampliação suavizada de bordas 2×** (`edgeSmooth2x`, análise 3×3 por similaridade de cor), ambos sem alocações por quadro (reutilizando buffers).
+  - Escala inteira, filtro bilinear opcional, **Scanlines**, **Grade de LCD** e **CRT**.
+  - **Fidelidade no modo Original:** zero pós-processamento adicional; produz saída bit a bit idêntica à anterior.
+- **Consoles 3D (prontos para quando habilitados por configuração):**
+  - Multiplicador de resolução interna (`1×` / `2×`, conectado a `N64Console.Resolution`), filtragem de texturas (`NdsConsole.setTextureFiltering` / `N64Console.setTextureFiltering`), suavização de bordas 1× (`PixelScaler.antiAlias`) e **Tela larga 16:9** no N64.
+  - **Observação honesta sobre OpenGL:** o cache Maven offline atual contém apenas `lwjgl`, `lwjgl-glfw` e `lwjgl-sdl` (sem `lwjgl-opengl`); por isso, o caminho dedicado por shaders/textura OpenGL fica **pendente / não verificado**, preservando integralmente o renderizador por software + apresentação Java2D / Android `SurfaceView`.
+- **Persistência, aviso de desempenho e redução automática (`QualityDialog`, `GraphicsQuality.Governor`):**
+  - Salva a escolha **por console** (`quality.console.<CONSOLE>`) e opcionalmente **por jogo** (`quality.game.<ID>`), com opção **Usar padrão do console**.
+  - Exibe aviso de impacto no desempenho nos presets e no diálogo avançado; se o FPS cair abaixo de 85% da cadência nativa por 3 segundos consecutivos em velocidade normal (configurável), reduz automaticamente um degrau (`Alta → Melhorada → Original`) na sessão sem sobrescrever o perfil salvo.
+  - No **Android**, usa presets mais leves por padrão (`Original` como padrão inicial; `Melhorada` usa filtro bilinear leve; `Alta` usa `Scale2x` leve).
+
+**Verificação e itens não verificados:**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **143 testes** (0 falhas, 0 erros), incluindo os 5 novos testes de [GraphicsQualityTest.java](../ui/src/test/java/org/example/touemu/ui/GraphicsQualityTest.java) (política por console + override por configuração, `Scale2x`, `edgeSmooth2x`, `antiAlias`, fidelidade bit a bit do modo `Original` em `DisplayPanel`, presets leves mobile e `Governor` de redução automática).
+  - Todas as 19 classes do aplicativo Android compilaram em `--release 17` com **9/9** testes em `PreviewTest` aprovados na JVM.
+- **Não verificado:** renderização visual interativa dos filtros/upscalers na janela desktop Swing, caminho OpenGL dedicado (sem `lwjgl-opengl` no cache offline), Windows, e build Gradle/APK + execução em aparelho Android real.
+
+### Como validar a Parte 2
+
+1. Execute o JAR desktop:
+   `java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+2. Abra uma ROM de **GBA**, **GB/GBC** ou **NES**:
+   - Confira que **Tela → Qualidade gráfica** está habilitado com **Original**, **Melhorada**, **Alta** e **Ajustes avançados…**.
+   - Alterne entre os presets e compare **Original** (pixel perfeito inalterado), **Melhorada** (Scale2x/EPX) e **Alta** (ampliação suavizada de bordas 2× + bilinear).
+   - Em **Ajustes avançados…**, teste salvar **por console** vs. **apenas para este jogo**, trocar efeitos (**Scanlines**, **Grade de LCD**, **CRT**) e ligar/desligar a redução automática de qualidade.
+3. Abra uma ROM de **DS** ou **N64** e confirme que **Tela → Qualidade gráfica** fica **desativado** com a dica explicando que o console ainda é experimental. (Opcional: crie `~/.emulador/console-quality.properties` com `N64.enabled=true` e reabra para conferir que habilita automaticamente por configuração.)
+
+**Commit sugerido:** `feat(video): adiciona menu Qualidade gráfica por console/jogo, Scale2x, suavização 2x e redução automática de FPS`
+
+## Parte 1 — Novo slogan ("TouEmu, o emulador da nostalgia") · verificado em testes e recursos
+
+O slogan oficial foi padronizado para **"TouEmu, o emulador da nostalgia"** sem alterar o nome do aplicativo (`TouEmu`), o logo nem os ícones:
+
+- **Fonte única (`core/AppInfo.java`):** define `AppInfo.NAME` (`"TouEmu"`) e `AppInfo.SLOGAN` (`"TouEmu, o emulador da nostalgia"`), compartilhados entre desktop e Android.
+- **Desktop (`DisplayPanel`, `EmulatorWindow`, `UiText`):** exibe o slogan na tela inicial abaixo do logo (e no nome acessível do painel) e adiciona o menu **Ajuda → Sobre o TouEmu…** com nome, versão, slogan, consoles e licenças.
+- **Android (`strings.xml`, `AndroidManifest.xml`, `GameSurface`, `MainActivity`, `AndroidDialogs`):** define `android:description="@string/app_description"` nos metadados do APK, exibe o slogan na tela inicial (`GameSurface.drawWelcome()` e barra superior inicial) e atualiza a janela **Sobre**.
+- **Documentação, instaladores e Release automática (`README.md`, `pom.xml`, `ui/pom.xml`, `docs/INSTALADORES.md`, `docs/ANDROID.md`, `.github/scripts/prepare-release.py`):** substitui a descrição antiga `TouEmu multiconsole emulator` no `jpackage` (`--description`), adiciona `<description>` no POM raiz, destaca o slogan no README/docs e inclui o slogan automaticamente nas notas geradas para o GitHub Releases.
+
+**Verificação e itens não verificados:**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **138 testes** (0 falhas, 0 erros), incluindo o novo teste `welcomeScreenAndBrandingUseOfficialSloganWithoutChangingAppName` em `DesktopFeaturesTest`.
+  - Script `.github/scripts/prepare-release.py` executado com Python 3 gerando `# TouEmu 0.2.0` seguido de `TouEmu, o emulador da nostalgia`; varredura no repositório confirmou ausência de slogans antigos.
+  - Todas as 19 classes do aplicativo Android compilaram em `--release 17` com **9/9** testes em `PreviewTest` aprovados na JVM.
+- **Não verificado:** exibição visual interativa na janela desktop Swing, pacotes finais `.deb`/`.exe` gerados pelo `jpackage` (Linux/Windows), APK gerado pelo Gradle/Android SDK em aparelho real e publicação real de Release no GitHub Actions.
+
+### Como validar a Parte 1
+
+1. Execute o JAR desktop e confira a tela inicial (logo + **"TouEmu, o emulador da nostalgia"** + lista de consoles + botão **Abrir ROM**) e o menu **Ajuda → Sobre o TouEmu…**:
+   `java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+2. Confira no [README.md](../README.md), em [ui/pom.xml](../ui/pom.xml), em [AndroidManifest.xml](../android/app/src/main/AndroidManifest.xml) e em [.github/scripts/prepare-release.py](../.github/scripts/prepare-release.py) que o slogan aparece de forma consistente e o nome/ícones continuam inalterados.
+
+**Commit sugerido:** `feat: atualiza slogan do TouEmu para "TouEmu, o emulador da nostalgia"`
+
+## Compatibilidade avançada de DS (3D completo) e N64 (detecção de save, RDP e áudio) · verificado em testes e benchmark
+
+Evoluímos a compatibilidade de hardware nos dois núcleos experimentais em Java puro (`nds/` e `n64/`), mantendo o desempenho acima da cadência nativa nas três ROMs reais de validação:
+
+- **Nintendo DS — pipeline 3D expandido (`DsGeometry`, `DsVideo`, `DsMemory`, `NdsConsole` `STATE_VERSION = 3`):**
+  - **Matriz de Vetores e Iluminação (4 luzes direcionais):** pilha independente de 32 matrizes de direção (sem escalonamento em `MTX_SCALE` `0x1b`, conforme GBATEK), suporte a `NORMAL (0x21)`, `DIF_AMB (0x30)`, `SPE_EMI (0x31)`, `LIGHT_VECTOR (0x32)`, `LIGHT_COLOR (0x33)` e tabela `SHININESS (0x34)` (128 entradas), além dos modos de transformação de UV 2 (Normal) e 3 (Vértice).
+  - **Testes de geometria em hardware:** `BOX_TEST (0x70)` atualizando `GXSTAT` (`0x04000600`) bit 1, `POS_TEST (0x71)` em `0x04000620..0x0400062c` e `VEC_TEST (0x72)` em `0x04000630..0x04000634`.
+  - **Recorte, culling, transparência, `CLEAR_COLOR` e neblina:** recorte Sutherland-Hodgman no plano próximo em clip-space (`w >= 0,001`) sem alocações (buffer pré-alocado), culling de faces frontais/traseiras (`POLYGON_ATTR` bits 6–7 com alternância de winding em strips), mistura alfa de polígonos translúcidos (`DISP3DCNT` bit 3, `ALPHA_TEST_REF` `0x340`, texturas `A3I5`/`A5I3`, controle de escrita no Z-buffer bit 11 e modo depth-equal bit 14), limpeza preguiçosa do plano traseiro com `CLEAR_COLOR (0x350)` / `CLEAR_DEPTH (0x354)` e neblina 3D (`DISP3DCNT` bit 7, `FOG_COLOR`, `FOG_OFFSET`, `FOG_TABLE`).
+  - **Validação visual em *Metroid Prime Hunters* (quadros 2400, 2700 e 3000):** além da cutscene Actimagine (Sylux), a tela de título (*Touch to Start*) e o menu (*Select a Game Mode*) passaram a exibir o cenário 3D completo com o túnel de circuitos verdes/ciano, o logotipo 3D e os halos translúcidos dos botões nas duas telas.
+- **Nintendo 64 — detecção automática de save, RDP e `AI_STATUS` (`N64SaveDetector`, `N64Console`, `N64Memory`, `Rdp`, `N64Audio`, desktop e Android):**
+  - **Detecção automática de save (`SaveType.AUTO` como padrão):** `N64SaveDetector` reconhece o cabeçalho avançado homebrew `ED` (`0x3c..0x3d` + nibble alto de `0x3f`, especificação pública n64brew) e IDs comerciais de 2 letras para EEPROM 4 Kbit (`NSM`, `NKT`, `NFX`, `NGE`, `NBK`, etc.), EEPROM 16 Kbit (`NDO`, `NB7`, `NPD`, `NFU`, `NYS`, etc.), SRAM 32 KiB (`NZL`, `NAL`, `NFZ`, etc.) e FlashRAM 128 KiB (`NZS`, `NMQ`, `NPO`, `NP3`, `NPF`, etc.), com fallback seguro para SRAM 32 KiB e opção manual preservada em desktop (`EmulatorWindow`) e Android (`AndroidDialogs`/`GameSession`).
+  - **RDP e Áudio:** mistura alfa no buffer de cor `RGBA32` e `IA88`, suporte a `PRIM_LOD_FRAC` (`0x3a` → `colors[14]` no combiner, exercitado na introdução de *Zelda: Ocarina of Time*) e exposição dos bits `AI_STATUS` (`0x0450000c`) bit 0 (espelho de FULL) e bit 25 (`DMA_ENABLE`).
+
+**Benchmarks isolados pós-alterações (1.200 quadros, aquecimento 120, `--bios-dir BIOS`, Linux x86-64, OpenJDK 27.0.1.0.3):**
+
+| ROM real (externa ao repositório) | FPS médio | Faixa dos 10 blocos | CPU / Vídeo / Áudio | Estado CPU / Checksum |
+| --- | ---: | ---: | --- | --- |
+| DS · *Metroid Prime - Hunters (USA, Rev 1)* | **144,82 FPS** | 98,64 – 491,27 FPS | 6,30 / 0,41 / 0,18 ms/q | `0x404c37136cf247df` / `0x2d9b161c` |
+| DS · *New Super Mario Bros. (USA)* | **99,60 FPS** | 57,55 – 173,58 FPS | 7,86 / 1,86 / 0,31 ms/q | `0xb29c76f41180cb3f` / `0xce2647f9` |
+| N64 · *Zelda: Ocarina of Time (USA, Rev 2)* | **73,76 FPS** | 62,25 – 278,88 FPS | 13,23 / 0,29 / 0,02 ms/q | `0x5cf6b5c1afdd81f7` (idêntico) / `0xe57fb3b6` |
+
+**Verificação e itens não verificados:**
+
+- **Verificado:**
+  - `mvn -o -pl ui -am -Djava.awt.headless=true verify` passou em **137 testes** (0 falhas, 0 erros, 0 ignorados), incluindo 5 novos testes unitários cobrindo `BOX_TEST`/`POS_TEST`/`VEC_TEST`, iluminação direcional + culling + transparência + `CLEAR_COLOR` + recorte near-plane no DS, `N64SaveDetector` (cabeçalho `ED` e IDs comerciais), `AI_STATUS` e blending `RGBA32`/`PRIM_LOD_FRAC` no RDP.
+  - Compilação `--release 17` de todas as 19 classes Android (`android/app/src/main/java/`) + execução dos **9/9 testes** de `PreviewTest` na JVM sem regressões.
+  - Capturas visuais de *Metroid Prime Hunters* e benchmarks isolados de 1.200 quadros nas três ROMs reais no Linux x86-64.
+- **Não verificado:** jogabilidade interativa na janela desktop Swing (fases 3D jogáveis de *Metroid Prime Hunters* e salvamento em jogos EEPROM/FlashRAM reais do N64), Windows, e build Gradle/APK + execução em aparelho Android real (sem Android SDK neste ambiente).
+
+### Como validar esta etapa
+
+1. Execute o JAR desktop atualizado e abra *Metroid Prime Hunters* (verificando o fundo 3D do título, menu e entrada em fase), *New Super Mario Bros.* e *Zelda: Ocarina of Time* (ou jogos N64 de EEPROM/FlashRAM como *Super Mario 64* / *Majora's Mask*, conferindo **Preferências → Memória de novos cartuchos do N64 → Automática**):
+   `java -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:+TieredCompilation -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+
+**Commit sugerido:** `feat(nds,n64): implementa 3D avançado no DS e detecção automática de save, blending RGBA32 e AI_STATUS no N64`
 
 ## Paridade completa do aplicativo Android com Windows e Linux · parcial (sem Android SDK neste ambiente)
 

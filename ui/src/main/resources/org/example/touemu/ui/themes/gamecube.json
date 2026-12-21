@@ -1,0 +1,31 @@
+{
+  "name": "GameCube · Índigo",
+  "colors": {
+    "desk": "#17162B",
+    "shell": "#3C356E",
+    "edge": "#121024",
+    "panel": "#252147",
+    "accent": "#9C8CFF",
+    "ink": "#F6F5FF",
+    "muted": "#C9C5E6",
+    "line": "#5B5399",
+    "selection": "#5348A3",
+    "warning": "#FFD56B",
+    "frame": "#4B428A",
+    "frame_light": "#7D73C4",
+    "frame_accent": "#9C8CFF",
+    "recess": "#131126",
+    "welcome": "#1C1A36",
+    "button_edge": "#B7ABFF"
+  },
+  "visual": {
+    "generation": 4,
+    "pixelation": 0.15,
+    "depth": 0.68,
+    "bevel": 0.6,
+    "shadow": 0.62,
+    "gloss": 0.72,
+    "fontStyle": "VECTOR",
+    "animation": 0.65
+  }
+}

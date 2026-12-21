@@ -52,11 +52,12 @@ class N64SessionTest {
     @Test
     void allSaveTypesKeepTheirSizeAndControllerPaksWhenReopened() throws IOException {
         for (var type : N64Console.SaveType.values()) {
+            int expectedCapacity = type == N64Console.SaveType.AUTO ? N64Console.SaveType.SRAM.capacity : type.capacity;
             byte[] data;
             try (var console = open('E', type)) {
                 data = console.batteryData();
-                assertEquals(type.capacity + 4 * 32768, data.length);
-                data[type.capacity - 1] = 77;
+                assertEquals(expectedCapacity + 4 * 32768, data.length);
+                data[expectedCapacity - 1] = 77;
                 data[data.length - 1] = 45;
                 console.store(directory, data);
             }
@@ -67,6 +68,62 @@ class N64SessionTest {
                 assertThrows(IllegalArgumentException.class, () -> reopened.restoreBatteryData(new byte[768]));
             }
         }
+    }
+
+    @Test
+    void autoDetectsSaveTypeFromAdvancedHeaderAndCommercialGameIds() throws IOException {
+        byte[] sm64 = headerRom('N', 'S', 'M', 'E', 0);
+        assertEquals(N64Console.SaveType.EEPROM_4K, N64SaveDetector.detect(sm64));
+
+        byte[] dk64 = headerRom('N', 'D', 'O', 'E', 0);
+        assertEquals(N64Console.SaveType.EEPROM_16K, N64SaveDetector.detect(dk64));
+
+        byte[] oot = headerRom('N', 'Z', 'L', 'E', 0);
+        assertEquals(N64Console.SaveType.SRAM, N64SaveDetector.detect(oot));
+
+        byte[] mm = headerRom('N', 'Z', 'S', 'E', 0);
+        assertEquals(N64Console.SaveType.FLASHRAM, N64SaveDetector.detect(mm));
+
+        byte[] homebrewFlash = headerRom('N', 'E', 'D', 'E', 0x50);
+        assertEquals(N64Console.SaveType.FLASHRAM, N64SaveDetector.detect(homebrewFlash));
+
+        byte[] homebrewEep16 = headerRom('N', 'E', 'D', 'E', 0x20);
+        assertEquals(N64Console.SaveType.EEPROM_16K, N64SaveDetector.detect(homebrewEep16));
+
+        byte[] unknown = headerRom('N', 'Q', 'Q', 'E', 0);
+        assertEquals(N64Console.SaveType.SRAM, N64SaveDetector.detect(unknown));
+
+        var rom = RomLoader.load(Files.write(directory.resolve("mm.z64"), mm));
+        try (var console = new N64Console(rom, directory, N64Console.SaveType.AUTO)) {
+            assertEquals(N64Console.SaveType.FLASHRAM, console.activeSaveType());
+            assertEquals(N64Console.SaveType.FLASHRAM.capacity + 4 * 32768, console.batteryData().length);
+        }
+    }
+
+    private static byte[] headerRom(char category, char id0, char id1, char region, int version) {
+        ByteBuffer cart = ByteBuffer.allocate(4096);
+        cart.putInt(0, 0x80371240);
+        cart.put(0x3b, (byte) category);
+        cart.put(0x3c, (byte) id0);
+        cart.put(0x3d, (byte) id1);
+        cart.put(0x3e, (byte) region);
+        cart.put(0x3f, (byte) version);
+        cart.putInt(0x40, 0x1000ffff);
+        return cart.array();
+    }
+
+    @Test
+    void audioStatusReportsFullMirrorAndDmaEnableBits() {
+        byte[] ram = new byte[4096];
+        var audio = new N64Audio(ram, () -> { }, 1);
+        assertEquals(0, audio.read(12));
+        audio.write(8, 1); // AI_CONTROL DMA enable
+        assertEquals(0x02000000, audio.read(12));
+        audio.write(0, 0);
+        audio.write(4, 16); // Queue slot 1 -> busy
+        assertEquals(0x42000000, audio.read(12));
+        audio.write(4, 16); // Queue slot 2 -> busy + full (bit 31 and bit 0)
+        assertEquals(0xc2000001, audio.read(12));
     }
 
     @Test

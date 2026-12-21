@@ -1,0 +1,335 @@
+package org.example.touemu.gamecube;
+
+import org.example.touemu.core.RomImage;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
+
+/**
+ * Clean-room GameCube DVD Interface (DI 0xCC006000), disc stream reader (ISO/GCM, CISO, GCZ)
+ * and DOL executable loader per public YAGCD documentation.
+ */
+public final class GameCubeDvd {
+    public record DolLoadResult(boolean loaded, int entryPoint, int bytesLoaded, String note) {}
+
+    private final RomImage rom;
+    private final GameCubeDisc disc;
+
+    // DI hardware registers (0xCC006000..0xCC006024)
+    private int disr;
+    private int dicvr;
+    private int dicmdbuf0;
+    private int dicmdbuf1;
+    private int dicmdbuf2;
+    private int dimar;
+    private int dilength;
+    private int dicr;
+    private int diimmbuf;
+    private int dicfg = 1;
+    private int dmaReadCount;
+
+    // CISO / GCZ metadata cached on demand
+    private byte[] cisoMap;
+    private int cisoBlockSize;
+    private int gczBlockSize;
+    private long[] gczOffsets;
+    private long gczDataStart;
+
+    public GameCubeDvd(RomImage rom, GameCubeDisc disc) {
+        this.rom = rom;
+        this.disc = disc;
+        reset();
+    }
+
+    public void reset() {
+        disr = 0;
+        dicvr = 0;
+        dicmdbuf0 = dicmdbuf1 = dicmdbuf2 = 0;
+        dimar = dilength = dicr = diimmbuf = 0;
+        dicfg = 1;
+        dmaReadCount = 0;
+    }
+
+    public int dmaReadCount() { return dmaReadCount; }
+
+    /**
+     * Loads the main DOL executable from the disc (or directly if the image is a raw .dol)
+     * into MEM1 and initializes GameCube OS low-memory boot globals (0x80000000..0x800000FF).
+     */
+    public DolLoadResult bootIntoMemory(GameCubeMemory mem) throws IOException {
+        // Initialize standard OS low-memory globals (YAGCD Memory Map)
+        byte[] idBytes = disc.gameId().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        for (int i = 0; i < Math.min(6, idBytes.length); i++) mem.write8(0x8000_0000 + i, idBytes[i]);
+        mem.write32(0x8000_001C, 0xC233_9F3D); // GameCube DVD magic
+        mem.write32(0x8000_0020, 0x0D15_EA5E); // Boot magic
+        mem.write32(0x8000_0024, 1);           // Version
+        mem.write32(0x8000_0028, GameCubeMemory.MEM1_SIZE); // Physical memory size = 24 MiB
+        mem.write32(0x8000_002C, 0x0000_0001); // Console type = retail
+        mem.write32(0x8000_0030, 0x0000_0000); // ArenaLo = 0 so OSInit uses the DOL's own _ArenaLo symbol!
+        int arenaHi = 0x8170_0000;
+        mem.write32(0x8000_0034, arenaHi);     // ArenaHi
+        mem.write32(0x8000_00F0, GameCubeMemory.MEM1_SIZE); // Simulated MEM1 size
+        mem.write32(0x8000_00F8, 162_000_000); // Bus clock = 162 MHz
+        mem.write32(0x8000_00FC, 486_000_000); // CPU clock = 486 MHz
+        mem.write32(0x8000_00CC, disc.region() == GameCubeFirmware.Region.EUR ? 1 : 0); // VI TV mode
+
+        // Load FST into upper MEM1 if present and small enough
+        if (disc.fstOffset() > 0 && disc.fstSize() > 0 && disc.fstSize() <= 4 * 1024 * 1024) {
+            int fstAddr = (arenaHi - (int) disc.fstSize()) & ~0x1F;
+            byte[] fst = readDiscBytes(disc.fstOffset(), (int) disc.fstSize());
+            mem.writeBytes(fstAddr, fst, 0, fst.length);
+            mem.write32(0x8000_0038, fstAddr);
+            mem.write32(0x8000_003C, (int) disc.fstSize());
+            arenaHi = fstAddr;
+            mem.write32(0x8000_0034, arenaHi);
+        }
+
+        // Load 8 KiB BI2 disc info block (disc offset 0x0440) right below FST and store pointer at 0x800000F4
+        if (disc.format() != GameCubeDisc.Format.DOL) {
+            byte[] bi2 = readDiscBytes(0x0440, 0x2000);
+            if (bi2.length >= 0x20) {
+                int bi2Addr = (arenaHi - 0x2000) & ~0x1F;
+                mem.writeBytes(bi2Addr, bi2, 0, bi2.length);
+                mem.write32(0x8000_00F4, bi2Addr);
+                arenaHi = bi2Addr;
+                mem.write32(0x8000_0034, arenaHi);
+            }
+        }
+
+        if (disc.dolOffset() == 0 && disc.format() != GameCubeDisc.Format.DOL) {
+            return new DolLoadResult(false, 0, 0, "Disco sem offset DOL válido (0x0).");
+        }
+        long dolOff = disc.format() == GameCubeDisc.Format.DOL ? 0 : disc.dolOffset();
+        byte[] dolHeader = readDiscBytes(dolOff, 0x100);
+        if (dolHeader.length < 0x100) {
+            return new DolLoadResult(false, 0, 0, "Cabeçalho DOL truncado.");
+        }
+        ByteBuffer be = ByteBuffer.wrap(dolHeader).order(ByteOrder.BIG_ENDIAN);
+        // Zero BSS FIRST because on retail GameCube DOLs (CodeWarrior linker), [bssAddr, bssAddr+bssSize)
+        // spans across .sdata and .sdata2 (sections 7..17), which must be loaded ON TOP of the zeroed BSS!
+        int bssAddr = be.getInt(0xD8);
+        int bssSize = be.getInt(0xDC);
+        if (bssSize > 0 && bssSize <= GameCubeMemory.MEM1_SIZE && bssAddr != 0) {
+            mem.zeroRange(bssAddr, bssSize);
+        }
+        int totalBytes = 0;
+        // 7 text sections (0..6) + 11 data sections (7..17)
+        for (int i = 0; i < 18; i++) {
+            int secFileOff = be.getInt(i * 4);
+            int secAddr = be.getInt(0x48 + i * 4);
+            int secSize = be.getInt(0x90 + i * 4);
+            if (secSize <= 0 || secSize > GameCubeMemory.MEM1_SIZE) continue;
+            byte[] secData = readDiscBytes(dolOff + Integer.toUnsignedLong(secFileOff), secSize);
+            mem.writeBytes(secAddr, secData, 0, secData.length);
+            totalBytes += secData.length;
+        }
+        int entry = be.getInt(0xE0);
+        if (entry == 0) {
+            return new DolLoadResult(false, 0, totalBytes, "Ponto de entrada DOL nulo.");
+        }
+        return new DolLoadResult(true, entry, totalBytes,
+                "DOL carregado em 0x" + Integer.toHexString(entry) + " (" + totalBytes + " B).");
+    }
+
+    public int read32(int reg) {
+        return switch (reg & 0x3F) {
+            case 0x00 -> disr;
+            case 0x04 -> dicvr;
+            case 0x08 -> dicmdbuf0;
+            case 0x0C -> dicmdbuf1;
+            case 0x10 -> dicmdbuf2;
+            case 0x14 -> dimar;
+            case 0x18 -> dilength;
+            case 0x1C -> dicr;
+            case 0x20 -> diimmbuf;
+            case 0x24 -> dicfg;
+            default -> 0;
+        };
+    }
+
+    public void write32(int reg, int value, GameCubeMemory mem) {
+        switch (reg & 0x3F) {
+            case 0x00 -> {
+                // Writing 1 to bits 2, 4, 6 clears DEINT, TCINT, BRKINT
+                disr = (disr & ~(value & 0x54)) & ~0x2A | (value & 0x2A);
+                updatePiIrq(mem);
+            }
+            case 0x04 -> {
+                dicvr = (dicvr & ~(value & 4)) & ~2 | (value & 2);
+                updatePiIrq(mem);
+            }
+            case 0x08 -> dicmdbuf0 = value;
+            case 0x0C -> dicmdbuf1 = value;
+            case 0x10 -> dicmdbuf2 = value;
+            case 0x14 -> dimar = value & 0x03FF_FFE0;
+            case 0x18 -> dilength = value & 0xFFFF_FFE0;
+            case 0x1C -> {
+                dicr = value & 7;
+                if ((dicr & 1) != 0) { // TSTART
+                    executeCommand(mem);
+                }
+            }
+            case 0x20 -> diimmbuf = value;
+            default -> { }
+        }
+    }
+
+    private void executeCommand(GameCubeMemory mem) {
+        int cmd = (dicmdbuf0 >>> 24) & 0xFF;
+        boolean dma = (dicr & 2) != 0;
+        switch (cmd) {
+            case 0xA8 -> { // Read Disc (DMA)
+                long discOff = Integer.toUnsignedLong(dicmdbuf1) << 2;
+                int len = Math.min(dilength, dicmdbuf2);
+                if (dma && len > 0) {
+                    try {
+                        byte[] chunk = readDiscBytes(discOff, len);
+                        mem.writeBytes(0x8000_0000 | dimar, chunk, 0, chunk.length);
+                        dimar += chunk.length;
+                        dilength = Math.max(0, dilength - chunk.length);
+                        dmaReadCount++;
+                    } catch (IOException ignored) {
+                        disr |= 0x04; // DEINT
+                    }
+                }
+            }
+            case 0x12 -> { // Inquiry -> write standard GC DVD drive revision info
+                if (dma && dilength >= 32) {
+                    mem.write32(0x8000_0000 | dimar, 0x0000_0002);
+                    mem.write32(0x8000_0000 | (dimar + 4), 0x2001_0608);
+                    dimar += 32;
+                    dilength = 0;
+                }
+            }
+            case 0xE0 -> diimmbuf = 0; // Request Error -> No Error
+            default -> { }
+        }
+        dicr &= ~1;     // Clear TSTART
+        disr |= 0x10;   // TCINT (transfer complete)
+        updatePiIrq(mem);
+    }
+
+    public boolean isInterruptActive() {
+        return ((disr & 0x40) != 0 && (disr & 0x20) != 0)
+                || ((disr & 0x10) != 0 && (disr & 0x08) != 0)
+                || ((disr & 0x04) != 0 && (disr & 0x02) != 0)
+                || ((dicvr & 0x04) != 0 && (dicvr & 0x02) != 0);
+    }
+
+    private void updatePiIrq(GameCubeMemory mem) {
+        mem.setPiInterrupt(GameCubeMemory.PI_IRQ_DI, isInterruptActive());
+    }
+
+    public byte[] readDiscBytes(long discOffset, int length) throws IOException {
+        if (length <= 0) return new byte[0];
+        return switch (disc.format()) {
+            case ISO_GCM, DOL -> readRaw(discOffset, length);
+            case CISO -> readCiso(discOffset, length);
+            case GCZ -> readGcz(discOffset, length);
+            case RVZ -> new byte[length]; // Full RVZ zstd/rvzpack stream planned for future milestone
+        };
+    }
+
+    private byte[] readCiso(long discOffset, int length) throws IOException {
+        if (cisoMap == null) {
+            byte[] hdr = readRaw(0, 0x8000);
+            cisoBlockSize = ByteBuffer.wrap(hdr, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            cisoMap = Arrays.copyOfRange(hdr, 8, 0x8000);
+        }
+        if (cisoBlockSize <= 0) return new byte[length];
+        byte[] out = new byte[length];
+        int pos = 0;
+        while (pos < length) {
+            long off = discOffset + pos;
+            int blockIdx = (int) (off / cisoBlockSize);
+            int inBlock = (int) (off % cisoBlockSize);
+            int chunk = Math.min(length - pos, cisoBlockSize - inBlock);
+            if (blockIdx >= 0 && blockIdx < cisoMap.length && cisoMap[blockIdx] == 1) {
+                int physBlock = 0;
+                for (int i = 0; i < blockIdx; i++) if (cisoMap[i] == 1) physBlock++;
+                long physOff = 0x8000L + (long) physBlock * cisoBlockSize + inBlock;
+                byte[] part = readRaw(physOff, chunk);
+                System.arraycopy(part, 0, out, pos, Math.min(chunk, part.length));
+            }
+            pos += chunk;
+        }
+        return out;
+    }
+
+    private byte[] readGcz(long discOffset, int length) throws IOException {
+        if (gczOffsets == null) {
+            byte[] hdr = readRaw(0, 32);
+            ByteBuffer le = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN);
+            gczBlockSize = le.getInt(24);
+            int numBlocks = le.getInt(28);
+            byte[] tbl = readRaw(32, numBlocks * 8);
+            ByteBuffer tb = ByteBuffer.wrap(tbl).order(ByteOrder.LITTLE_ENDIAN);
+            gczOffsets = new long[numBlocks];
+            for (int i = 0; i < numBlocks; i++) gczOffsets[i] = tb.getLong(i * 8);
+            gczDataStart = 32L + numBlocks * 12L;
+        }
+        if (gczBlockSize <= 0 || gczOffsets.length == 0) return new byte[length];
+        byte[] out = new byte[length];
+        int pos = 0;
+        while (pos < length) {
+            long off = discOffset + pos;
+            int blockIdx = (int) (off / gczBlockSize);
+            int inBlock = (int) (off % gczBlockSize);
+            int chunk = Math.min(length - pos, gczBlockSize - inBlock);
+            if (blockIdx >= 0 && blockIdx < gczOffsets.length) {
+                long raw = gczOffsets[blockIdx];
+                boolean uncompressed = (raw & 0x8000_0000_0000_0000L) != 0;
+                long start = raw & 0x7FFF_FFFF_FFFF_FFFFL;
+                long end = blockIdx + 1 < gczOffsets.length
+                        ? (gczOffsets[blockIdx + 1] & 0x7FFF_FFFF_FFFF_FFFFL)
+                        : (rom.contentSize() - gczDataStart);
+                int compLen = (int) Math.max(0, Math.min(1024 * 1024, end - start));
+                byte[] rawBlock = readRaw(gczDataStart + start, compLen);
+                byte[] dec = uncompressed ? rawBlock : inflate(rawBlock, gczBlockSize);
+                if (dec != null && inBlock < dec.length) {
+                    System.arraycopy(dec, inBlock, out, pos, Math.min(chunk, dec.length - inBlock));
+                }
+            }
+            pos += chunk;
+        }
+        return out;
+    }
+
+    private static byte[] inflate(byte[] compressed, int maxOut) {
+        Inflater inf = new Inflater();
+        try {
+            inf.setInput(compressed);
+            byte[] out = new byte[maxOut];
+            int n = inf.inflate(out);
+            return n > 0 ? Arrays.copyOf(out, n) : null;
+        } catch (DataFormatException e) {
+            return null;
+        } finally {
+            inf.end();
+        }
+    }
+
+    private byte[] readRaw(long offset, int length) throws IOException {
+        if (length <= 0) return new byte[0];
+        if (!rom.isStreamed()) {
+            byte[] all = rom.bytes();
+            if (offset >= all.length) return new byte[0];
+            int avail = (int) Math.min(length, all.length - offset);
+            return Arrays.copyOfRange(all, (int) offset, (int) offset + avail);
+        }
+        try (FileChannel ch = FileChannel.open(rom.path(), StandardOpenOption.READ)) {
+            if (offset >= ch.size()) return new byte[0];
+            int avail = (int) Math.min(length, ch.size() - offset);
+            ByteBuffer buf = ByteBuffer.allocate(avail);
+            ch.position(offset);
+            while (buf.hasRemaining() && ch.read(buf) >= 0) { }
+            return buf.array();
+        }
+    }
+}

@@ -21,9 +21,24 @@ final class UiText {
             Áudio|Audio
             Tela|Display
             Preferências|Preferences
+            Ajuda|Help
+            Sobre o TouEmu…|About TouEmu…
+            Sobre o TouEmu|About TouEmu
             Idioma|Language
             Temas por console…|Console themes…
             Temas por console|Console themes
+            Evolução visual|Visual evolution
+            Reduzir movimento|Reduce motion
+            Nível de geração visual|Visual generation level
+            Geração|Generation
+            Fonte|Font
+            Pixelação|Pixelation
+            Profundidade|Depth
+            Bisel|Bevel
+            Sombra|Shadow
+            Brilho|Gloss
+            Animação|Animation
+            Alto contraste|High contrast
             Tema|Theme
             Retrô (padrão)|Retro (default)
             Retrô|Retro
@@ -140,6 +155,23 @@ final class UiText {
             Original|Original
             Esticar|Stretch
             Filtro|Filter
+            Qualidade gráfica|Graphics quality
+            Melhorada|Enhanced
+            Alta|High
+            Ajustes avançados…|Advanced settings…
+            Preset|Preset
+            Nenhum (Original)|None (Original)
+            Ampliação suavizada de bordas 2×|Edge-smoothed 2× upscale
+            Nenhum|None
+            Ampliação de pixel art|Pixel-art upscaler
+            Efeito de tela|Screen effect
+            Filtro bilinear|Bilinear filter
+            Filtragem de texturas 3D|3D texture filtering
+            Suavização de bordas (AA)|Anti-aliasing (AA)
+            Reduzir qualidade automaticamente quando o FPS cair|Automatically reduce quality when FPS drops
+            Salvar para o console |Save for console 
+            Salvar apenas para este jogo|Save for this game only
+            Usar padrão do console|Use console default
             Pixel perfeito|Pixel perfect
             Suavizado|Smooth
             Grade de LCD|LCD grid

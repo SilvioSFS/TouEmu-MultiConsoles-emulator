@@ -20,6 +20,8 @@ final class GameLibrary {
             return switch (console) {
                 case NDS -> "Nintendo DS · experimental";
                 case N64 -> "Nintendo 64 · experimental";
+                case GAMECUBE -> "GameCube · experimental";
+                case N3DS -> "Nintendo 3DS · experimental";
                 default -> console.name();
             };
         }

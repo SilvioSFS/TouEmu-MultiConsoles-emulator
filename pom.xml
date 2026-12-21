@@ -7,6 +7,7 @@
   <version>0.1.0</version>
   <packaging>pom</packaging>
   <name>TouEmu</name>
+  <description>TouEmu, o emulador da nostalgia</description>
 
   <modules>
     <module>core</module>
@@ -15,6 +16,8 @@
     <module>nes</module>
     <module>nds</module>
     <module>n64</module>
+    <module>3ds</module>
+    <module>gamecube</module>
     <module>ui</module>
   </modules>
 

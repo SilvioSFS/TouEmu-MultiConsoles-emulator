@@ -33,19 +33,35 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
 
     static InputBindings defaults(ConsoleType console, int player) {
         InputBindings base = defaults(player);
-        if (console != ConsoleType.NDS && console != ConsoleType.N64) return base;
-        InputBindings padBase = player > 2 && console == ConsoleType.N64 ? defaults(2) : base;
+        if (console != ConsoleType.NDS && console != ConsoleType.N64
+                && console != ConsoleType.GAMECUBE && console != ConsoleType.N3DS) return base;
+        boolean fourPort = console == ConsoleType.N64 || console == ConsoleType.GAMECUBE;
+        InputBindings padBase = player > 2 && fourPort ? defaults(2) : base;
         var keys = new EnumMap<ControlAction, Integer>(ControlAction.class);
         var standard = new EnumMap<ControlAction, PadControl>(ControlAction.class);
         keys.putAll(base.keys());
         standard.putAll(padBase.standard());
-        if (console == ConsoleType.NDS) {
+        if (console == ConsoleType.NDS || console == ConsoleType.N3DS) {
             if (player == 1) {
                 keys.put(X, KeyEvent.VK_D);
                 keys.put(Y, KeyEvent.VK_F);
+                if (console == ConsoleType.N3DS) {
+                    keys.put(Z, KeyEvent.VK_Q);
+                    keys.put(C_UP, KeyEvent.VK_T);
+                    keys.put(C_DOWN, KeyEvent.VK_G);
+                    keys.put(C_LEFT, KeyEvent.VK_F);
+                    keys.put(C_RIGHT, KeyEvent.VK_H);
+                }
             }
             standard.put(X, button(2));
             standard.put(Y, button(3));
+            if (console == ConsoleType.N3DS) {
+                standard.put(Z, new PadControl(PadControl.Kind.AXIS_POSITIVE, 4));
+                standard.put(C_UP, new PadControl(PadControl.Kind.AXIS_NEGATIVE, 3));
+                standard.put(C_DOWN, new PadControl(PadControl.Kind.AXIS_POSITIVE, 3));
+                standard.put(C_LEFT, new PadControl(PadControl.Kind.AXIS_NEGATIVE, 2));
+                standard.put(C_RIGHT, new PadControl(PadControl.Kind.AXIS_POSITIVE, 2));
+            }
             standard.remove(TURBO_A);
             standard.remove(TURBO_B);
         } else {
@@ -54,6 +70,12 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
             standard.put(C_DOWN, new PadControl(PadControl.Kind.AXIS_POSITIVE, 3));
             standard.put(C_LEFT, new PadControl(PadControl.Kind.AXIS_NEGATIVE, 2));
             standard.put(C_RIGHT, new PadControl(PadControl.Kind.AXIS_POSITIVE, 2));
+            if (console == ConsoleType.GAMECUBE) {
+                standard.put(X, button(2));
+                standard.put(Y, button(3));
+                standard.remove(TURBO_A);
+                standard.remove(TURBO_B);
+            }
             if (player == 1) {
                 keys.put(L, KeyEvent.VK_Q);
                 keys.put(R, KeyEvent.VK_E);
@@ -66,6 +88,10 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
                 keys.put(C_DOWN, KeyEvent.VK_G);
                 keys.put(C_LEFT, KeyEvent.VK_F);
                 keys.put(C_RIGHT, KeyEvent.VK_H);
+                if (console == ConsoleType.GAMECUBE) {
+                    keys.put(X, KeyEvent.VK_C);
+                    keys.put(Y, KeyEvent.VK_V);
+                }
             }
         }
         return new InputBindings(keys, standard, padBase.raw(),

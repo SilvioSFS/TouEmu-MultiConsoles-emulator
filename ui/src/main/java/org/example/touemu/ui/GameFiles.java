@@ -20,7 +20,7 @@ final class GameFiles {
     static final int THUMBNAIL_WIDTH = 120;
     static final int THUMBNAIL_HEIGHT = 80;
     private static final int MAGIC = 0x54455331;
-    private static final int MAX_STATE_BYTES = 16 * 1024 * 1024;
+    private static final int MAX_STATE_BYTES = 64 * 1024 * 1024;
     private static final String PLATFORM = System.getProperty("os.name") + "/" + System.getProperty("os.arch")
             + "/" + ByteOrder.nativeOrder();
     private static final String VERSION = appVersion();

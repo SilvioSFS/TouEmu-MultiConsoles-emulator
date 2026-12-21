@@ -4,6 +4,7 @@ import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.Input;
 import org.example.touemu.core.LinkedConsole;
+import org.example.touemu.gamecube.GameCubeConsole;
 import org.example.touemu.nes.NesConsole;
 
 import java.io.BufferedInputStream;
@@ -63,7 +64,7 @@ final class AndroidNetplay implements AutoCloseable {
     }
 
     static boolean supports(Console console) {
-        return console instanceof NesConsole || console instanceof LinkedConsole;
+        return console instanceof NesConsole || console instanceof LinkedConsole || console instanceof GameCubeConsole;
     }
 
     static Game describe(Console console) {
@@ -74,7 +75,10 @@ final class AndroidNetplay implements AutoCloseable {
         if (console instanceof NesConsole nes) {
             return new Game(ConsoleType.NES, nes.rom().sha256(), new byte[0], 0L, fingerprint(nes));
         }
-        throw new IllegalArgumentException("Netplay experimental disponível para NES e cabo link GBA/GBC.");
+        if (console instanceof GameCubeConsole gc) {
+            return new Game(ConsoleType.GAMECUBE, gc.rom().sha256(), new byte[HASH_BYTES], 0L, fingerprint(gc));
+        }
+        throw new IllegalArgumentException("Netplay experimental disponível para NES, GameCube e cabo link GBA/GBC.");
     }
 
     static long fingerprint(Console console) {

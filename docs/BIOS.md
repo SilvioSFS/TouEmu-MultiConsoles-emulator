@@ -1,4 +1,40 @@
-# BIOS e boot ROM
+# BIOS, chaves e boot ROM
+
+> **Regra de segurança e repositório:** o arquivo `.gitignore` bloqueia `/BIOS/`, `BIOS/**`, chaves (`aes_keys.txt`, `boot9.bin`, `boot11.bin`, `seeddb.bin`), `.torrent` e todas as extensões de ROMs/discos (incluindo `.3ds`, `.cci`, `.cia`, `.cxi`, `.3dsx`, `.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz`). O `.gitattributes` também exclui `/BIOS` e esses formatos dos pacotes de código-fonte. **Nenhuma BIOS, chave ou ROM entra nos instaladores `.deb`, `.exe` ou `.apk`.**
+
+## Inventário atual da pasta `BIOS/` local
+
+Levantamento dos arquivos presentes na pasta `BIOS/` da máquina de desenvolvimento (mantidos fora do Git e dos instaladores):
+
+| Arquivo encontrado em `BIOS/` | Tamanho | Console | Mapeamento e situação |
+| --- | ---: | --- | --- |
+| `gba_bios.bin` | 16.384 B | GBA | BIOS solta válida (16 KiB) |
+| `gba_bios.zip` | 13.660 B | GBA | Pacote ZIP com `gba_bios.bin` (preferido sobre o solto) |
+| `GBC Bios (gbc_bios.bin).zip` | 2.151 B | GB/GBC | Pacote ZIP com `gbc_bios.bin` (2.304 B) |
+| `Nintendo DS Bios and Firmware.rar` | 276.418 B | Nintendo DS | Pacote RAR com `biosnds7.rom` (16 KiB), `biosnds9.rom` (4 KiB) e `firmware.bin` (256 KiB) lidos em memória |
+| `GCN_BIOS.zip` | 5.479.047 B | **GameCube** | **Aceito diretamente em memória:** contém `USA/IPL.bin` (2 MiB), `EUR/IPL.bin` (2 MiB) e `JAP/IPL.bin` (2 MiB) |
+| `3ds.zip` | 63.508 B | **Nintendo 3DS** | **Aceito diretamente em memória:** contém `boot9.bin` (64 KiB · retail verificado; extrai automaticamente os 20 slots KeyX `0x2C..0x3F`) e `boot11.bin` (64 KiB · retail verificado). Para decifrar jogos comerciais 3DS cifrados ainda falta `aes_keys.txt` com `generator` e chaves 7.x/9.x (`seeddb.bin` opcional para títulos 9.6+) |
+| `Z64 BIOS.7z` | 2.285.529 B | N64 (não aplicável) | Firmware do acessório Mr. Backup Z64 — não serve como `pif.rom` (N64 usa boot HLE) |
+| `SNES Bios.zip` | 214.916 B | SNES (futuro) | Não utilizado pelos consoles atuais |
+| `5422_20240206_archive.torrent` | 1.816 B | — | Arquivo `.torrent` ignorado pelo carregador |
+
+Use o **Assistente de BIOS e chaves** no desktop (**Arquivo → BIOS → Assistente de BIOS e chaves…**) ou no Android (**Menu → Arquivo → BIOS e Firmware → Ver relatório de BIOS / Firmware…**) para inspecionar todos os consoles, os arquivos encontrados, os tamanhos validados e mensagens em português sobre o que falta ou está inválido.
+
+## Nintendo 3DS e Nintendo GameCube (experimentais)
+
+| Console | Arquivo / pacote aceito (nomes comuns) | Tamanho esperado | Observação |
+| --- | --- | ---: | --- |
+| **Nintendo 3DS** | `aes_keys.txt`, `keys.txt`, `3ds_aes_keys.txt` (solto ou em `.zip`) | Texto (`key=hex32`) | Obrigatório apenas para cartuchos/CIAs cifrados: fornece `generator` (constante do KeyScrambler de hardware) e chaves 7.x/9.x (`slot0x25KeyX`, `slot0x18KeyX`, `slot0x1BKeyX`); combina-se automaticamente com os slots `0x2C..0x3F` extraídos do `boot9.bin` |
+| **Nintendo 3DS** | `3ds.zip` ou `boot9.bin`, `boot9_prot.bin` | 64 KiB (65.536 B) ou 32 KiB (32.768 B) | Lido solto ou direto em memória de `.zip`; valida SHA-256 retail e extrai automaticamente os 20 slots KeyX `0x2C..0x3F` em memória |
+| **Nintendo 3DS** | `3ds.zip` ou `boot11.bin`, `boot11_prot.bin` | 64 KiB (65.536 B) ou 32 KiB (32.768 B) | Lido solto ou direto em memória de `.zip`; valida tamanho e SHA-256 retail |
+| **Nintendo 3DS** | `seeddb.bin` (solto ou em `.zip`) | Múltiplo de 32 B (+ cabeçalho 16 B) | Opcional (para títulos 9.6+ que usam seed criptográfica) |
+| **GameCube** | `GCN_BIOS.zip` (`USA/IPL.bin`, `EUR/IPL.bin`, `JAP/IPL.bin`) ou `IPL.bin`, `ipl.bin`, `ipl_usa.bin`, `ipl_eur.bin`, `ipl_jap.bin`, `gc_ipl.bin` | 2 MiB (2.097.152 B) | Opcional: quando presente e válido, seleciona a região do disco; se ausente, usa inicialização HLE experimental |
+
+### Mensagens de validação (3DS e GameCube)
+
+- **Arquivo aceito:** mostra caminho, origem (arquivo solto ou entrada dentro de `GCN_BIOS.zip`), tamanho exato e número de slots de chave AES carregados no 3DS.
+- **Ausente:** informa o nome esperado e explica se o console ainda pode abrir homebrews/imagens decifradas (3DS) ou boot HLE (GameCube).
+- **Tamanho inválido ou chave malformada:** mostra o arquivo, os bytes encontrados vs. o tamanho esperado (ou a linha inválida de `aes_keys.txt`) em português, sem derrubar o aplicativo.
 
 ## Firmware experimental de Nintendo DS e Nintendo 64
 

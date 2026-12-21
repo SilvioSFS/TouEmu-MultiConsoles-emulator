@@ -1,0 +1,868 @@
+package org.example.touemu.gamecube;
+
+import java.util.Arrays;
+
+/**
+ * Clean-room Nintendo GameCube Flipper GPU software renderer (GX FIFO, CP/XF/BP registers,
+ * 16-stage TEV combiner, Flipper tiled textures, 640×528 EFB with 24-bit Z-buffer and
+ * EFB→XFB YUY2 copy) implemented strictly from public YAGCD specifications.
+ */
+public final class FlipperGpu {
+    public static final int EFB_WIDTH = 640;
+    public static final int EFB_HEIGHT = 528;
+
+    private final GameCubeMemory mem;
+
+    // 640×528 Embedded Framebuffer (ARGB8888 color + 24-bit depth)
+    private final int[] efbColor = new int[EFB_WIDTH * EFB_HEIGHT];
+    private final int[] efbDepth = new int[EFB_WIDTH * EFB_HEIGHT];
+
+    // GX FIFO byte queue (reused with zero allocations per frame)
+    private byte[] fifo = new byte[256 * 1024];
+    private int fifoRead;
+    private int fifoWrite;
+
+    // CP (Command Processor) state: VCD, VAT, array base & stride
+    private int vcdLo;
+    private int vcdHi;
+    private final int[] vatA = new int[8];
+    private final int[] vatB = new int[8];
+    private final int[] vatC = new int[8];
+    private final int[] arrayBase = new int[16];
+    private final int[] arrayStride = new int[16];
+
+    // XF (Transform Unit) state: matrix RAM (256 floats) + control regs (0x1000..0x105F)
+    private final float[] xfMatMem = new float[256];
+    private final int[] xfRegs = new int[96];
+
+    // BP (Blitting Processor) 24-bit registers (0x00..0xFF)
+    private final int[] bpRegs = new int[256];
+    // TEV color registers PREV(0), C0(1), C1(2), C2(3)
+    private final int[] tevRegArgb = new int[4];
+
+    // Scratch vertex assembly buffers
+    private static final int MAX_VERTS = 4096;
+    private final float[] vx = new float[MAX_VERTS];
+    private final float[] vy = new float[MAX_VERTS];
+    private final float[] vz = new float[MAX_VERTS];
+    private final int[] vcol = new int[MAX_VERTS];
+    private final float[] vu = new float[MAX_VERTS];
+    private final float[] vv = new float[MAX_VERTS];
+
+    private int drawCallCount;
+    private int trianglesDrawn;
+    private int efbCopies;
+
+    public FlipperGpu(GameCubeMemory mem) {
+        this.mem = mem;
+        reset();
+    }
+
+    public void reset() {
+        Arrays.fill(efbColor, 0xFF000000);
+        Arrays.fill(efbDepth, 0x00FF_FFFF);
+        fifoRead = fifoWrite = 0;
+        vcdLo = vcdHi = 0;
+        Arrays.fill(vatA, 0);
+        Arrays.fill(vatB, 0);
+        Arrays.fill(vatC, 0);
+        Arrays.fill(arrayBase, 0);
+        Arrays.fill(arrayStride, 0);
+        Arrays.fill(xfMatMem, 0.0f);
+        // Identity 4×3 modelview at matrix slot 0
+        xfMatMem[0] = 1.0f;
+        xfMatMem[5] = 1.0f;
+        xfMatMem[10] = 1.0f;
+        Arrays.fill(xfRegs, 0);
+        // Default viewport 640×480
+        setXfFloat(0x1A, 320.0f);  // scaleX
+        setXfFloat(0x1B, -240.0f); // scaleY
+        setXfFloat(0x1C, 16777215.0f); // scaleZ
+        setXfFloat(0x1D, 320.0f);  // offsetX
+        setXfFloat(0x1E, 240.0f);  // offsetY
+        setXfFloat(0x1F, 16777215.0f); // offsetZ
+        // Default orthographic identity projection
+        setXfFloat(0x20, 1.0f);
+        setXfFloat(0x21, 0.0f);
+        setXfFloat(0x22, 1.0f);
+        setXfFloat(0x23, 0.0f);
+        setXfFloat(0x24, 1.0f);
+        setXfFloat(0x25, 0.0f);
+        xfRegs[0x26] = 1; // 1 = orthographic, 0 = perspective
+        Arrays.fill(bpRegs, 0);
+        Arrays.fill(tevRegArgb, 0xFFFF_FFFF);
+        drawCallCount = 0;
+        trianglesDrawn = 0;
+        efbCopies = 0;
+    }
+
+    public int drawCallCount() { return drawCallCount; }
+    public int trianglesDrawn() { return trianglesDrawn; }
+    public int efbCopies() { return efbCopies; }
+    public int fifoPendingBytes() { return fifoWrite - fifoRead; }
+    public int fifoPeekCmd() { return fifoRead < fifoWrite ? (fifo[fifoRead] & 0xFF) : -1; }
+    public int vcdLo() { return vcdLo; }
+    public int vcdHi() { return vcdHi; }
+    public int efbPixel(int x, int y) {
+        if (x < 0 || x >= EFB_WIDTH || y < 0 || y >= EFB_HEIGHT) return 0;
+        return efbColor[y * EFB_WIDTH + x];
+    }
+
+    // ---- GX Write-Gather Pipe (0xCC008000) ----
+
+    public void pushFifo8(int value) {
+        ensureFifoCapacity(1);
+        fifo[fifoWrite++] = (byte) value;
+        processFifo();
+    }
+
+    public void pushFifo16(int value) {
+        ensureFifoCapacity(2);
+        fifo[fifoWrite++] = (byte) (value >>> 8);
+        fifo[fifoWrite++] = (byte) value;
+        processFifo();
+    }
+
+    public void pushFifo32(int value) {
+        ensureFifoCapacity(4);
+        fifo[fifoWrite++] = (byte) (value >>> 24);
+        fifo[fifoWrite++] = (byte) (value >>> 16);
+        fifo[fifoWrite++] = (byte) (value >>> 8);
+        fifo[fifoWrite++] = (byte) value;
+        processFifo();
+    }
+
+    private void ensureFifoCapacity(int needed) {
+        if (fifoWrite + needed <= fifo.length) return;
+        int avail = fifoWrite - fifoRead;
+        if (fifoRead > 0) {
+            System.arraycopy(fifo, fifoRead, fifo, 0, avail);
+            fifoRead = 0;
+            fifoWrite = avail;
+        }
+        if (fifoWrite + needed > fifo.length) {
+            fifo = Arrays.copyOf(fifo, Math.max(fifo.length * 2, fifoWrite + needed));
+        }
+    }
+
+    private void processFifo() {
+        fifoRead = parseCommandBuffer(fifo, fifoRead, fifoWrite, 0);
+        if (fifoRead == fifoWrite) {
+            fifoRead = fifoWrite = 0;
+        }
+    }
+
+    /** Parses GX FIFO / Display List commands cleanly without desynchronizing on 0x20..0x48 opcodes. */
+    private int parseCommandBuffer(byte[] buf, int pos, int end, int depth) {
+        while (pos < end) {
+            int avail = end - pos;
+            int cmd = buf[pos] & 0xFF;
+            if (cmd == 0x00 || cmd == 0x48) { // GX_NOP / GX_INVAL_VERTEX_CACHE
+                pos++;
+            } else if (cmd == 0x08) { // GX_LOAD_CP_REG (1 + 1 + 4 = 6 bytes)
+                if (avail < 6) break;
+                int reg = buf[pos + 1] & 0xFF;
+                int val = readBe32(buf, pos + 2);
+                pos += 6;
+                writeCpReg(reg, val);
+            } else if (cmd == 0x10) { // GX_LOAD_XF_REG (1 + 2 + 2 + count*4)
+                if (avail < 5) break;
+                int count = (readBe16(buf, pos + 1) & 0xFFFF) + 1;
+                int addr = readBe16(buf, pos + 3) & 0xFFFF;
+                int total = 5 + count * 4;
+                if (avail < total) break;
+                int p = pos + 5;
+                for (int i = 0; i < count; i++, p += 4) {
+                    writeXfReg(addr + i, readBe32(buf, p));
+                }
+                pos += total;
+            } else if (cmd == 0x20 || cmd == 0x28 || cmd == 0x30 || cmd == 0x38) { // GX_LOAD_INDX_A/B/C/D (5 bytes)
+                if (avail < 5) break;
+                int arrayIdx = 12 + ((cmd - 0x20) >>> 3);
+                int idx = readBe16(buf, pos + 1) & 0xFFFF;
+                int lenAddr = readBe16(buf, pos + 3) & 0xFFFF;
+                int count = ((lenAddr >>> 12) & 0xF) + 1;
+                int xfAddr = lenAddr & 0x0FFF;
+                pos += 5;
+                int base = arrayBase[arrayIdx] & 0x01FF_FFFF;
+                int stride = arrayStride[arrayIdx] & 0xFF;
+                if (base > 0 && stride > 0) {
+                    int src = base + idx * stride;
+                    for (int i = 0; i < count; i++) {
+                        writeXfReg(xfAddr + i, mem.read32(0x8000_0000 | (src + i * 4)));
+                    }
+                }
+            } else if (cmd == 0x40) { // GX_CALL_DISPLAY_LIST (1 + 4 addr + 4 size = 9 bytes)
+                if (avail < 9) break;
+                int dlAddr = readBe32(buf, pos + 1) & 0x01FF_FFFF;
+                int dlSize = readBe32(buf, pos + 5);
+                pos += 9;
+                if (depth < 4 && dlSize > 0 && dlAddr + dlSize <= GameCubeMemory.MEM1_SIZE) {
+                    parseCommandBuffer(mem.mem1Raw(), dlAddr, dlAddr + dlSize, depth + 1);
+                }
+            } else if (cmd == 0x61) { // GX_LOAD_BP_REG (1 + 4 = 5 bytes)
+                if (avail < 5) break;
+                int word = readBe32(buf, pos + 1);
+                pos += 5;
+                writeBpReg((word >>> 24) & 0xFF, word & 0x00FF_FFFF);
+            } else if ((cmd & 0xC0) == 0x80) { // GX_DRAW_PRIMITIVES (0x80..0xBF)
+                if (avail < 3) break;
+                int vat = cmd & 7;
+                int primType = cmd & 0xF8;
+                int vtxCount = readBe16(buf, pos + 1) & 0xFFFF;
+                int vtxBytes = vertexStreamStride(vat);
+                int total = 3 + vtxCount * vtxBytes;
+                if (avail < total) break;
+                int start = pos + 3;
+                pos += total;
+                if (vtxCount > 0 && vtxBytes > 0) {
+                    drawPrimitives(buf, primType, vat, vtxCount, start, vtxBytes);
+                }
+            } else {
+                // Unknown GX opcode: consume 1 byte safely.
+                pos++;
+            }
+        }
+        return pos;
+    }
+
+    private static int readBe16(byte[] b, int off) {
+        return ((b[off] & 0xFF) << 8) | (b[off + 1] & 0xFF);
+    }
+
+    private static int readBe32(byte[] b, int off) {
+        return ((b[off] & 0xFF) << 24)
+                | ((b[off + 1] & 0xFF) << 16)
+                | ((b[off + 2] & 0xFF) << 8)
+                | (b[off + 3] & 0xFF);
+    }
+
+    // ---- CP / XF / BP register handlers ----
+
+    private void writeCpReg(int reg, int val) {
+        if (reg == 0x50) vcdLo = val;
+        else if (reg == 0x60) vcdHi = val;
+        else if (reg >= 0x70 && reg <= 0x77) vatA[reg - 0x70] = val;
+        else if (reg >= 0x80 && reg <= 0x87) vatB[reg - 0x80] = val;
+        else if (reg >= 0x90 && reg <= 0x97) vatC[reg - 0x90] = val;
+        else if (reg >= 0xA0 && reg <= 0xAF) arrayBase[reg - 0xA0] = val;
+        else if (reg >= 0xB0 && reg <= 0xBF) arrayStride[reg - 0xB0] = val;
+    }
+
+    private void writeXfReg(int addr, int val) {
+        if (addr >= 0 && addr < xfMatMem.length) {
+            xfMatMem[addr] = Float.intBitsToFloat(val);
+        } else if (addr >= 0x1000 && addr < 0x1000 + xfRegs.length) {
+            xfRegs[addr - 0x1000] = val;
+        }
+    }
+
+    private void writeBpReg(int reg, int val24) {
+        bpRegs[reg] = val24;
+        if (reg == 0x45) { // PE_DONE -> signal PE finish interrupt
+            mem.signalPeFinish();
+        } else if (reg == 0x47) { // PE_TOKEN (no interrupt)
+            mem.setPeToken(val24 & 0xFFFF, false);
+        } else if (reg == 0x48) { // PE_TOKEN_INT (sets token and raises PE_TOKEN IRQ)
+            mem.setPeToken(val24 & 0xFFFF, true);
+        } else if (reg == 0x52) { // COPY_EXECUTE -> EFB to XFB copy!
+            executeEfbCopy(val24);
+        } else if (reg >= 0xE0 && reg <= 0xE7) { // TEV_REGISTER_L/H (PREV, C0, C1, C2)
+            int idx = (reg - 0xE0) >>> 1;
+            if ((reg & 1) == 0) { // L: R (bits 0..10), A (bits 12..22)
+                int r = clamp255(val24 & 0x7FF);
+                int a = clamp255((val24 >>> 12) & 0x7FF);
+                tevRegArgb[idx] = (tevRegArgb[idx] & 0x0000_FFFF) | (a << 24) | (r << 16);
+            } else { // H: B (bits 0..10), G (bits 12..22)
+                int b = clamp255(val24 & 0x7FF);
+                int g = clamp255((val24 >>> 12) & 0x7FF);
+                tevRegArgb[idx] = (tevRegArgb[idx] & 0xFFFF_0000) | (g << 8) | b;
+            }
+        }
+    }
+
+    // ---- Vertex Decoding, XF Transform & EFB Rasterization ----
+
+    private int vertexStreamStride(int vat) {
+        int bytes = Integer.bitCount(vcdLo & 0x1FF); // PNMTXIDX + TEX0..7MTXIDX (1 byte each when present)
+        // Position (vcdLo bits 9..10)
+        bytes += attrStreamBytes((vcdLo >>> 9) & 3, ((vatA[vat] & 1) == 0 ? 2 : 3), (vatA[vat] >>> 1) & 7);
+        // Normal (vcdLo bits 11..12)
+        int nrmDesc = (vcdLo >>> 11) & 3;
+        boolean nbt = ((vatA[vat] >>> 9) & 1) != 0;
+        boolean idx3 = ((vatA[vat] >>> 31) & 1) != 0;
+        if (nrmDesc == 1) {
+            bytes += attrStreamBytes(1, nbt ? 9 : 3, (vatA[vat] >>> 10) & 7);
+        } else if (nrmDesc == 2 || nrmDesc == 3) {
+            bytes += (nrmDesc == 2 ? 1 : 2) * (nbt && idx3 ? 3 : 1);
+        }
+        // Color0 (vcdLo bits 13..14)
+        bytes += colorStreamBytes((vcdLo >>> 13) & 3, (vatA[vat] >>> 14) & 7);
+        // Color1 (vcdLo bits 15..16)
+        bytes += colorStreamBytes((vcdLo >>> 15) & 3, (vatA[vat] >>> 18) & 7);
+        // TexCoord0..7 (vcdHi bits 0..15)
+        for (int t = 0; t < 8; t++) {
+            int desc = (vcdHi >>> (t * 2)) & 3;
+            if (desc == 0) continue;
+            bytes += attrStreamBytes(desc, texCoordElems(vat, t), texCoordFmt(vat, t));
+        }
+        return bytes;
+    }
+
+    private int texCoordElems(int vat, int t) {
+        return switch (t) {
+            case 0 -> ((vatA[vat] >>> 21) & 1) == 0 ? 1 : 2;
+            case 1 -> (vatB[vat] & 1) == 0 ? 1 : 2;
+            case 2 -> ((vatB[vat] >>> 9) & 1) == 0 ? 1 : 2;
+            case 3 -> ((vatB[vat] >>> 18) & 1) == 0 ? 1 : 2;
+            case 4 -> ((vatB[vat] >>> 27) & 1) == 0 ? 1 : 2;
+            case 5 -> ((vatC[vat] >>> 5) & 1) == 0 ? 1 : 2;
+            case 6 -> ((vatC[vat] >>> 14) & 1) == 0 ? 1 : 2;
+            case 7 -> ((vatC[vat] >>> 23) & 1) == 0 ? 1 : 2;
+            default -> 2;
+        };
+    }
+
+    private int texCoordFmt(int vat, int t) {
+        return switch (t) {
+            case 0 -> (vatA[vat] >>> 22) & 7;
+            case 1 -> (vatB[vat] >>> 1) & 7;
+            case 2 -> (vatB[vat] >>> 10) & 7;
+            case 3 -> (vatB[vat] >>> 19) & 7;
+            case 4 -> (vatB[vat] >>> 28) & 7;
+            case 5 -> (vatC[vat] >>> 6) & 7;
+            case 6 -> (vatC[vat] >>> 15) & 7;
+            case 7 -> (vatC[vat] >>> 24) & 7;
+            default -> 4;
+        };
+    }
+
+    private static int attrStreamBytes(int desc, int elems, int fmt) {
+        return switch (desc) {
+            case 1 -> elems * switch (fmt) { case 0, 1 -> 1; case 2, 3 -> 2; default -> 4; };
+            case 2 -> 1;
+            case 3 -> 2;
+            default -> 0;
+        };
+    }
+
+    private static int colorStreamBytes(int desc, int fmt) {
+        return switch (desc) {
+            case 1 -> switch (fmt) { case 0, 3 -> 2; case 1, 4 -> 3; default -> 4; };
+            case 2 -> 1;
+            case 3 -> 2;
+            default -> 0;
+        };
+    }
+
+    private void drawPrimitives(byte[] buf, int primType, int vat, int count, int startOff, int vtxStride) {
+        drawCallCount++;
+        int n = Math.min(MAX_VERTS, count);
+        boolean hasPnMtx = (vcdLo & 1) != 0;
+        int extraMtxBytes = Integer.bitCount(vcdLo & 0x1FE);
+        int posDesc = (vcdLo >>> 9) & 3;
+        int nrmDesc = (vcdLo >>> 11) & 3;
+        boolean nbt = ((vatA[vat] >>> 9) & 1) != 0;
+        boolean idx3 = ((vatA[vat] >>> 31) & 1) != 0;
+        int nrmSkip = nrmDesc == 1 ? attrStreamBytes(1, nbt ? 9 : 3, (vatA[vat] >>> 10) & 7)
+                : (nrmDesc == 2 || nrmDesc == 3 ? (nrmDesc == 2 ? 1 : 2) * (nbt && idx3 ? 3 : 1) : 0);
+        int col0Desc = (vcdLo >>> 13) & 3;
+        int col1Desc = (vcdLo >>> 15) & 3;
+        int tex0Desc = vcdHi & 3;
+
+        int posElems = (vatA[vat] & 1) == 0 ? 2 : 3;
+        int posFmt = (vatA[vat] >>> 1) & 7;
+        int posFrac = (vatA[vat] >>> 4) & 31;
+        int col0Fmt = (vatA[vat] >>> 14) & 7;
+        int tex0Elems = ((vatA[vat] >>> 21) & 1) == 0 ? 1 : 2;
+        int tex0Fmt = (vatA[vat] >>> 22) & 7;
+        int tex0Frac = (vatA[vat] >>> 25) & 31;
+
+        float vpScaleX = xfFloat(0x1A);
+        float vpScaleY = xfFloat(0x1B);
+        float vpScaleZ = xfFloat(0x1C);
+        float vpOffX = xfFloat(0x1D);
+        float vpOffY = xfFloat(0x1E);
+        float vpOffZ = xfFloat(0x1F);
+
+        int defaultMvIdx = (xfRegs[0x18] & 0x3F) * 4;
+        float p0 = xfFloat(0x20), p1 = xfFloat(0x21), p2 = xfFloat(0x22), p3 = xfFloat(0x23), p4 = xfFloat(0x24), p5 = xfFloat(0x25);
+        boolean ortho = xfRegs[0x26] == 1;
+
+        for (int i = 0; i < n; i++) {
+            int p = startOff + i * vtxStride;
+            int mvIdx = defaultMvIdx;
+            if (hasPnMtx) {
+                mvIdx = (buf[p++] & 0x3F) * 4;
+            }
+            p += extraMtxBytes;
+            if (mvIdx + 11 >= xfMatMem.length) mvIdx = 0;
+            float m00 = xfMatMem[mvIdx], m01 = xfMatMem[mvIdx + 1], m02 = xfMatMem[mvIdx + 2], m03 = xfMatMem[mvIdx + 3];
+            float m10 = xfMatMem[mvIdx + 4], m11 = xfMatMem[mvIdx + 5], m12 = xfMatMem[mvIdx + 6], m13 = xfMatMem[mvIdx + 7];
+            float m20 = xfMatMem[mvIdx + 8], m21 = xfMatMem[mvIdx + 9], m22 = xfMatMem[mvIdx + 10], m23 = xfMatMem[mvIdx + 11];
+            // Position
+            float px = 0, py = 0, pz = 0;
+            if (posDesc == 1) {
+                px = readBufAttr(buf, p, posFmt, posFrac, 0);
+                py = readBufAttr(buf, p, posFmt, posFrac, 1);
+                pz = posElems >= 3 ? readBufAttr(buf, p, posFmt, posFrac, 2) : 0.0f;
+                p += attrStreamBytes(1, posElems, posFmt);
+            } else if (posDesc == 2 || posDesc == 3) {
+                int idx = posDesc == 2 ? (buf[p++] & 0xFF) : (readBe16(buf, p) & 0xFFFF);
+                if (posDesc == 3) p += 2;
+                int addr = 0x8000_0000 | (arrayBase[0] + idx * Math.max(1, arrayStride[0]));
+                px = readMemAttr(addr, posFmt, posFrac, 0);
+                py = readMemAttr(addr, posFmt, posFrac, 1);
+                pz = posElems >= 3 ? readMemAttr(addr, posFmt, posFrac, 2) : 0.0f;
+            }
+            // Skip Normal
+            p += nrmSkip;
+            // Color0
+            int argb = 0xFFFF_FFFF;
+            if (col0Desc == 1) {
+                argb = readBufColor(buf, p, col0Fmt);
+                p += colorStreamBytes(1, col0Fmt);
+            } else if (col0Desc == 2 || col0Desc == 3) {
+                int idx = col0Desc == 2 ? (buf[p++] & 0xFF) : (readBe16(buf, p) & 0xFFFF);
+                if (col0Desc == 3) p += 2;
+                int addr = 0x8000_0000 | (arrayBase[2] + idx * Math.max(1, arrayStride[2]));
+                argb = readMemColor(addr, col0Fmt);
+            }
+            p += colorStreamBytes(col1Desc, (vatA[vat] >>> 18) & 7);
+            // TexCoord0
+            float u = 0, v = 0;
+            if (tex0Desc == 1) {
+                u = readBufAttr(buf, p, tex0Fmt, tex0Frac, 0);
+                v = tex0Elems >= 2 ? readBufAttr(buf, p, tex0Fmt, tex0Frac, 1) : 0.0f;
+            } else if (tex0Desc == 2 || tex0Desc == 3) {
+                int idx = tex0Desc == 2 ? (buf[p] & 0xFF) : (readBe16(buf, p) & 0xFFFF);
+                int addr = 0x8000_0000 | (arrayBase[4] + idx * Math.max(1, arrayStride[4]));
+                u = readMemAttr(addr, tex0Fmt, tex0Frac, 0);
+                v = tex0Elems >= 2 ? readMemAttr(addr, tex0Fmt, tex0Frac, 1) : 0.0f;
+            }
+
+            // XF ModelView + Projection
+            float ex = m00 * px + m01 * py + m02 * pz + m03;
+            float ey = m10 * px + m11 * py + m12 * pz + m13;
+            float ez = m20 * px + m21 * py + m22 * pz + m23;
+            float cx, cy, cz, cw;
+            if (ortho) {
+                cx = ex * p0 + p1;
+                cy = ey * p2 + p3;
+                cz = ez * p4 + p5;
+                cw = 1.0f;
+            } else {
+                cx = ex * p0 + ez * p1;
+                cy = ey * p2 + ez * p3;
+                cz = ez * p4 + p5;
+                cw = -ez;
+                if (Math.abs(cw) < 1e-5f) cw = 1.0f;
+            }
+            float invW = 1.0f / cw;
+            // Per YAGCD XF_VIEWPORT (0x101D/0x101E), Flipper hardware adds a +342.0 pixel origin bias to viewport offsets.
+            float ox = vpOffX >= 342.0f ? (vpOffX - 342.0f) : vpOffX;
+            float oy = vpOffY >= 342.0f ? (vpOffY - 342.0f) : vpOffY;
+            vx[i] = ox + cx * invW * vpScaleX;
+            vy[i] = oy + cy * invW * vpScaleY;
+            vz[i] = Math.max(0.0f, Math.min(1.0f, (vpOffZ + cz * invW * vpScaleZ) / 16777215.0f));
+            vcol[i] = argb;
+            vu[i] = u;
+            vv[i] = v;
+        }
+
+        switch (primType) {
+            case 0x80 -> { // GX_QUADS
+                for (int i = 0; i + 3 < n; i += 4) {
+                    rasterizeTriangle(i, i + 1, i + 2);
+                    rasterizeTriangle(i, i + 2, i + 3);
+                }
+            }
+            case 0x90 -> { // GX_TRIANGLES
+                for (int i = 0; i + 2 < n; i += 3) rasterizeTriangle(i, i + 1, i + 2);
+            }
+            case 0x98 -> { // GX_TRIANGLE_STRIP
+                for (int i = 0; i + 2 < n; i++) rasterizeTriangle(i, i + 1, i + 2);
+            }
+            case 0xA0 -> { // GX_TRIANGLE_FAN
+                for (int i = 1; i + 1 < n; i++) rasterizeTriangle(0, i, i + 1);
+            }
+            default -> { }
+        }
+    }
+
+    private void rasterizeTriangle(int i0, int i1, int i2) {
+        float x0 = vx[i0], y0 = vy[i0];
+        float x1 = vx[i1], y1 = vy[i1];
+        float x2 = vx[i2], y2 = vy[i2];
+        float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if (Math.abs(area) < 1e-4f) return;
+        float invArea = 1.0f / area;
+
+        int minX = Math.max(0, (int) Math.floor(Math.min(x0, Math.min(x1, x2))));
+        int maxX = Math.min(EFB_WIDTH - 1, (int) Math.ceil(Math.max(x0, Math.max(x1, x2))));
+        int minY = Math.max(0, (int) Math.floor(Math.min(y0, Math.min(y1, y2))));
+        int maxY = Math.min(EFB_HEIGHT - 1, (int) Math.ceil(Math.max(y0, Math.max(y1, y2))));
+        if (minX > maxX || minY > maxY) return;
+        trianglesDrawn++;
+
+        int zMode = bpRegs[0x40];
+        boolean zEnable = (zMode & 1) != 0;
+        int zFunc = (zMode >>> 1) & 7;
+        boolean zUpdate = (zMode & 16) != 0;
+        boolean blendEnable = (bpRegs[0x41] & 1) != 0;
+        int numStages = Math.max(1, Math.min(16, ((bpRegs[0xF6] >>> 10) & 0xF) + 1));
+
+        int c0 = vcol[i0], c1 = vcol[i1], c2 = vcol[i2];
+        int a0 = (c0 >>> 24) & 0xFF, r0 = (c0 >>> 16) & 0xFF, g0 = (c0 >>> 8) & 0xFF, b0 = c0 & 0xFF;
+        int a1 = (c1 >>> 24) & 0xFF, r1 = (c1 >>> 16) & 0xFF, g1 = (c1 >>> 8) & 0xFF, b1 = c1 & 0xFF;
+        int a2 = (c2 >>> 24) & 0xFF, r2 = (c2 >>> 16) & 0xFF, g2 = (c2 >>> 8) & 0xFF, b2 = c2 & 0xFF;
+
+        for (int py = minY; py <= maxY; py++) {
+            float cy = py + 0.5f;
+            int rowOff = py * EFB_WIDTH;
+            for (int px = minX; px <= maxX; px++) {
+                float cx = px + 0.5f;
+                float w0 = ((x1 - cx) * (y2 - cy) - (x2 - cx) * (y1 - cy)) * invArea;
+                float w1 = ((x2 - cx) * (y0 - cy) - (x0 - cx) * (y2 - cy)) * invArea;
+                float w2 = 1.0f - w0 - w1;
+                if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) continue;
+
+                int idx = rowOff + px;
+                int zVal = (int) ((w0 * vz[i0] + w1 * vz[i1] + w2 * vz[i2]) * 0x00FF_FFFF);
+                if (zEnable && !compareDepth(zVal, efbDepth[idx], zFunc)) continue;
+                if (zEnable && zUpdate) efbDepth[idx] = zVal;
+
+                int ra = clamp255((int) (w0 * a0 + w1 * a1 + w2 * a2));
+                int rr = clamp255((int) (w0 * r0 + w1 * r1 + w2 * r2));
+                int rg = clamp255((int) (w0 * g0 + w1 * g1 + w2 * g2));
+                int rb = clamp255((int) (w0 * b0 + w1 * b1 + w2 * b2));
+                int rasColor = (ra << 24) | (rr << 16) | (rg << 8) | rb;
+
+                float u = w0 * vu[i0] + w1 * vu[i1] + w2 * vu[i2];
+                float v = w0 * vv[i0] + w1 * vv[i1] + w2 * vv[i2];
+                int outArgb = evaluateTevStages(numStages, rasColor, u, v);
+                if (blendEnable) {
+                    outArgb = blendAlpha(outArgb, efbColor[idx]);
+                }
+                efbColor[idx] = outArgb;
+            }
+        }
+    }
+
+    /** Evaluates Flipper's programmable 16-stage TEV pipeline (BP 0xC0..0xDF). */
+    private int evaluateTevStages(int numStages, int rasColor, float u, float v) {
+        int prev = rasColor;
+        boolean anyConfigured = false;
+        for (int s = 0; s < numStages; s++) {
+            int colEnv = bpRegs[0xC0 + s * 2];
+            int alpEnv = bpRegs[0xC1 + s * 2];
+            if (colEnv == 0 && alpEnv == 0) continue;
+            anyConfigured = true;
+
+            int tref = bpRegs[0x28 + (s >>> 1)];
+            int trefHalf = (s & 1) == 0 ? (tref & 0xFFF) : ((tref >>> 12) & 0xFFF);
+            boolean texEnabled = (trefHalf & 0x40) != 0;
+            int texMap = trefHalf & 7;
+            int texColor = texEnabled ? sampleFlipperTexture(texMap, u, v) : 0xFFFF_FFFF;
+
+            int inD = colEnv & 0xF;
+            int inC = (colEnv >>> 4) & 0xF;
+            int inB = (colEnv >>> 8) & 0xF;
+            int inA = (colEnv >>> 12) & 0xF;
+            boolean sub = ((colEnv >>> 18) & 1) != 0;
+            boolean clamp = ((colEnv >>> 19) & 1) != 0;
+            int shift = (colEnv >>> 20) & 3;
+            int dest = (colEnv >>> 22) & 3;
+
+            int ca = tevColorInput(inA, prev, texColor, rasColor);
+            int cb = tevColorInput(inB, prev, texColor, rasColor);
+            int cc = tevColorInput(inC, prev, texColor, rasColor);
+            int cd = tevColorInput(inD, prev, texColor, rasColor);
+
+            int outR = tevFormula((ca >>> 16) & 0xFF, (cb >>> 16) & 0xFF, (cc >>> 16) & 0xFF, (cd >>> 16) & 0xFF, sub, shift, clamp);
+            int outG = tevFormula((ca >>> 8) & 0xFF, (cb >>> 8) & 0xFF, (cc >>> 8) & 0xFF, (cd >>> 8) & 0xFF, sub, shift, clamp);
+            int outB = tevFormula(ca & 0xFF, cb & 0xFF, cc & 0xFF, cd & 0xFF, sub, shift, clamp);
+            int outA = (rasColor >>> 24) & 0xFF;
+            int result = (outA << 24) | (outR << 16) | (outG << 8) | outB;
+            if (dest == 0) prev = result;
+            else tevRegArgb[dest] = result;
+        }
+        return anyConfigured ? prev : rasColor;
+    }
+
+    private int tevColorInput(int sel, int prev, int tex, int ras) {
+        return switch (sel) {
+            case 0 -> prev;
+            case 1 -> expandAlpha(prev);
+            case 2 -> tevRegArgb[1];
+            case 3 -> expandAlpha(tevRegArgb[1]);
+            case 4 -> tevRegArgb[2];
+            case 5 -> expandAlpha(tevRegArgb[2]);
+            case 6 -> tevRegArgb[3];
+            case 7 -> expandAlpha(tevRegArgb[3]);
+            case 8 -> tex;
+            case 9 -> expandAlpha(tex);
+            case 10 -> ras;
+            case 11 -> expandAlpha(ras);
+            case 12 -> 0xFFFF_FFFF; // ONE
+            case 13 -> 0xFF80_8080; // HALF
+            case 14 -> 0xFFFF_FFFF; // KONST
+            default -> 0xFF00_0000; // ZERO
+        };
+    }
+
+    private static int expandAlpha(int argb) {
+        int a = (argb >>> 24) & 0xFF;
+        return (a << 24) | (a << 16) | (a << 8) | a;
+    }
+
+    private static int tevFormula(int a, int b, int c, int d, boolean sub, int scaleCode, boolean clamp) {
+        int blend = (a * (255 - c) + b * c + 127) / 255;
+        int val = sub ? (d - blend) : (d + blend);
+        val = switch (scaleCode) {
+            case 1 -> val << 1;
+            case 2 -> val << 2;
+            case 3 -> val >> 1;
+            default -> val;
+        };
+        return clamp ? clamp255(val) : (val & 0xFF);
+    }
+
+    /** Samples Flipper tiled textures (TX0..TX3: BP 0x88..0x8B image0, 0x94..0x97 image3). */
+    private int sampleFlipperTexture(int map, float u, float v) {
+        int m = map & 3;
+        int img0 = bpRegs[0x88 + m];
+        int img3 = bpRegs[0x94 + m];
+        if (img3 == 0) return 0xFFFF_FFFF;
+        int w = (img0 & 0x3FF) + 1;
+        int h = ((img0 >>> 10) & 0x3FF) + 1;
+        int fmt = (img0 >>> 20) & 0xF;
+        int baseAddr = 0x8000_0000 | ((img3 & 0x00FF_FFFF) << 5);
+        int tx = Math.floorMod((int) (u * w), w);
+        int ty = Math.floorMod((int) (v * h), h);
+        return switch (fmt) {
+            case 0x0 -> { // I4 (8×8 tiles, 32 B/tile, 4-bit intensity)
+                int tile = (ty / 8) * ((w + 7) / 8) + (tx / 8);
+                int off = baseAddr + tile * 32 + (ty & 7) * 4 + ((tx & 7) >>> 1);
+                int b = mem.read8(off);
+                int lum = (((tx & 1) == 0 ? (b >>> 4) : (b & 0xF)) * 17) & 0xFF;
+                yield 0xFF00_0000 | (lum << 16) | (lum << 8) | lum;
+            }
+            case 0x1 -> { // I8 (8×4 tiles, 32 B/tile)
+                int tile = (ty / 4) * ((w + 7) / 8) + (tx / 8);
+                int off = baseAddr + tile * 32 + (ty & 3) * 8 + (tx & 7);
+                int lum = mem.read8(off);
+                yield 0xFF00_0000 | (lum << 16) | (lum << 8) | lum;
+            }
+            case 0x2 -> { // IA4 (8×4 tiles, 32 B/tile: hi nibble alpha, lo nibble intensity)
+                int tile = (ty / 4) * ((w + 7) / 8) + (tx / 8);
+                int off = baseAddr + tile * 32 + (ty & 3) * 8 + (tx & 7);
+                int v8 = mem.read8(off);
+                int a = ((v8 >>> 4) & 0xF) * 17;
+                int lum = (v8 & 0xF) * 17;
+                yield (a << 24) | (lum << 16) | (lum << 8) | lum;
+            }
+            case 0x3 -> { // IA8 (4×4 tiles, 32 B/tile: byte0=A, byte1=I)
+                int tile = (ty / 4) * ((w + 3) / 4) + (tx / 4);
+                int off = baseAddr + tile * 32 + ((ty & 3) * 4 + (tx & 3)) * 2;
+                int a = mem.read8(off);
+                int lum = mem.read8(off + 1);
+                yield (a << 24) | (lum << 16) | (lum << 8) | lum;
+            }
+            case 0x4 -> { // RGB565 (4×4 tiles, 32 B/tile)
+                int tile = (ty / 4) * ((w + 3) / 4) + (tx / 4);
+                int off = baseAddr + tile * 32 + ((ty & 3) * 4 + (tx & 3)) * 2;
+                int p = mem.read16(off);
+                int r = ((p >>> 11) & 31) * 255 / 31;
+                int g = ((p >>> 5) & 63) * 255 / 63;
+                int b = (p & 31) * 255 / 31;
+                yield 0xFF00_0000 | (r << 16) | (g << 8) | b;
+            }
+            case 0x5 -> { // RGB5A3 (4×4 tiles, 32 B/tile)
+                int tile = (ty / 4) * ((w + 3) / 4) + (tx / 4);
+                int off = baseAddr + tile * 32 + ((ty & 3) * 4 + (tx & 3)) * 2;
+                int p = mem.read16(off);
+                if ((p & 0x8000) != 0) {
+                    int r = ((p >>> 10) & 31) * 255 / 31;
+                    int g = ((p >>> 5) & 31) * 255 / 31;
+                    int b = (p & 31) * 255 / 31;
+                    yield 0xFF00_0000 | (r << 16) | (g << 8) | b;
+                } else {
+                    int a = ((p >>> 12) & 7) * 255 / 7;
+                    int r = ((p >>> 8) & 15) * 17;
+                    int g = ((p >>> 4) & 15) * 17;
+                    int b = (p & 15) * 17;
+                    yield (a << 24) | (r << 16) | (g << 8) | b;
+                }
+            }
+            case 0x6 -> { // RGBA8 (4×4 tiles, 64 B/tile: 32 B AR + 32 B GB)
+                int tile = (ty / 4) * ((w + 3) / 4) + (tx / 4);
+                int tileOff = baseAddr + tile * 64;
+                int inTile = ((ty & 3) * 4 + (tx & 3)) * 2;
+                int a = mem.read8(tileOff + inTile);
+                int r = mem.read8(tileOff + inTile + 1);
+                int g = mem.read8(tileOff + 32 + inTile);
+                int b = mem.read8(tileOff + 32 + inTile + 1);
+                yield (a << 24) | (r << 16) | (g << 8) | b;
+            }
+            case 0xE -> { // CMPR / S3TC DXT1 (8×8 tiles of four 4×4 sub-blocks, 32 B/tile)
+                int tile = (ty / 8) * ((w + 7) / 8) + (tx / 8);
+                int sub = (((ty & 4) >>> 2) << 1) | ((tx & 4) >>> 2);
+                int blkOff = baseAddr + tile * 32 + sub * 8;
+                int c0 = mem.read16(blkOff);
+                int c1 = mem.read16(blkOff + 2);
+                int rowByte = mem.read8(blkOff + 4 + (ty & 3));
+                int code = (rowByte >>> (6 - (tx & 3) * 2)) & 3;
+                int r0 = ((c0 >>> 11) & 31) * 255 / 31, g0 = ((c0 >>> 5) & 63) * 255 / 63, b0 = (c0 & 31) * 255 / 31;
+                int r1 = ((c1 >>> 11) & 31) * 255 / 31, g1 = ((c1 >>> 5) & 63) * 255 / 63, b1 = (c1 & 31) * 255 / 31;
+                yield switch (code) {
+                    case 0 -> 0xFF00_0000 | (r0 << 16) | (g0 << 8) | b0;
+                    case 1 -> 0xFF00_0000 | (r1 << 16) | (g1 << 8) | b1;
+                    case 2 -> c0 > c1
+                            ? (0xFF00_0000 | (((2 * r0 + r1) / 3) << 16) | (((2 * g0 + g1) / 3) << 8) | ((2 * b0 + b1) / 3))
+                            : (0xFF00_0000 | (((r0 + r1) >>> 1) << 16) | (((g0 + g1) >>> 1) << 8) | ((b0 + b1) >>> 1));
+                    default -> c0 > c1
+                            ? (0xFF00_0000 | (((r0 + 2 * r1) / 3) << 16) | (((g0 + 2 * g1) / 3) << 8) | ((b0 + 2 * b1) / 3))
+                            : 0x0000_0000;
+                };
+            }
+            default -> 0xFFFF_FFFF;
+        };
+    }
+
+    // ---- EFB -> XFB Copy (BP 0x52) ----
+
+    private void executeEfbCopy(int copyCtrl) {
+        boolean copyToXfb = (copyCtrl & (1 << 14)) != 0;
+        boolean clearEfb = (copyCtrl & (1 << 11)) != 0;
+        int srcTL = bpRegs[0x49];
+        int srcWH = bpRegs[0x4A];
+        int sx = srcTL & 0x3FF;
+        int sy = (srcTL >>> 10) & 0x3FF;
+        int sw = Math.min(EFB_WIDTH - sx, (srcWH & 0x3FF) + 1);
+        int sh = Math.min(EFB_HEIGHT - sy, ((srcWH >>> 10) & 0x3FF) + 1);
+        int dstPhys = (bpRegs[0x4B] & 0x00FF_FFFF) << 5;
+
+        if (copyToXfb && dstPhys > 0 && dstPhys < GameCubeMemory.MEM1_SIZE && sw > 1 && sh > 0) {
+            int strideBytes = Math.max(sw * 2, (bpRegs[0x4D] & 0x3FF) * 32);
+            byte[] mem1 = mem.mem1Raw();
+            for (int y = 0; y < sh; y++) {
+                int srcRow = (sy + y) * EFB_WIDTH + sx;
+                int dstRow = dstPhys + y * strideBytes;
+                if (dstRow + sw * 2 > mem1.length) break;
+                for (int x = 0; x + 1 < sw; x += 2) {
+                    int p0 = efbColor[srcRow + x];
+                    int p1 = efbColor[srcRow + x + 1];
+                    int r0 = (p0 >>> 16) & 0xFF, g0 = (p0 >>> 8) & 0xFF, b0 = p0 & 0xFF;
+                    int r1 = (p1 >>> 16) & 0xFF, g1 = (p1 >>> 8) & 0xFF, b1 = p1 & 0xFF;
+                    int y0 = clamp255(((66 * r0 + 129 * g0 + 25 * b0 + 128) >> 8) + 16);
+                    int y1 = clamp255(((66 * r1 + 129 * g1 + 25 * b1 + 128) >> 8) + 16);
+                    int rAvg = (r0 + r1) >> 1, gAvg = (g0 + g1) >> 1, bAvg = (b0 + b1) >> 1;
+                    int cb = clamp255(((-38 * rAvg - 74 * gAvg + 112 * bAvg + 128) >> 8) + 128);
+                    int cr = clamp255(((112 * rAvg - 94 * gAvg - 18 * bAvg + 128) >> 8) + 128);
+                    int off = dstRow + x * 2;
+                    mem1[off] = (byte) y0;
+                    mem1[off + 1] = (byte) cb;
+                    mem1[off + 2] = (byte) y1;
+                    mem1[off + 3] = (byte) cr;
+                }
+            }
+            efbCopies++;
+        }
+
+        if (clearEfb) {
+            int clearAr = bpRegs[0x4F];
+            int clearGb = bpRegs[0x50];
+            int clearZ = bpRegs[0x51] & 0x00FF_FFFF;
+            int clearArgb = (((clearAr >>> 8) & 0xFF) << 24) | ((clearAr & 0xFF) << 16)
+                    | (((clearGb >>> 8) & 0xFF) << 8) | (clearGb & 0xFF);
+            Arrays.fill(efbColor, clearArgb);
+            Arrays.fill(efbDepth, clearZ);
+        }
+    }
+
+    // ---- Low-level decoding helpers ----
+
+    private static float readBufAttr(byte[] buf, int base, int fmt, int frac, int elem) {
+        float scale = frac == 0 ? 1.0f : (float) Math.scalb(1.0, -frac);
+        return switch (fmt) {
+            case 0 -> (buf[base + elem] & 0xFF) * scale;
+            case 1 -> buf[base + elem] * scale;
+            case 2 -> (readBe16(buf, base + elem * 2) & 0xFFFF) * scale;
+            case 3 -> ((short) readBe16(buf, base + elem * 2)) * scale;
+            default -> Float.intBitsToFloat(readBe32(buf, base + elem * 4));
+        };
+    }
+
+    private float readMemAttr(int addr, int fmt, int frac, int elem) {
+        float scale = frac == 0 ? 1.0f : (float) Math.scalb(1.0, -frac);
+        return switch (fmt) {
+            case 0 -> (mem.read8(addr + elem) & 0xFF) * scale;
+            case 1 -> ((byte) mem.read8(addr + elem)) * scale;
+            case 2 -> (mem.read16(addr + elem * 2) & 0xFFFF) * scale;
+            case 3 -> ((short) mem.read16(addr + elem * 2)) * scale;
+            default -> Float.intBitsToFloat(mem.read32(addr + elem * 4));
+        };
+    }
+
+    private static int readBufColor(byte[] buf, int p, int fmt) {
+        return switch (fmt) {
+            case 0 -> { // RGB565
+                int v = readBe16(buf, p) & 0xFFFF;
+                yield 0xFF00_0000 | (((v >>> 11) & 31) * 255 / 31 << 16)
+                        | (((v >>> 5) & 63) * 255 / 63 << 8) | ((v & 31) * 255 / 31);
+            }
+            case 1 -> 0xFF00_0000 | ((buf[p] & 0xFF) << 16) | ((buf[p + 1] & 0xFF) << 8) | (buf[p + 2] & 0xFF); // RGB8
+            case 3 -> { // RGBA4
+                int v = readBe16(buf, p) & 0xFFFF;
+                yield (((v & 15) * 17) << 24) | ((((v >>> 12) & 15) * 17) << 16)
+                        | ((((v >>> 8) & 15) * 17) << 8) | (((v >>> 4) & 15) * 17);
+            }
+            default -> { // RGBA8 / RGBX8
+                int r = buf[p] & 0xFF, g = buf[p + 1] & 0xFF, b = buf[p + 2] & 0xFF, a = buf[p + 3] & 0xFF;
+                yield ((fmt == 2 ? 0xFF : a) << 24) | (r << 16) | (g << 8) | b;
+            }
+        };
+    }
+
+    private int readMemColor(int addr, int fmt) {
+        int r = mem.read8(addr), g = mem.read8(addr + 1), b = mem.read8(addr + 2), a = mem.read8(addr + 3);
+        return ((fmt == 1 || fmt == 2 ? 0xFF : a) << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private int readFifoBe16(int pos) {
+        return ((fifo[pos] & 0xFF) << 8) | (fifo[pos + 1] & 0xFF);
+    }
+
+    private int readFifoBe32(int pos) {
+        return ((fifo[pos] & 0xFF) << 24) | ((fifo[pos + 1] & 0xFF) << 16)
+                | ((fifo[pos + 2] & 0xFF) << 8) | (fifo[pos + 3] & 0xFF);
+    }
+
+    private float xfFloat(int idx) { return Float.intBitsToFloat(xfRegs[idx]); }
+    private void setXfFloat(int idx, float v) { xfRegs[idx] = Float.floatToRawIntBits(v); }
+
+    private static boolean compareDepth(int src, int dst, int func) {
+        return switch (func) {
+            case 0 -> false;
+            case 1 -> src < dst;
+            case 2 -> src == dst;
+            case 3 -> src <= dst;
+            case 4 -> src > dst;
+            case 5 -> src != dst;
+            case 6 -> src >= dst;
+            default -> true;
+        };
+    }
+
+    private static int blendAlpha(int src, int dst) {
+        int a = (src >>> 24) & 0xFF;
+        int inv = 255 - a;
+        int r = (((src >>> 16) & 0xFF) * a + ((dst >>> 16) & 0xFF) * inv) / 255;
+        int g = (((src >>> 8) & 0xFF) * a + ((dst >>> 8) & 0xFF) * inv) / 255;
+        int b = ((src & 0xFF) * a + (dst & 0xFF) * inv) / 255;
+        return 0xFF00_0000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+}

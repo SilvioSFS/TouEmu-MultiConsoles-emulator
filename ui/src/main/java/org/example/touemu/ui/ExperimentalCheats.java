@@ -34,6 +34,30 @@ record ExperimentalCheats(int address, int width, int value, boolean littleEndia
             if (offset <= 0x00400000 - width && (offset & (width - 1)) == 0) {
                 return new ExperimentalCheats(0x80000000 | offset, width, value, false);
             }
+        } else if (console == ConsoleType.GAMECUBE && pair.group(2).length() == 8) {
+            // GameCube Gecko / Action Replay RAM write (00=8-bit, 02=16-bit, 04=32-bit, big-endian)
+            int width = switch (command >>> 24) {
+                case 0x00 -> 1;
+                case 0x02 -> 2;
+                case 0x04 -> 4;
+                default -> throw invalid(text);
+            };
+            int offset = command & 0x01ffffff;
+            if (offset <= 0x01800000 - width && (offset & (width - 1)) == 0) {
+                return new ExperimentalCheats(0x80000000 | offset, width, value, false);
+            }
+        } else if (console == ConsoleType.N3DS && pair.group(2).length() == 8) {
+            // 3DS Gateway / AR RAM write (0=32-bit, 1=16-bit, 2=8-bit, little-endian)
+            int width = switch (command >>> 28) {
+                case 0 -> 4;
+                case 1 -> 2;
+                case 2 -> 1;
+                default -> throw invalid(text);
+            };
+            int address = command & 0x0fffffff;
+            if (address >= 0x00100000 && address <= 0x1f000000 - width && (address & (width - 1)) == 0) {
+                return new ExperimentalCheats(address, width, value, true);
+            }
         }
         throw invalid(text);
     }

@@ -44,9 +44,13 @@ final class N64Memory {
     private final Rsp rsp = new Rsp(this, sp);
 
     void setRspSync(Runnable rspSync) { this.rspSync = rspSync; }
+    void setTextureFiltering(boolean enabled) { rdp.setForceTextureFiltering(enabled); }
 
     N64Memory(byte[] rom, N64Console.SaveType type) {
-        save = new CartridgeSave(type.capacity);
+        N64Console.SaveType resolved = type == null || type == N64Console.SaveType.AUTO
+                ? N64SaveDetector.detect(rom)
+                : type;
+        save = new CartridgeSave(resolved.capacity);
         pif = new Pif(save);
         this.rom = rom;
         tv = switch (rom[0x3e]) {

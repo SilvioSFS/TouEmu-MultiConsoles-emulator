@@ -65,7 +65,7 @@ android {
 
     sourceSets {
         main {
-            java.srcDirs += ['core', 'gba', 'gbc', 'nes', 'nds', 'n64']
+            java.srcDirs += ['core', 'gba', 'gbc', 'nes', 'nds', 'n64', '3ds', 'gamecube']
                     .collect { rootProject.file("../${it}/src/main/java") }
         }
     }

@@ -1,6 +1,8 @@
 package org.example.touemu.android;
 
 import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.gamecube.GameCubeConsole;
+import org.example.touemu.n3ds.N3dsConsole;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.nds.NdsConsole;
 
@@ -83,6 +85,12 @@ final class Preview {
             else ds.setTouch(stylus.x(), stylus.y(), true);
         } else if (console instanceof N64Console n64) {
             n64.port(1).setStick(stick.x(), stick.y());
+        } else if (console instanceof N3dsConsole n3ds) {
+            n3ds.n3dsInput().setCirclePadNormalized(stick.x() / 80.0f, stick.y() / 80.0f);
+            if (stylus == null) n3ds.n3dsInput().setTouch(0, 0, false);
+            else n3ds.n3dsInput().setTouch(stylus.x() * 320 / 256, stylus.y() * 240 / 192, true);
+        } else if (console instanceof GameCubeConsole gc) {
+            gc.port(1).setMainStickNormalized(stick.x() / 80.0f, stick.y() / 80.0f);
         }
     }
 }

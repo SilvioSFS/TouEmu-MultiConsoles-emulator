@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">TouEmu</string>
+    <string name="app_description">TouEmu, o emulador da nostalgia</string>
+    <string name="slogan">TouEmu, o emulador da nostalgia</string>
     <string name="open_rom">Abrir</string>
     <string name="menu">Menu</string>
     <string name="consoles">GBA · GB/GBC · NES\nDS · N64</string>

@@ -2,6 +2,7 @@ package org.example.touemu.ui;
 
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.Video;
+import org.example.touemu.core.VisualGeneration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -67,7 +68,7 @@ class ThemeTest {
         assertEquals(new Color(0x344D4B), gbc.color(FRAME));
         assertEquals(new Color(0x494951), nes.color(FRAME));
         assertEquals(Color.WHITE, nes.color(PANEL));
-        assertEquals(5, catalog.entries(ThemeTest::failWarning).size());
+        assertEquals(8, catalog.entries(ThemeTest::failWarning).size());
     }
 
     @Test
@@ -84,7 +85,7 @@ class ThemeTest {
         settings.set(ThemeFiles.key(ConsoleType.GBA), "00000000-0000-0000-0000-000000000000");
         var fallback = catalog.selected(ConsoleType.GBA, settings, message -> assertNotNull(message));
         assertEquals(new Color(0x50436E), fallback.appearance(ConsoleType.GBA).color(FRAME));
-        assertEquals(3, catalog.entries(ThemeTest::failWarning).size());
+        assertEquals(6, catalog.entries(ThemeTest::failWarning).size());
     }
 
     @Test
@@ -260,6 +261,93 @@ class ThemeTest {
         assertEquals(theme.color(PANEL).getRGB(), output.getRGB(216, submenu.getY() + submenu.getHeight() / 2));
         assertEquals(theme.color(SELECTION).getRGB(), output.getRGB(216, hovered.getY() + hovered.getHeight() / 2));
         assertEquals(theme.color(PANEL), submenu.getPopupMenu().getBackground());
+    }
+
+    @Test
+    void visualGenerationLevelsProgressFromPixelTo3dAndInterpolateSmoothly() {
+        var nes = VisualGeneration.forConsole(ConsoleType.NES);
+        var gba = VisualGeneration.forConsole(ConsoleType.GBA);
+        var n64 = VisualGeneration.forConsole(ConsoleType.N64);
+        var gc = VisualGeneration.Level.GAMECUBE.style();
+        var nds = VisualGeneration.forConsole(ConsoleType.NDS);
+        var n3ds = VisualGeneration.Level.N3DS.style();
+
+        assertEquals(1, nes.generation());
+        assertEquals(1.0f, nes.pixelation());
+        assertEquals(0.0f, nes.depth());
+        assertTrue(gba.bevel() > nes.bevel() && gba.shadow() > nes.shadow());
+        assertTrue(n64.bevel() > gba.bevel() && n64.depth() > gba.depth());
+        assertTrue(gc.gloss() > n64.gloss() && gc.depth() > n64.depth());
+        assertTrue(nds.depth() > gc.depth() && nds.usesVectorFont());
+        assertEquals(1.0f, n3ds.depth());
+        assertEquals(0.0f, n3ds.pixelation());
+
+        var mid = VisualGeneration.interpolate(nes, n3ds, 0.5f);
+        assertEquals(0.5f, mid.depth(), 0.05f);
+        assertEquals(0.5f, mid.pixelation(), 0.05f);
+
+        var flat = ThemeFiles.BUILTIN.theme().appearance(ConsoleType.NDS, false);
+        assertFalse(flat.evolutionEnabled());
+        assertEquals(VisualGeneration.FLAT_RETRO, flat.visual());
+
+        var panel = new DisplayPanel(() -> { });
+        panel.setSize(panel.getPreferredSize());
+        for (VisualGeneration.Level level : VisualGeneration.Level.values()) {
+            var themed = new RetroTheme(ConsoleType.GBA, Map.of(), null, null, null, level.style(), true);
+            panel.setTheme(themed);
+            assertNotNull(paint(panel));
+        }
+        var blended = RetroTheme.interpolate(
+                ThemeFiles.BUILTIN.theme().appearance(ConsoleType.NES, true),
+                ThemeFiles.BUILTIN.theme().appearance(ConsoleType.NDS, true),
+                0.5f);
+        panel.setTheme(blended);
+        assertNotNull(paint(panel));
+    }
+
+    @Test
+    void themeJsonRoundTripsVisualBlockAndHighContrastThemeStaysReadable() throws IOException {
+        Path source = temp.resolve("parallax3ds.json");
+        Files.writeString(source, """
+                {
+                  "name": "3DS Profundo",
+                  "colors": { "panel": "#101620", "ink": "#F2F7FF" },
+                  "visual": {
+                    "generation": "3DS",
+                    "pixelation": 0.0,
+                    "depth": 1.0,
+                    "bevel": 0.35,
+                    "shadow": 0.75,
+                    "gloss": 0.88,
+                    "fontStyle": "VECTOR",
+                    "animation": 0.95
+                  }
+                }
+                """);
+        var loaded = ThemeFiles.read(source);
+        assertNotNull(loaded.visual());
+        assertEquals(6, loaded.visual().generation());
+        assertEquals(1.0f, loaded.visual().depth(), 0.001f);
+        assertEquals(VisualGeneration.FontStyle.VECTOR, loaded.visual().fontStyle());
+
+        Path exported = temp.resolve("exported3ds.json");
+        ThemeFiles.write(exported, loaded);
+        var reread = ThemeFiles.read(exported);
+        assertEquals(loaded.visual(), reread.visual());
+
+        // Invalid visual values are rejected cleanly.
+        Path bad = temp.resolve("bad-visual.json");
+        Files.writeString(bad, "{\"name\":\"Ruim\",\"visual\":{\"depth\":1.5}}");
+        assertThrows(IOException.class, () -> ThemeFiles.read(bad));
+
+        // Bundled High Contrast theme is present and keeps maximum legibility.
+        var catalog = new ThemeFiles(temp.resolve("themes"));
+        var hcEntry = catalog.entries(ThemeTest::failWarning).stream()
+                .filter(e -> e.id().equals("high-contrast")).findFirst().orElseThrow();
+        var hc = hcEntry.theme().appearance(ConsoleType.NES, true);
+        assertEquals(Color.BLACK, hc.color(PANEL));
+        assertEquals(Color.WHITE, hc.text(INK, PANEL));
+        assertEquals(0.0f, hc.visual().gloss());
     }
 
     private static String png(Color color, int size) throws IOException {

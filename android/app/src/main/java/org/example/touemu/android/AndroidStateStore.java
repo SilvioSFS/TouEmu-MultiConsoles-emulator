@@ -26,7 +26,7 @@ final class AndroidStateStore {
     static final int THUMBNAIL_WIDTH = 120;
     static final int THUMBNAIL_HEIGHT = 80;
     private static final int MAGIC = 0x54455331; // "TES1"
-    private static final int MAX_STATE_BYTES = 16 * 1024 * 1024;
+    private static final int MAX_STATE_BYTES = 64 * 1024 * 1024;
     private static final String VERSION = "android-1";
     private static final String PLATFORM = System.getProperty("os.name", "android") + "/"
             + System.getProperty("os.arch", "arm64") + "/" + ByteOrder.nativeOrder();

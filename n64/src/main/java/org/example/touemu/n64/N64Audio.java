@@ -34,7 +34,9 @@ final class N64Audio extends ExperimentalAudio {
             case 0 -> address;
             case 4 -> queue.isEmpty() ? 0 : queue.element().length() - position;
             case 8 -> control;
-            case 12 -> (queue.isEmpty() ? 0 : 0x40000000) | (queue.size() == 2 ? 0x80000000 : 0);
+            case 12 -> (queue.isEmpty() ? 0 : 0x40000000)
+                    | (queue.size() == 2 ? 0x80000001 : 0)
+                    | (control != 0 ? 0x02000000 : 0);
             case 16 -> rate;
             case 20 -> bitrate;
             default -> 0;

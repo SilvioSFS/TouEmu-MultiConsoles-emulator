@@ -119,7 +119,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         toolbar.addView(rewindBtn);
 
         status = new TextView(this);
-        status.setText(R.string.consoles);
+        status.setText(R.string.slogan);
         status.setMaxLines(2);
         status.setTextSize(12);
         status.setPadding(dp(6), 0, dp(4), 0);
@@ -188,11 +188,13 @@ public final class MainActivity extends Activity implements InputManager.InputDe
 
     void applyTheme() {
         AndroidTheme.Palette palette = AndroidTheme.resolve(type, game == null ? null : game.settings);
+        var style = AndroidTheme.styleFor(type, game == null ? null : game.settings);
+        boolean reduceMotion = game != null && game.settings.flag("visual.reduceMotion", false);
         root.setBackgroundColor(palette.desk());
         toolbar.setBackgroundColor(palette.shell());
         controls.setBackgroundColor(palette.panel());
         status.setTextColor(palette.ink());
-        surface.setThemeColors(palette.desk(), palette.accent());
+        surface.setThemeColors(palette.desk(), palette.accent(), style, reduceMotion);
     }
 
     void refreshUiLabels() {
@@ -422,6 +424,8 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             status.setText((linked ? "[Link] " : "") + switch (type) {
                 case NDS -> getString(R.string.ds_title, title);
                 case N64 -> getString(R.string.n64_title, title);
+                case GAMECUBE -> "GC · " + title;
+                case N3DS -> "3DS · " + title;
                 default -> title;
             });
             updateToolbarStates();

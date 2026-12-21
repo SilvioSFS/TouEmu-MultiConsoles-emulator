@@ -269,4 +269,116 @@ class DsHardwareTest {
         int captured = bus.video.readByte(0x06840000) | (bus.video.readByte(0x06840001) << 8);
         assertEquals(0x801f, captured);
     }
+
+    @Test
+    void ds3dBoxPosAndVecTestUpdateHardwareResultRegisters() {
+        var bus = memory();
+        // Reset projection & position matrices to identity.
+        bus.write(0, 0x04000440, 4, 0); // MTX_MODE = Projection
+        bus.write(0, 0x04000454, 4, 0); // MTX_IDENTITY
+        bus.write(0, 0x04000440, 4, 2); // MTX_MODE = Position + Vector
+        bus.write(0, 0x04000454, 4, 0); // MTX_IDENTITY
+
+        // BOX_TEST inside view frustum: origin (-0.25, -0.25, -0.25), size (0.5, 0.5, 0.5) in 4.12 fixed point.
+        int negQuarter = (-1024) & 0xffff;
+        int half = 2048;
+        bus.write(0, 0x040005c0, 4, (negQuarter << 16) | negQuarter);
+        bus.write(0, 0x040005c0, 4, (half << 16) | negQuarter);
+        bus.write(0, 0x040005c0, 4, (half << 16) | half);
+        assertEquals(2, bus.read(0, 0x04000600, 4) & 2);
+
+        // BOX_TEST completely outside view frustum: origin (2.0, 2.0, 0.0), size (0.5, 0.5, 0.5).
+        int two = 8192;
+        bus.write(0, 0x040005c0, 4, (two << 16) | two);
+        bus.write(0, 0x040005c0, 4, (half << 16) | 0);
+        bus.write(0, 0x040005c0, 4, (half << 16) | half);
+        assertEquals(0, bus.read(0, 0x04000600, 4) & 2);
+
+        // POS_TEST at (0.5, -0.25, 0.25) -> clip coords should match identity transform.
+        bus.write(0, 0x040005c4, 4, (negQuarter << 16) | half);
+        bus.write(0, 0x040005c4, 4, 1024);
+        assertEquals(2048, bus.read(0, 0x04000620, 4));
+        assertEquals(-1024, bus.read(0, 0x04000624, 4));
+        assertEquals(1024, bus.read(0, 0x04000628, 4));
+        assertEquals(4096, bus.read(0, 0x0400062c, 4));
+
+        // VEC_TEST with 10-bit signed normal (0, 0, +0.5 -> +256) under identity direction matrix.
+        bus.write(0, 0x040005c8, 4, (256 & 0x3ff) << 20);
+        assertEquals(0, (short) bus.read(0, 0x04000630, 2));
+        assertEquals(0, (short) bus.read(0, 0x04000632, 2));
+        assertEquals(2048, (short) bus.read(0, 0x04000634, 2));
+    }
+
+    @Test
+    void ds3dLightingCullingAlphaBlendClearColorAndNearClippingWork() {
+        var bus = memory();
+        // Configure 2D+3D output: Engine A on top, BG0 enabled with 3D bit (bit 3).
+        bus.write(0, 0x04000304, 2, 0x820f);
+        bus.write(0, 0x04000000, 4, 0x00010108); // BG0 on + 3D on
+        bus.write(0, 0x04000060, 2, 0x0008);     // DISP3DCNT: alpha blending enabled (bit 3)
+        bus.write(0, 0x04000350, 4, 0x001f7c00); // CLEAR_COLOR: opaque pure blue (B=31, alpha=31)
+        bus.write(0, 0x04000354, 2, 0x7fff);     // CLEAR_DEPTH: max depth
+
+        // Identity matrices + full screen viewport (0,0)-(255,191).
+        bus.write(0, 0x04000440, 4, 0);
+        bus.write(0, 0x04000454, 4, 0);
+        bus.write(0, 0x04000440, 4, 2);
+        bus.write(0, 0x04000454, 4, 0);
+        bus.write(0, 0x04000580, 4, (191 << 24) | (255 << 16));
+
+        // Light 0 pointing along (0, 0, -1), pure white; diffuse pure red, ambient black.
+        int negHalf = (-256) & 0x3ff;
+        bus.write(0, 0x040004c8, 4, negHalf << 20); // LIGHT_VECTOR 0: (0,0,-0.5)
+        bus.write(0, 0x040004cc, 4, 0x7fff);        // LIGHT_COLOR 0: white
+        bus.write(0, 0x040004c0, 4, 0x001f);        // DIF_AMB: diffuse red (31,0,0), ambient 0
+        bus.write(0, 0x040004c4, 4, 0x0000);        // SPE_EMI: 0
+
+        // Draw translucent front+back triangle with light 0 enabled, alpha=16 (~50% blend with blue clear color).
+        // Vertex 0 is behind near plane (z=-2.0) to exercise clip-space clipping too.
+        bus.write(0, 0x040004a4, 4, (16 << 16) | 0xc1); // alpha=16, front+back, light 0
+        bus.write(0, 0x04000500, 4, 0); // BEGIN_VTXS: triangles
+        int posHalf = 256 & 0x3ff;
+        bus.write(0, 0x04000484, 4, posHalf << 20); // NORMAL (0,0,+0.5) facing light 0 -> dot = 0.25..1 -> lit!
+        // Use full unit-ish normal (0,0,+511) & light (0,0,-511) for strong red.
+        bus.write(0, 0x040004c8, 4, ((-511) & 0x3ff) << 20);
+        bus.write(0, 0x04000484, 4, (511 & 0x3ff) << 20);
+        // Fullscreen-covering triangle with one vertex at z = -1.5 (behind w=1 near plane).
+        bus.write(0, 0x0400048c, 4, ((-4096 & 0xffff) << 16) | (-4096 & 0xffff)); // (-1, -1)
+        bus.write(0, 0x0400048c, 4, (-6144) & 0xffff);                           // z = -1.5
+        bus.write(0, 0x0400048c, 4, ((-4096 & 0xffff) << 16) | (4096 & 0xffff)); // (+1, -1)
+        bus.write(0, 0x0400048c, 4, 0);                                          // z = 0
+        bus.write(0, 0x0400048c, 4, ((4096 & 0xffff) << 16) | (0 & 0xffff));     // (0, +1)
+        bus.write(0, 0x0400048c, 4, 0);                                          // z = 0
+        bus.write(0, 0x04000504, 4, 0); // END_VTXS
+        bus.write(0, 0x04000540, 4, 0); // SWAP_BUFFERS
+
+        // First VBlank promotes SWAP_BUFFERS back->front; second VBlank renders the new front buffer.
+        for (int i = 0; i < (192 + 263) * 2; i++) bus.idle(2130);
+        int[] pixels = new int[256 * 384];
+        bus.video.copyArgbTo(pixels);
+
+        // Corner (0, 0) outside triangle should show CLEAR_COLOR blue.
+        assertEquals(0xff0000ff, pixels[0]);
+        // Center (128, 96) inside clipped translucent lit triangle should blend red over blue (both R > 80 and B > 80).
+        int center = pixels[96 * 256 + 128];
+        int r = (center >>> 16) & 0xff;
+        int b = center & 0xff;
+        assertTrue(r > 80 && b > 80, String.format("Expected red+blue blend at center, got %08x", center));
+
+        // Now verify culling: draw same-winding triangle with both front & back disabled -> pixel stays clear blue.
+        bus.write(0, 0x040004a4, 4, (31 << 16) | 0x00); // neither front nor back rendered
+        bus.write(0, 0x04000500, 4, 0);
+        bus.write(0, 0x04000480, 4, 0x03e0); // bright green
+        bus.write(0, 0x0400048c, 4, ((-4096 & 0xffff) << 16) | (-4096 & 0xffff));
+        bus.write(0, 0x0400048c, 4, 0);
+        bus.write(0, 0x0400048c, 4, ((-4096 & 0xffff) << 16) | (4096 & 0xffff));
+        bus.write(0, 0x0400048c, 4, 0);
+        bus.write(0, 0x0400048c, 4, ((4096 & 0xffff) << 16) | 0);
+        bus.write(0, 0x0400048c, 4, 0);
+        bus.write(0, 0x04000504, 4, 0);
+        bus.write(0, 0x04000540, 4, 0);
+        for (int i = 0; i < 263 * 4; i++) bus.idle(2130);
+        bus.video.copyArgbTo(pixels);
+        assertEquals(0xff0000ff, pixels[96 * 256 + 128]);
+    }
 }

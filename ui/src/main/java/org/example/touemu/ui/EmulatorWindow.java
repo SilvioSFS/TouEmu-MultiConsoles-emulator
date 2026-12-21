@@ -1,16 +1,21 @@
 package org.example.touemu.ui;
 
 import org.example.touemu.core.Audio;
+import org.example.touemu.core.AppInfo;
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.core.GraphicsQuality;
 import org.example.touemu.core.LinkedConsole;
 import org.example.touemu.core.MgbaConsole;
 import org.example.touemu.core.RomImage;
 import org.example.touemu.core.RomLoader;
 import org.example.touemu.gba.GbaConsole;
 import org.example.touemu.gbc.GbcConsole;
+import org.example.touemu.gamecube.GameCubeConsole;
+import org.example.touemu.n3ds.N3dsConsole;
+import org.example.touemu.n3ds.Pica200Gpu;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.n64.N64Controller;
 import org.example.touemu.nds.NdsConsole;
@@ -92,6 +97,13 @@ final class EmulatorWindow extends JFrame {
     private final JCheckBoxMenuItem dsSwap = new JCheckBoxMenuItem("Inverter telas", settings.flag("nds.swapScreens", false));
     private NdsConsole.Layout dsLayout = settings.option("nds.layout", NdsConsole.Layout.VERTICAL);
     private final JMenu n64Screen = new JMenu("Nintendo 64");
+    private final JMenu qualityMenu = new JMenu("Qualidade gráfica");
+    private final JRadioButtonMenuItem[] qualityPresetItems = new JRadioButtonMenuItem[GraphicsQuality.Preset.values().length];
+    private final java.util.Properties qualityPolicyOverrides = GraphicsQuality.loadOverrides(
+            DesktopFiles.directory().resolve("console-quality.properties"));
+    private final GraphicsQuality.Governor qualityGovernor = new GraphicsQuality.Governor();
+    private GraphicsQuality.Settings activeQuality;
+    private long lastQualityCheckSecond;
     private final JCheckBoxMenuItem n64Developer = new JCheckBoxMenuItem("Modo desenvolvedor do N64");
     private byte[] previousBattery;
     private final JPanel viewport = new GameViewport();
@@ -129,6 +141,7 @@ final class EmulatorWindow extends JFrame {
     private final EmulationLoop emulation = new EmulationLoop(audioOutput, this::presentFrame, this::showEmulationError);
     private final SpeedMenu speedMenu = new SpeedMenu(this::changeSpeed, settings);
     private RetroTheme theme = RetroTheme.DEFAULT;
+    private Timer themeTransition;
     private ConsoleType welcomeConsole;
     private Console console;
     private Console offlineConsole;
@@ -228,6 +241,10 @@ final class EmulatorWindow extends JFrame {
                     fullscreenDevice.setFullScreenWindow(null);
                 }
                 housekeeping.stop();
+                if (themeTransition != null) {
+                    themeTransition.stop();
+                    themeTransition = null;
+                }
                 stopEmulation();
                 saveAutomatically();
                 emulation.close();
@@ -279,9 +296,45 @@ final class EmulatorWindow extends JFrame {
 
     private void applyTheme() {
         ConsoleType active = console == null ? null : console.type();
-        theme = themes.selected(active == null ? welcomeConsole : active, settings, this::backgroundWarning)
-                .appearance(active);
-        theme.applyMenus(getJMenuBar());
+        boolean evolution = settings.flag("visual.evolution", true);
+        boolean reduceMotion = settings.flag("visual.reduceMotion", false);
+        display.setReduceMotion(reduceMotion);
+        RetroTheme target = themes.selected(active == null ? welcomeConsole : active, settings, this::backgroundWarning)
+                .appearance(active, evolution);
+        if (themeTransition != null) {
+            themeTransition.stop();
+            themeTransition = null;
+        }
+        boolean shouldAnimate = evolution && !reduceMotion && isShowing() && theme != null && theme != target
+                && target.visual().animation() > 0.05f;
+        if (!shouldAnimate) {
+            applyThemeImmediate(target, true);
+            return;
+        }
+        RetroTheme from = theme;
+        long startNanos = System.nanoTime();
+        long durationNanos = Math.round((240.0 + 140.0 * target.visual().animation()) * 1_000_000.0);
+        themeTransition = new Timer(16, null);
+        themeTransition.addActionListener(event -> {
+            float progress = Math.min(1f, (float) (System.nanoTime() - startNanos) / durationNanos);
+            if (progress >= 1f) {
+                if (themeTransition != null) {
+                    themeTransition.stop();
+                    themeTransition = null;
+                }
+                applyThemeImmediate(target, true);
+            } else {
+                applyThemeImmediate(RetroTheme.interpolate(from, target, progress), false);
+            }
+        });
+        themeTransition.start();
+    }
+
+    private void applyThemeImmediate(RetroTheme next, boolean updateMenus) {
+        theme = next;
+        if (updateMenus) {
+            theme.applyMenus(getJMenuBar());
+        }
         display.setTheme(theme);
         setIconImage(theme.icon());
         viewport.setBackground(theme.color(DESK));
@@ -295,8 +348,7 @@ final class EmulatorWindow extends JFrame {
         fps.setFont(theme.font(16));
         fps.setForeground(theme.text(ACCENT, EDGE));
         fps.setBackground(theme.color(EDGE));
-        fps.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(theme.color(LINE)),
-                BorderFactory.createEmptyBorder(2, 8, 2, 8)));
+        fps.setBorder(theme.indicatorBorder(2, 8));
         romName.setFont(theme.font(16));
         romName.setForeground(theme.text(INK, PANEL));
         bootStatus.setFont(theme.font(16));
@@ -327,6 +379,12 @@ final class EmulatorWindow extends JFrame {
         biosMenu.add(biosMenuItem("Selecionar boot ROM do GBC…", ConsoleType.GBC));
         biosMenu.add(biosMenuItem("Selecionar pasta de firmware do DS…", ConsoleType.NDS));
         biosMenu.add(biosMenuItem("Selecionar pasta de firmware do N64…", ConsoleType.N64));
+        biosMenu.add(biosMenuItem("Selecionar pasta de BIOS do GameCube…", ConsoleType.GAMECUBE));
+        biosMenu.add(biosMenuItem("Selecionar pasta de BIOS/chaves do 3DS…", ConsoleType.N3DS));
+        JMenuItem biosAssistant = new JMenuItem("Assistente de BIOS e chaves…");
+        biosAssistant.addActionListener(event -> BiosAssistantDialog.show(this, biosSettings));
+        biosMenu.addSeparator();
+        biosMenu.add(biosAssistant);
         dsReport.addActionListener(event -> {
             if (console instanceof NdsConsole ds) {
                 var report = new JTextArea(ds.firmwareSummary(), 10, 52);
@@ -425,6 +483,23 @@ final class EmulatorWindow extends JFrame {
             scaleMenu.add(size);
         }
         screenMenu.add(scaleMenu);
+        ButtonGroup qualityGroup = new ButtonGroup();
+        GraphicsQuality.Preset[] presets = GraphicsQuality.Preset.values();
+        for (int i = 0; i < presets.length; i++) {
+            GraphicsQuality.Preset preset = presets[i];
+            JRadioButtonMenuItem item = new JRadioButtonMenuItem(preset.label(), i == 0);
+            item.setToolTipText(preset.description());
+            item.addActionListener(event -> selectQualityPreset(preset));
+            qualityGroup.add(item);
+            qualityPresetItems[i] = item;
+            qualityMenu.add(item);
+        }
+        qualityMenu.addSeparator();
+        JMenuItem qualityAdvanced = new JMenuItem("Ajustes avançados…");
+        qualityAdvanced.setToolTipText(GraphicsQuality.PERFORMANCE_WARNING);
+        qualityAdvanced.addActionListener(event -> openQualityDialog());
+        qualityMenu.add(qualityAdvanced);
+        screenMenu.add(qualityMenu);
         dsScreens.add(optionMenu("Disposição", "nds.layout", NdsConsole.Layout.VERTICAL,
                 new String[]{"Vertical", "Horizontal", "Uma tela"}, layout -> {
                     dsLayout = layout;
@@ -457,6 +532,16 @@ final class EmulatorWindow extends JFrame {
         n64Screen.add(wide);
         screenMenu.add(n64Screen);
 
+        screenMenu.add(optionMenu("3D estereoscópico (3DS)", "n3ds.stereo3d", Pica200Gpu.Stereo3DMode.OFF,
+                new String[] {"Desligado", "Anaglifo (vermelho/ciano)", "Lado a lado (SBS)"}, mode -> {
+                    if (console instanceof N3dsConsole n3ds) {
+                        synchronized (emulation) {
+                            n3ds.setStereo3DMode(mode);
+                            display.showVideo(n3ds.type(), n3ds);
+                        }
+                    }
+                }));
+
         screenMenu.add(optionMenu("Filtro", "display.filter", DisplayPanel.Filter.PIXEL,
                 new String[] {"Pixel perfeito", "Suavizado", "Scanlines", "Grade de LCD", "CRT"}, display::setFilter));
         screenMenu.add(optionMenu("Proporção", "display.aspect", DisplayPanel.Aspect.NATIVE,
@@ -474,6 +559,10 @@ final class EmulatorWindow extends JFrame {
         screenMenu.add(integer);
 
         JMenu preferences = preferencesMenu();
+        JMenu help = new JMenu("Ajuda");
+        JMenuItem about = new JMenuItem("Sobre o TouEmu…");
+        about.addActionListener(event -> showAboutDialog());
+        help.add(about);
 
         JMenuBar menu = new JMenuBar();
         menu.add(fileMenu);
@@ -482,7 +571,25 @@ final class EmulatorWindow extends JFrame {
         menu.add(audioMenu);
         menu.add(screenMenu);
         menu.add(preferences);
+        menu.add(help);
         return menu;
+    }
+
+    private void showAboutDialog() {
+        String version = "desenvolvimento";
+        try (var stream = EmulatorWindow.class.getResourceAsStream("/touemu-version.properties")) {
+            if (stream != null) {
+                var props = new java.util.Properties();
+                props.load(stream);
+                version = props.getProperty("version", version);
+            }
+        } catch (IOException ignored) { }
+        String message = AppInfo.NAME + " " + version + "\n"
+                + AppInfo.SLOGAN + "\n\n"
+                + "Consoles: GBA, GB/GBC, NES, Nintendo DS, Nintendo 64, GameCube (exp.) e 3DS (exp.).\n\n"
+                + "TouEmu e binjnes usam licença MIT. mGBA 0.10.5 usa MPL 2.0.\n"
+                + "Pixelify Sans usa SIL OFL 1.1. Jackson Core usa Apache 2.0.";
+        JOptionPane.showMessageDialog(this, message, UiText.text("Sobre o TouEmu"), JOptionPane.INFORMATION_MESSAGE);
     }
 
     private void changeDsScreens() {
@@ -513,8 +620,8 @@ final class EmulatorWindow extends JFrame {
         menu.add(dsDeveloper);
         n64Developer.setToolTipText("Abra a próxima ROM do N64 com diagnóstico e avanço manual.");
         menu.add(n64Developer);
-        var saveType = optionMenu("Memória de novos cartuchos do N64", "n64.saveType", N64Console.SaveType.SRAM,
-                new String[]{"SRAM 32 KiB", "EEPROM 4 Kbit", "EEPROM 16 Kbit", "FlashRAM 128 KiB"}, type -> {});
+        var saveType = optionMenu("Memória de novos cartuchos do N64", "n64.saveType", N64Console.SaveType.AUTO,
+                new String[]{"Automática", "SRAM 32 KiB", "EEPROM 4 Kbit", "EEPROM 16 Kbit", "FlashRAM 128 KiB"}, type -> {});
         saveType.setToolTipText("Escolha antes de abrir o jogo. Um save existente mantém o tipo original.");
         menu.add(saveType);
         JMenu saveSize = new JMenu("Memória de novos cartuchos do DS");
@@ -536,6 +643,22 @@ final class EmulatorWindow extends JFrame {
         JMenuItem appearance = new JMenuItem("Temas por console…");
         appearance.addActionListener(event -> configureThemes());
         menu.add(appearance);
+        JCheckBoxMenuItem visualEvolution = new JCheckBoxMenuItem("Evolução visual",
+                settings.flag("visual.evolution", true));
+        visualEvolution.setToolTipText("Adapta moldura, botões, menus e fontes conforme a geração do console (do pixel ao 3D).");
+        visualEvolution.addActionListener(event -> {
+            settings.set("visual.evolution", visualEvolution.isSelected());
+            applyTheme();
+        });
+        menu.add(visualEvolution);
+        JCheckBoxMenuItem reduceMotion = new JCheckBoxMenuItem("Reduzir movimento",
+                settings.flag("visual.reduceMotion", false));
+        reduceMotion.setToolTipText("Desativa animações de transição entre consoles e efeitos de paralaxe.");
+        reduceMotion.addActionListener(event -> {
+            settings.set("visual.reduceMotion", reduceMotion.isSelected());
+            applyTheme();
+        });
+        menu.add(reduceMotion);
         JMenu language = new JMenu("Idioma");
         ButtonGroup choices = new ButtonGroup();
         for (String code : List.of("pt", "en")) {
@@ -795,7 +918,13 @@ final class EmulatorWindow extends JFrame {
                 }
             }
             case N64 -> new N64Console(rom, biosSettings.firmwareDirectoryFor(rom.type()),
-                    settings.option("n64.saveType", N64Console.SaveType.SRAM));
+                    settings.option("n64.saveType", N64Console.SaveType.AUTO));
+            case GAMECUBE -> new GameCubeConsole(rom, biosSettings.firmwareDirectoryFor(rom.type()));
+            case N3DS -> {
+                N3dsConsole n3ds = new N3dsConsole(rom, biosSettings.firmwareDirectoryFor(rom.type()));
+                n3ds.setStereo3DMode(settings.option("n3ds.stereo3d", Pica200Gpu.Stereo3DMode.OFF));
+                yield n3ds;
+            }
         };
     }
 
@@ -923,8 +1052,13 @@ final class EmulatorWindow extends JFrame {
                             console.close();
                         }
                         console = result.console();
-                        var ds = console instanceof NdsConsole active ? active : null;
-                        dsTouch.attach(ds, dsLayout, dsSwap.isSelected());
+                        if (console instanceof NdsConsole active) {
+                            dsTouch.attach(active, dsLayout, dsSwap.isSelected());
+                        } else if (console instanceof N3dsConsole active3ds) {
+                            dsTouch.attach3ds(active3ds);
+                        } else {
+                            dsTouch.attach(null, dsLayout, dsSwap.isSelected());
+                        }
                         previousBattery = console instanceof ExperimentalConsole cart ? cart.batteryData() : null;
                         emulation.cartridgeCheats(console.type(), List.of());
                         rememberThemeConsole(console.type());
@@ -932,10 +1066,13 @@ final class EmulatorWindow extends JFrame {
                         prepareLocalGame(currentRom == null);
                         audioMenu.setConsole(console);
                         display.showVideo(console.type(), console.video());
+                        applySavedQualityForActiveConsole();
                         if (currentRom == null || console instanceof ExperimentalConsole) {
                             pause.setSelected(false);
                         }
                         if (console instanceof N64Console n64) controls.attachN64(n64, settings);
+                        else if (console instanceof N3dsConsole active3ds) controls.attach3ds(active3ds);
+                        else if (console instanceof GameCubeConsole activeGc) controls.attachGameCube(activeGc);
                         else controls.attach(console.type(), console.input(), console.secondInput());
                     }
                 } catch (InterruptedException e) {
@@ -1024,6 +1161,7 @@ final class EmulatorWindow extends JFrame {
         dsScreens.setEnabled(ds);
         dsReport.setEnabled(ds);
         n64Screen.setEnabled(enabled && console instanceof N64Console);
+        refreshQualityMenu();
         cheatMenu.setEnabled(snapshots || enabled && console instanceof ExperimentalConsole);
         recordVideo.setEnabled(enabled && !(console instanceof NetplayConsole) && !recording);
         recordAudio.setEnabled(recordVideo.isEnabled());
@@ -1033,7 +1171,8 @@ final class EmulatorWindow extends JFrame {
         connectLink.setEnabled(enabled && console instanceof MgbaConsole);
         disconnectLink.setEnabled(enabled && console instanceof LinkedConsole);
         boolean canJoin = enabled && pendingRoom == null && (console.type() == ConsoleType.NES
-                && !(console instanceof NetplayConsole) || console instanceof LinkedConsole || console instanceof N64Console);
+                && !(console instanceof NetplayConsole) || console instanceof LinkedConsole
+                || console instanceof N64Console || console instanceof GameCubeConsole);
         hostOnline.setEnabled(canJoin);
         joinOnline.setEnabled(canJoin);
         leaveOnline.setEnabled(pendingRoom != null || console instanceof NetplayConsole);
@@ -1065,7 +1204,8 @@ final class EmulatorWindow extends JFrame {
         RomImage first = console.rom();
         RomImage second = console instanceof LinkedConsole link ? link.secondRom() : null;
         byte[] n64Battery = console instanceof N64Console n64 ? n64.batteryData() : null;
-        var n64SaveType = settings.option("n64.saveType", N64Console.SaveType.SRAM);
+        byte[] gcBattery = console instanceof GameCubeConsole gc ? gc.batteryData() : null;
+        var n64SaveType = settings.option("n64.saveType", N64Console.SaveType.AUTO);
         var n64Accessories = new N64Controller.Accessory[] {
                 settings.option("n64.port.1.accessory", N64Controller.Accessory.NONE),
                 settings.option("n64.port.2.accessory", N64Controller.Accessory.NONE)
@@ -1098,6 +1238,12 @@ final class EmulatorWindow extends JFrame {
                     n64.port(2).setAccessory(n64Accessories[1]);
                     if (n64Battery != null) n64.restoreBatteryData(n64Battery);
                     machine = n64;
+                } else if (first.type() == ConsoleType.GAMECUBE) {
+                    GameCubeConsole gc = new GameCubeConsole(first, biosSettings.firmwareDirectoryFor(ConsoleType.GAMECUBE));
+                    gc.port(1).setConnected(true);
+                    gc.port(2).setConnected(true);
+                    if (gcBattery != null) gc.restoreBatteryData(gcBattery);
+                    machine = gc;
                 } else {
                     machine = new NesConsole(first);
                 }
@@ -1428,6 +1574,8 @@ final class EmulatorWindow extends JFrame {
                 case GBC -> "GameShark · CodeBreaker (XXXXXX-XX)";
                 case NDS -> "Action Replay (XXXXXXXX XXXXXXXX)";
                 case N64 -> "GameShark (XXXXXXXX XXXX)";
+                case GAMECUBE -> "Gecko / Action Replay (experimental)";
+                case N3DS -> "Gateway / CTRPF (experimental)";
             };
             panel.add(new JLabel(format), BorderLayout.NORTH);
             panel.add(new JScrollPane(codes), BorderLayout.CENTER);
@@ -1614,6 +1762,143 @@ final class EmulatorWindow extends JFrame {
             if (!measured.equals(fps.getText())) {
                 fps.setText(measured);
             }
+            checkQualityAutoDowngrade(framesPerSecond);
+        }
+    }
+
+    private GraphicsQuality.Policy qualityPolicyFor(ConsoleType type) {
+        return GraphicsQuality.policyFor(type, qualityPolicyOverrides);
+    }
+
+    private void refreshQualityMenu() {
+        if (console == null) {
+            qualityMenu.setEnabled(false);
+            qualityMenu.setToolTipText(UiText.text(
+                    "Abra uma ROM para configurar (disponível em GBA, GBC e NES; DS e N64 seguem experimentais)."));
+            activeQuality = null;
+            display.setQuality(null);
+            return;
+        }
+        GraphicsQuality.Policy policy = qualityPolicyFor(console.type());
+        if (!policy.enabled()) {
+            qualityMenu.setEnabled(false);
+            qualityMenu.setToolTipText(policy.disabledReason());
+            activeQuality = GraphicsQuality.forPreset(GraphicsQuality.Preset.ORIGINAL, console.type(), false);
+            display.setQuality(activeQuality);
+            qualityPresetItems[0].setSelected(true);
+            return;
+        }
+        qualityMenu.setEnabled(true);
+        qualityMenu.setToolTipText(GraphicsQuality.PERFORMANCE_WARNING);
+        if (activeQuality != null) {
+            qualityPresetItems[activeQuality.preset().ordinal()].setSelected(true);
+        }
+    }
+
+    private void applySavedQualityForActiveConsole() {
+        qualityGovernor.reset();
+        lastQualityCheckSecond = 0;
+        if (console == null) {
+            refreshQualityMenu();
+            return;
+        }
+        ConsoleType type = console.type();
+        GraphicsQuality.Policy policy = qualityPolicyFor(type);
+        if (!policy.enabled()) {
+            activeQuality = GraphicsQuality.forPreset(GraphicsQuality.Preset.ORIGINAL, type, false);
+            display.setQuality(activeQuality);
+            refreshQualityMenu();
+            return;
+        }
+        String gameKey = playingId == null ? "" : GraphicsQuality.gameSettingKey(playingId);
+        String encoded = gameKey.isEmpty() ? "" : settings.text(gameKey, "");
+        if (encoded.isEmpty()) {
+            encoded = settings.text(GraphicsQuality.consoleSettingKey(type), "");
+        }
+        GraphicsQuality.Settings resolved = GraphicsQuality.Settings.parse(encoded, type, false);
+        applyActiveQuality(resolved);
+        refreshQualityMenu();
+    }
+
+    private void selectQualityPreset(GraphicsQuality.Preset preset) {
+        if (console == null) return;
+        ConsoleType type = console.type();
+        if (!qualityPolicyFor(type).enabled()) return;
+        boolean keepAuto = activeQuality == null || activeQuality.autoDowngrade();
+        GraphicsQuality.Settings chosen = GraphicsQuality.forPreset(preset, type, false).withAutoDowngrade(keepAuto);
+        if (playingId != null && !settings.text(GraphicsQuality.gameSettingKey(playingId), "").isEmpty()) {
+            settings.set(GraphicsQuality.gameSettingKey(playingId), chosen.serialize());
+        } else {
+            settings.set(GraphicsQuality.consoleSettingKey(type), chosen.serialize());
+        }
+        qualityGovernor.reset();
+        applyActiveQuality(chosen);
+        refreshQualityMenu();
+        fitWindow();
+    }
+
+    private void openQualityDialog() {
+        if (console == null) return;
+        ConsoleType type = console.type();
+        GraphicsQuality.Policy policy = qualityPolicyFor(type);
+        if (!policy.enabled()) return;
+        boolean hasGameOverride = playingId != null && !settings.text(GraphicsQuality.gameSettingKey(playingId), "").isEmpty();
+        GraphicsQuality.Settings initial = activeQuality != null
+                ? activeQuality
+                : GraphicsQuality.forPreset(GraphicsQuality.Preset.ORIGINAL, type, false);
+        String gameName = console.rom() == null ? null : console.rom().fileName();
+        QualityDialog.Result result = QualityDialog.show(this, type, policy, gameName, initial, hasGameOverride);
+        if (result == null) return;
+        if (result.clearGameOverride() && playingId != null) {
+            settings.remove(GraphicsQuality.gameSettingKey(playingId));
+            applySavedQualityForActiveConsole();
+            fitWindow();
+            return;
+        }
+        if (result.perGame() && playingId != null) {
+            settings.set(GraphicsQuality.gameSettingKey(playingId), result.settings().serialize());
+        } else {
+            settings.set(GraphicsQuality.consoleSettingKey(type), result.settings().serialize());
+        }
+        qualityGovernor.reset();
+        applyActiveQuality(result.settings());
+        refreshQualityMenu();
+        fitWindow();
+    }
+
+    private void applyActiveQuality(GraphicsQuality.Settings next) {
+        activeQuality = next;
+        display.setQuality(next);
+        if (console instanceof NdsConsole ds && qualityPolicyFor(ConsoleType.NDS).enabled()) {
+            ds.setTextureFiltering(next.textureFiltering3d());
+        } else if (console instanceof N64Console n64 && qualityPolicyFor(ConsoleType.N64).enabled()) {
+            boolean perfMode = settings.flag("performance.mode", false);
+            N64Console.Resolution targetRes = !perfMode && next.internalScale3d() >= 2
+                    ? N64Console.Resolution.DOUBLE : N64Console.Resolution.NATIVE;
+            synchronized (emulation) {
+                n64.setResolution(targetRes);
+                n64.setTextureFiltering(next.textureFiltering3d());
+            }
+            display.setN64Widescreen(next.widescreenN64());
+        }
+    }
+
+    private void checkQualityAutoDowngrade(int measuredFps) {
+        if (console == null || activeQuality == null || speedMenu.mode() != EmulationSpeed.NORMAL
+                || pause.isSelected() || !qualityPolicyFor(console.type()).enabled()) {
+            return;
+        }
+        long sec = System.nanoTime() / 1_000_000_000L;
+        if (sec == lastQualityCheckSecond) return;
+        lastQualityCheckSecond = sec;
+        if (qualityGovernor.recordSecond(measuredFps, console.frameRate(), activeQuality)) {
+            GraphicsQuality.Settings lowered = activeQuality.downgrade(console.type(), false);
+            applyActiveQuality(lowered);
+            refreshQualityMenu();
+            bootStatus.setForeground(theme.text(WARNING, PANEL));
+            bootStatus.setText("Qualidade reduzida automaticamente para " + lowered.preset().label()
+                    + " devido à queda de FPS.");
+            bootStatus.setVisible(true);
         }
     }
 
@@ -1737,6 +2022,8 @@ final class EmulatorWindow extends JFrame {
             case NES -> "NES";
             case NDS -> "Nintendo DS";
             case N64 -> "Nintendo 64";
+            case GAMECUBE -> "GameCube (experimental)";
+            case N3DS -> "Nintendo 3DS (experimental)";
         };
         if (console instanceof NetplayConsole online) {
             status.setText(UiText.text(pause.isSelected() ? "Netplay interrompido · " + platform

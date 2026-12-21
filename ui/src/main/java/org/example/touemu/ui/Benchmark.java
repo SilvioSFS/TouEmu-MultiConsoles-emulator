@@ -5,6 +5,8 @@ import org.example.touemu.core.RomImage;
 import org.example.touemu.core.RomLoader;
 import org.example.touemu.gba.GbaConsole;
 import org.example.touemu.gbc.GbcConsole;
+import org.example.touemu.gamecube.GameCubeConsole;
+import org.example.touemu.n3ds.N3dsConsole;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.nds.NdsConsole;
 import org.example.touemu.nes.NesConsole;
@@ -73,7 +75,9 @@ final class Benchmark {
                     yield new NdsConsole(rom, folder, archive::read, 0);
                 }
             }
-            case N64 -> new N64Console(rom, bios.firmwareDirectoryFor(rom.type()), N64Console.SaveType.SRAM);
+            case N64 -> new N64Console(rom, bios.firmwareDirectoryFor(rom.type()), N64Console.SaveType.AUTO);
+            case GAMECUBE -> new GameCubeConsole(rom, bios.firmwareDirectoryFor(rom.type()));
+            case N3DS -> new N3dsConsole(rom, bios.firmwareDirectoryFor(rom.type()));
         };
     }
 

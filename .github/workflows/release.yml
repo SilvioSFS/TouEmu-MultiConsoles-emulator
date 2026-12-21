@@ -141,12 +141,16 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           jar tf ui/target/jpackage-input/*-jar-with-dependencies.jar | tr -d '\r' > "$RUNNER_TEMP/touemu-classes.txt"
-          for item in nds/NdsConsole n64/N64Console; do
+          for item in nds/NdsConsole n64/N64Console n3ds/N3dsConsole gamecube/GameCubeConsole; do
             if ! grep -Fxq "org/example/touemu/$item.class" "$RUNNER_TEMP/touemu-classes.txt"; then
               echo "::error::Módulo ausente no JAR do instalador: $item"
               exit 1
             fi
           done
+          if grep -Eiq '(^|/)BIOS/|boot9\.bin|boot11\.bin|aes_keys\.txt|IPL\.bin' "$RUNNER_TEMP/touemu-classes.txt"; then
+            echo "::error::Arquivo proprietário de BIOS ou chave encontrado no JAR do instalador."
+            exit 1
+          fi
           packages=(ui/target/installers/*."$EXTENSION")
           if (( ${#packages[@]} != 1 )) || [[ ! -s "${packages[0]}" ]]; then
             printf 'Era esperado exatamente um instalador .%s em ui/target/installers/.\n' "$EXTENSION" >&2

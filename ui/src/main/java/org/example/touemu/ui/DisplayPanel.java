@@ -1,18 +1,24 @@
 package org.example.touemu.ui;
 
+import org.example.touemu.core.AppInfo;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.GraphicsQuality;
+import org.example.touemu.core.PixelScaler;
 import org.example.touemu.core.Video;
+import org.example.touemu.core.VisualGeneration;
 
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Point;
+import java.awt.Polygon;
 import java.awt.RadialGradientPaint;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
@@ -53,8 +59,11 @@ final class DisplayPanel extends JPanel {
 
     private final JButton openButton = new JButton("Abrir ROM");
     private RetroTheme theme = RetroTheme.DEFAULT;
+    private boolean reduceMotion;
     private BufferedImage image;
     private BufferedImage paletteImage;
+    private BufferedImage enhancedImage;
+    private GraphicsQuality.Settings quality;
     private RadialGradientPaint crtPaint;
     private int crtX, crtY, crtW, crtH;
     private ConsoleType consoleType;
@@ -70,12 +79,12 @@ final class DisplayPanel extends JPanel {
     DisplayPanel(Runnable openRom) {
         super(new GridBagLayout());
         setOpaque(false);
-        getAccessibleContext().setAccessibleName("TouEmu · GBA · GBC · NES · DS · N64");
+        getAccessibleContext().setAccessibleName(AppInfo.SLOGAN + " · GBA · GBC · NES · DS · N64");
         theme.button(openButton);
         openButton.addActionListener(event -> openRom.run());
 
         GridBagConstraints buttonPosition = new GridBagConstraints();
-        buttonPosition.insets = new Insets(132, 0, 0, 0);
+        buttonPosition.insets = new Insets(152, 0, 0, 0);
         add(openButton, buttonPosition);
     }
 
@@ -97,8 +106,20 @@ final class DisplayPanel extends JPanel {
     void setDisableHeavyFilters(boolean disabled) {
         if (this.disableHeavyFilters != disabled) {
             this.disableHeavyFilters = disabled;
+            updateEnhancedImage();
             repaint();
         }
+    }
+
+    void setQuality(GraphicsQuality.Settings quality) {
+        this.quality = quality;
+        updateEnhancedImage();
+        revalidate();
+        repaint();
+    }
+
+    GraphicsQuality.Settings quality() {
+        return quality;
     }
 
     void setAspect(Aspect aspect) {
@@ -121,6 +142,7 @@ final class DisplayPanel extends JPanel {
     void setPalette(Palette palette) {
         this.palette = palette;
         updatePalette();
+        updateEnhancedImage();
         repaint();
     }
 
@@ -130,10 +152,16 @@ final class DisplayPanel extends JPanel {
         repaint();
     }
 
+    void setReduceMotion(boolean reduceMotion) {
+        this.reduceMotion = reduceMotion;
+        repaint();
+    }
+
     void showVideo(ConsoleType type, Video video) {
         prepareImage(type, video.width(), video.height());
         video.copyArgbTo(((DataBufferInt) image.getRaster().getDataBuffer()).getData());
         updatePalette();
+        updateEnhancedImage();
         repaint();
     }
 
@@ -142,6 +170,7 @@ final class DisplayPanel extends JPanel {
         int[] target = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
         System.arraycopy(pixels, 0, target, 0, Math.min(pixels.length, target.length));
         updatePalette();
+        updateEnhancedImage();
         repaint();
     }
 
@@ -229,6 +258,40 @@ final class DisplayPanel extends JPanel {
         }
     }
 
+    private void updateEnhancedImage() {
+        if (image == null || disableHeavyFilters || quality == null || !quality.hasEnhancements()) {
+            enhancedImage = null;
+            return;
+        }
+        GraphicsQuality.Upscaler2D up = quality.upscaler2d();
+        boolean aa = quality.antiAliasing3d();
+        if (up == GraphicsQuality.Upscaler2D.NONE && !aa) {
+            enhancedImage = null;
+            return;
+        }
+        BufferedImage source = paletteImage != null ? paletteImage : image;
+        int w = source.getWidth();
+        int h = source.getHeight();
+        int[] src = ((DataBufferInt) source.getRaster().getDataBuffer()).getData();
+        int outW = up == GraphicsQuality.Upscaler2D.NONE ? w : w * 2;
+        int outH = up == GraphicsQuality.Upscaler2D.NONE ? h : h * 2;
+        if (enhancedImage == null || enhancedImage.getWidth() != outW || enhancedImage.getHeight() != outH) {
+            enhancedImage = new BufferedImage(outW, outH, BufferedImage.TYPE_INT_ARGB);
+        }
+        int[] dst = ((DataBufferInt) enhancedImage.getRaster().getDataBuffer()).getData();
+        if (up == GraphicsQuality.Upscaler2D.SCALE2X) {
+            PixelScaler.scale2x(src, w, h, dst);
+        } else if (up == GraphicsQuality.Upscaler2D.EDGE_SMOOTH) {
+            PixelScaler.edgeSmooth2x(src, w, h, dst);
+        } else {
+            PixelScaler.antiAlias(src, w, h, dst);
+        }
+    }
+
+    BufferedImage processedFrameForTest() {
+        return enhancedImage != null ? enhancedImage : (paletteImage != null ? paletteImage : image);
+    }
+
     BufferedImage copyFrame() {
         var copy = new BufferedImage(image.getWidth(), image.getHeight(), image.getType());
         copy.setData(image.getRaster());
@@ -244,21 +307,28 @@ final class DisplayPanel extends JPanel {
                 image.getHeight() * scale + verticalTrim());
     }
 
+    private boolean effectiveIntegerScale() {
+        return quality != null && quality.hasEnhancements() ? quality.integerScale() : integerScale;
+    }
+
     private Dimension fittedFrame() {
         Dimension frame = getPreferredSize();
-        boolean canShrink = consoleType == ConsoleType.NDS || consoleType == ConsoleType.N64;
+        boolean useInteger = effectiveIntegerScale();
+        boolean canShrink = consoleType != null && consoleType.experimental();
+        boolean dualScreen = consoleType == ConsoleType.NDS || consoleType == ConsoleType.N3DS;
         boolean fits = frame.width <= getWidth() && frame.height <= getHeight();
-        if (image == null || (!fullscreen && integerScale && (!canShrink || fits))) {
+        if (image == null || getWidth() <= 0 || getHeight() <= 0
+                || (!fullscreen && !dualScreen && useInteger && (!canShrink || fits))) {
             return frame;
         }
         int availableWidth = Math.max(1, getWidth() - horizontalTrim());
         int availableHeight = Math.max(1, getHeight() - verticalTrim());
-        if (aspect == Aspect.STRETCH && !integerScale && !(consoleType == ConsoleType.N64 && n64Widescreen)) {
+        if (aspect == Aspect.STRETCH && !useInteger && !(consoleType == ConsoleType.N64 && n64Widescreen)) {
             return new Dimension(availableWidth + horizontalTrim(), availableHeight + verticalTrim());
         }
         double baseWidth = baseWidth();
         double factor = Math.min(availableWidth / baseWidth, (double) availableHeight / image.getHeight());
-        if (integerScale && factor >= 1) {
+        if (useInteger && !dualScreen && factor >= 1) {
             factor = Math.floor(factor);
         }
         return new Dimension(Math.max(1, (int) Math.round(baseWidth * factor)) + horizontalTrim(),
@@ -284,12 +354,15 @@ final class DisplayPanel extends JPanel {
                 }
                 for (int i = 0; i < count; i++) {
                     Rectangle screen = screenBounds(frame, i);
-                    BufferedImage source = paletteImage != null ? paletteImage : image;
+                    BufferedImage base = enhancedImage != null ? enhancedImage : (paletteImage != null ? paletteImage : image);
+                    BufferedImage source = base;
                     if (count == 2) {
-                        int w = image.getWidth() / columns(), h = image.getHeight() / rows();
-                        source = image.getSubimage(i % columns() * w, i / columns() * h, w, h);
+                        int w = base.getWidth() / columns(), h = base.getHeight() / rows();
+                        source = base.getSubimage(i % columns() * w, i / columns() * h, w, h);
                     }
-                    paintVideo(surface, source, screen.x, screen.y, screen.width, screen.height);
+                    int nativeW = image.getWidth() / columns();
+                    int nativeH = image.getHeight() / rows();
+                    paintVideo(surface, source, nativeW, nativeH, screen.x, screen.y, screen.width, screen.height);
                 }
             }
         } finally {
@@ -298,15 +371,110 @@ final class DisplayPanel extends JPanel {
     }
 
     private void paintBezel(Graphics2D surface, int x, int y, int width, int height) {
-        surface.setColor(theme.color(FRAME));
-        surface.fillRect(x + 2, y, width - 4, height);
-        surface.fillRect(x, y + 2, width, height - 4);
-        surface.setColor(theme.color(FRAME_LIGHT));
-        surface.fillRect(x + 2, y, width - 4, 2);
-        surface.fillRect(x, y + 2, 2, height - 4);
-        surface.setColor(theme.color(EDGE));
-        surface.fillRect(x + 2, y + height - 2, width - 4, 2);
-        surface.fillRect(x + width - 2, y + 2, 2, height - 4);
+        VisualGeneration.Style style = theme.visual();
+        boolean evolve = theme.evolutionEnabled();
+        Color frameColor = theme.color(FRAME);
+        Color lightColor = theme.color(FRAME_LIGHT);
+        Color edgeColor = theme.color(EDGE);
+
+        if (!evolve || (style.pixelation() >= 0.9f && style.depth() < 0.05f && style.bevel() < 0.05f && style.shadow() < 0.05f)) {
+            // Generation 1 (NES / flat retro): crisp hard pixel borders, no gradients or shadows.
+            surface.setColor(frameColor);
+            surface.fillRect(x, y, width, height);
+            surface.setColor(edgeColor);
+            surface.drawRect(x, y, width - 1, height - 1);
+            surface.drawRect(x + 1, y + 1, width - 3, height - 3);
+        } else {
+            int radius = style.cornerRadius(16);
+            boolean smooth = radius >= 4;
+            if (smooth) {
+                surface.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            }
+            // Drop shadow layers for depth/shadow (GBC/GBA -> 3DS).
+            if (style.shadow() > 0.08f) {
+                int layers = style.depth() >= 0.75f ? 4 : style.shadow() >= 0.45f ? 3 : 2;
+                int maxAlpha = Math.min(80, Math.round(style.shadow() * 72));
+                for (int i = layers; i >= 1; i--) {
+                    int alpha = maxAlpha / (i + 1);
+                    surface.setColor(new Color(0, 0, 0, alpha));
+                    int off = i * 2;
+                    if (smooth) {
+                        surface.fillRoundRect(x + off, y + off, width, height, radius + i, radius + i);
+                    } else {
+                        surface.fillRect(x + off, y + off, width, height);
+                    }
+                }
+            }
+            // 3DS parallax back depth plate when depth is near maximum.
+            if (style.depth() >= 0.90f) {
+                int shift = reduceMotion ? 2 : 5;
+                surface.setColor(new Color(lightColor.getRed(), lightColor.getGreen(), lightColor.getBlue(), 42));
+                surface.fillRoundRect(x - shift, y - shift, width + shift * 2, height + shift * 2, radius + 6, radius + 6);
+            }
+            // Main bezel surface: flat pixel / low-poly faceted / rounded volumetric / glass layers.
+            if (style.gloss() >= 0.50f || style.depth() >= 0.65f) {
+                Color topTone = RetroTheme.blendColor(frameColor, lightColor, 0.25f * style.gloss());
+                Color botTone = RetroTheme.blendColor(frameColor, edgeColor, 0.28f * style.depth());
+                surface.setPaint(new GradientPaint(x, y, topTone, x, y + height, botTone));
+                if (smooth) {
+                    surface.fillRoundRect(x, y, width, height, radius, radius);
+                } else {
+                    surface.fillRect(x + 2, y, width - 4, height);
+                    surface.fillRect(x, y + 2, width, height - 4);
+                }
+                // Glass / specular highlight band across upper section (GameCube / DS / 3DS).
+                int glossAlpha = Math.min(82, Math.round(style.gloss() * 80));
+                if (glossAlpha > 8) {
+                    surface.setPaint(new GradientPaint(x, y, new Color(255, 255, 255, glossAlpha),
+                            x, y + Math.max(12, height / 3), new Color(255, 255, 255, 0)));
+                    if (smooth) {
+                        surface.fillRoundRect(x + 2, y + 2, width - 4, Math.max(10, height / 3), Math.max(2, radius - 2), Math.max(2, radius - 2));
+                    } else {
+                        surface.fillRect(x + 2, y + 2, width - 4, Math.max(10, height / 3));
+                    }
+                }
+                // Layered glass rim for DS / 3DS.
+                if (style.depth() >= 0.78f) {
+                    surface.setColor(new Color(255, 255, 255, 70));
+                    surface.drawRoundRect(x + 1, y + 1, width - 3, height - 3, radius, radius);
+                    surface.setColor(new Color(edgeColor.getRed(), edgeColor.getGreen(), edgeColor.getBlue(), 180));
+                    surface.drawRoundRect(x, y, width - 1, height - 1, radius, radius);
+                } else {
+                    surface.setColor(edgeColor);
+                    surface.drawRoundRect(x, y, width - 1, height - 1, radius, radius);
+                }
+            } else if (style.bevel() >= 0.65f) {
+                // Generation 3 (N64): low-poly flat-shaded beveled facets.
+                surface.setColor(frameColor);
+                surface.fillRect(x, y, width, height);
+                int b = 5;
+                surface.setColor(lightColor);
+                surface.fillPolygon(new Polygon(
+                        new int[]{x, x + width, x + width - b, x + b},
+                        new int[]{y, y, y + b, y + b}, 4));
+                surface.fillPolygon(new Polygon(
+                        new int[]{x, x + b, x + b, x},
+                        new int[]{y, y + b, y + height - b, y + height}, 4));
+                surface.setColor(edgeColor);
+                surface.fillPolygon(new Polygon(
+                        new int[]{x, x + b, x + width - b, x + width},
+                        new int[]{y + height, y + height - b, y + height - b, y + height}, 4));
+                surface.fillPolygon(new Polygon(
+                        new int[]{x + width, x + width - b, x + width - b, x + width},
+                        new int[]{y, y + b, y + height - b, y + height}, 4));
+            } else {
+                // Generation 2 (GBC/GBA): pixel frame with soft bevel highlight.
+                surface.setColor(frameColor);
+                surface.fillRect(x + 2, y, width - 4, height);
+                surface.fillRect(x, y + 2, width, height - 4);
+                surface.setColor(lightColor);
+                surface.fillRect(x + 2, y, width - 4, 2);
+                surface.fillRect(x, y + 2, 2, height - 4);
+                surface.setColor(edgeColor);
+                surface.fillRect(x + 2, y + height - 2, width - 4, 2);
+                surface.fillRect(x + width - 2, y + 2, 2, height - 4);
+            }
+        }
 
         if (consoleType == ConsoleType.NDS) return;
         surface.setColor(theme.color(RECESS));
@@ -395,47 +563,102 @@ final class DisplayPanel extends JPanel {
     }
 
     private void paintWelcome(Graphics2D surface, int x, int y, int width, int height) {
-        surface.setColor(theme.color(WELCOME));
-        surface.fillRect(x + SIDE, y + TOP, width - 2 * SIDE, height - TOP - BOTTOM);
+        int wx = x + SIDE;
+        int wy = y + TOP;
+        int ww = width - 2 * SIDE;
+        int wh = height - TOP - BOTTOM;
+        VisualGeneration.Style style = theme.visual();
+        boolean evolve = theme.evolutionEnabled();
+        Color welcomeColor = theme.color(WELCOME);
+        Color accent = theme.color(ACCENT);
+
+        if (evolve && (style.depth() >= 0.55f || style.gloss() >= 0.50f)) {
+            Color bot = RetroTheme.blendColor(welcomeColor, theme.color(EDGE), 0.35f * style.depth());
+            surface.setPaint(new GradientPaint(wx, wy, welcomeColor, wx, wy + wh, bot));
+            surface.fillRect(wx, wy, ww, wh);
+            // Layered glass / parallax depth accents on DS & 3DS welcome screens.
+            if (style.depth() >= 0.75f) {
+                surface.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int layerOff = style.depth() >= 0.90f && !reduceMotion ? 10 : 6;
+                surface.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 24));
+                surface.fillRoundRect(wx + 12 + layerOff, wy + 12 + layerOff, ww - 24, wh - 24, 18, 18);
+                surface.setColor(new Color(255, 255, 255, 18));
+                surface.fillRoundRect(wx + 12, wy + 12, ww - 24, wh - 24, 18, 18);
+                surface.setColor(new Color(255, 255, 255, 45));
+                surface.drawRoundRect(wx + 12, wy + 12, ww - 24, wh - 24, 18, 18);
+            }
+        } else {
+            surface.setColor(welcomeColor);
+            surface.fillRect(wx, wy, ww, wh);
+            if (evolve && style.bevel() >= 0.65f) {
+                // Subtle low-poly flat diagonal accent for N64 generation.
+                surface.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 18));
+                surface.fillPolygon(new Polygon(
+                        new int[]{wx, wx + ww, wx + ww},
+                        new int[]{wy + wh, wy + wh - 72, wy + wh}, 3));
+            }
+        }
+        surface.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                evolve && style.usesAntiAliasedText()
+                        ? RenderingHints.VALUE_TEXT_ANTIALIAS_ON
+                        : RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
         int centerX = x + width / 2;
         int centerY = y + height / 2;
         surface.setColor(theme.text(INK, WELCOME));
         BufferedImage logo = theme.logo();
         if (logo == null) {
             surface.setFont(theme.font(42));
-            drawCentered(surface, "TouEmu", centerX, centerY - 29);
+            drawCentered(surface, AppInfo.NAME, centerX, centerY - 38);
         } else {
             surface.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
                     RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-            double scale = Math.min(3, Math.min((width - 2 * SIDE - 24.0) / logo.getWidth(), 110.0 / logo.getHeight()));
+            double scale = Math.min(3, Math.min((width - 2 * SIDE - 24.0) / logo.getWidth(), 102.0 / logo.getHeight()));
             int logoWidth = Math.max(1, (int) (logo.getWidth() * scale));
             int logoHeight = Math.max(1, (int) (logo.getHeight() * scale));
-            surface.drawImage(logo, centerX - logoWidth / 2, centerY - 18 - logoHeight,
+            surface.drawImage(logo, centerX - logoWidth / 2, centerY - 26 - logoHeight,
                     logoWidth, logoHeight, null);
         }
-        surface.setFont(theme.font(21));
+        surface.setFont(theme.font(18));
+        surface.setColor(theme.text(INK, WELCOME));
+        drawCentered(surface, AppInfo.SLOGAN, centerX, centerY + 2);
+        surface.setFont(theme.font(17));
         surface.setColor(theme.text(MUTED, WELCOME));
-        drawCentered(surface, "GBA  ·  GBC  ·  NES  ·  DS  ·  N64", centerX, centerY + 14);
+        drawCentered(surface, "GBA · GBC · NES · DS · N64 · GC · 3DS", centerX, centerY + 26);
     }
 
-    private void paintVideo(Graphics2D surface, BufferedImage source, int x, int y, int width, int height) {
+    private void paintVideo(Graphics2D surface, BufferedImage source, int nativeW, int nativeH,
+            int x, int y, int width, int height) {
         surface.setColor(Color.BLACK);
         surface.fillRect(x, y, width, height);
-        Filter activeFilter = disableHeavyFilters ? Filter.PIXEL : filter;
-        surface.setRenderingHint(RenderingHints.KEY_INTERPOLATION, activeFilter == Filter.SMOOTH || activeFilter == Filter.CRT
+        boolean enhanced = quality != null && quality.hasEnhancements();
+        Filter activeFilter;
+        boolean bilinear;
+        if (enhanced) {
+            activeFilter = disableHeavyFilters ? Filter.PIXEL : switch (quality.overlay()) {
+                case NONE -> Filter.PIXEL;
+                case SCANLINES -> Filter.SCANLINES;
+                case LCD -> Filter.LCD;
+                case CRT -> Filter.CRT;
+            };
+            bilinear = quality.bilinear() || activeFilter == Filter.CRT;
+        } else {
+            activeFilter = disableHeavyFilters ? Filter.PIXEL : filter;
+            bilinear = activeFilter == Filter.SMOOTH || activeFilter == Filter.CRT;
+        }
+        surface.setRenderingHint(RenderingHints.KEY_INTERPOLATION, bilinear
                 ? RenderingHints.VALUE_INTERPOLATION_BILINEAR
                 : RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
         surface.drawImage(source, x, y, width, height, null);
-        if ((activeFilter == Filter.SCANLINES || activeFilter == Filter.LCD || activeFilter == Filter.CRT) && height >= 2 * source.getHeight()) {
+        if ((activeFilter == Filter.SCANLINES || activeFilter == Filter.LCD || activeFilter == Filter.CRT) && height >= 2 * nativeH) {
             surface.setColor(SCANLINE);
-            for (int row = 1; row <= source.getHeight(); row++) {
-                surface.fillRect(x, y + row * height / source.getHeight() - 1, width, 1);
+            for (int row = 1; row <= nativeH; row++) {
+                surface.fillRect(x, y + row * height / nativeH - 1, width, 1);
             }
         }
-        if (activeFilter == Filter.LCD && width >= 2 * source.getWidth()) {
+        if (activeFilter == Filter.LCD && width >= 2 * nativeW) {
             surface.setColor(SCANLINE);
-            for (int column = 1; column <= source.getWidth(); column++) {
-                surface.fillRect(x + column * width / source.getWidth() - 1, y, 1, height);
+            for (int column = 1; column <= nativeW; column++) {
+                surface.fillRect(x + column * width / nativeW - 1, y, 1, height);
             }
         }
         if (activeFilter == Filter.CRT) {

@@ -21,7 +21,7 @@ public final class NdsConsole extends ExperimentalConsole {
     private boolean componentTiming;
     private long audioAdvanceNanos;
     private static final int STATE_MAGIC = 0x3153444E; // "NDS1"
-    private static final int STATE_VERSION = 2;
+    private static final int STATE_VERSION = 3;
     private static final int LINES = 263;
     private static final int CLOCKS_PER_LINE = 2130;
     private static final int BUS_RATE = 33_513_982;
@@ -76,6 +76,10 @@ public final class NdsConsole extends ExperimentalConsole {
     }
 
     @Override public double frameRate() { return (double) BUS_RATE / (CLOCKS_PER_LINE * LINES); }
+
+    public void setTextureFiltering(boolean enabled) {
+        memory.video.setTextureFiltering(enabled);
+    }
 
     public void setComponentTiming(boolean enabled) {
         componentTiming = enabled;

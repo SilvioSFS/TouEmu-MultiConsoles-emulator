@@ -23,8 +23,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.example.touemu.core.Audio;
+import org.example.touemu.core.AppInfo;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.GraphicsQuality;
 import org.example.touemu.core.Input;
+import org.example.touemu.n3ds.Pica200Gpu;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.n64.N64Controller;
 
@@ -217,6 +220,8 @@ final class AndroidDialogs {
                 "Importar Boot ROM do GBC (2.304 B)…",
                 "Importar BIOS/Firmware do DS (.bin ou .zip)…",
                 "Importar PIF ROM do N64 (1.984 B)…",
+                "Importar BIOS do GameCube (IPL.bin ou GCN_BIOS.zip)…",
+                "Importar Chaves/BootROM do 3DS (aes_keys.txt, boot9/11.bin)…",
                 "Ver relatório de BIOS / Firmware…"
         };
         new AlertDialog.Builder(activity)
@@ -227,7 +232,9 @@ final class AndroidDialogs {
                         case 1 -> activity.launchBiosPicker(ConsoleType.GBC);
                         case 2 -> activity.launchBiosPicker(ConsoleType.NDS);
                         case 3 -> activity.launchBiosPicker(ConsoleType.N64);
-                        case 4 -> new AlertDialog.Builder(activity)
+                        case 4 -> activity.launchBiosPicker(ConsoleType.GAMECUBE);
+                        case 5 -> activity.launchBiosPicker(ConsoleType.N3DS);
+                        case 6 -> new AlertDialog.Builder(activity)
                                 .setTitle("Relatório de BIOS / Firmware")
                                 .setMessage(game.biosReport())
                                 .setPositiveButton(AndroidText.text("Fechar"), null)
@@ -348,6 +355,8 @@ final class AndroidDialogs {
                 case NES -> "Um código Game Genie por linha (6 ou 8 letras)";
                 case NDS -> "Um código RAM por linha (ex.: 22000000 00000063)";
                 case N64 -> "Um código RAM por linha (ex.: 80000100 0063)";
+                case GAMECUBE -> "Um código Gecko/AR por linha (ex.: 04000100 00000063)";
+                case N3DS -> "Um código Gateway/AR por linha (ex.: 00100100 00000063)";
             });
             EditText editor = new EditText(activity);
             editor.setMinLines(5);
@@ -768,16 +777,24 @@ final class AndroidDialogs {
     // --- 5. Tela (Captura, Filtros, Proporção, Paleta GB/GBC, Telas DS, N64) ---
 
     void showDisplayMenu() {
+        GraphicsQuality.Policy qPolicy = game.qualityPolicyForActive();
+        String qualityLabel = !game.hasConsole()
+                ? "Qualidade gráfica (abra uma ROM)"
+                : qPolicy.enabled()
+                ? "Qualidade gráfica: " + game.activeQuality().preset().label() + "…"
+                : "Qualidade gráfica (indisponível: experimental)";
         String[] items = {
                 "Capturar imagem (PNG)",
                 game.isRecording() ? "Encerrar gravação atual" : "Gravar vídeo (AVI)",
                 "Gravar áudio (WAV)",
+                qualityLabel,
                 "Filtro: " + game.settings.option("display.filter", GameSurface.Filter.PIXEL).label,
                 "Proporção: " + game.settings.option("display.aspect", GameSurface.Aspect.NATIVE).label,
                 "Escala inteira: " + (game.settings.flag("display.integer", false) ? "Ligada" : "Desligada"),
                 "Paleta GB/GBC: " + game.settings.option("display.palette", GameSurface.Palette.ORIGINAL).label,
                 "Telas do Nintendo DS…",
-                "Vídeo e acessórios do Nintendo 64…"
+                "Vídeo e acessórios do Nintendo 64…",
+                "3D estereoscópico (3DS): " + game.settings.option("n3ds.stereo3d", Pica200Gpu.Stereo3DMode.OFF).label()
         };
         new AlertDialog.Builder(activity)
                 .setTitle(AndroidText.text("Tela"))
@@ -789,19 +806,167 @@ final class AndroidDialogs {
                             else game.startRecording(AndroidMediaCapture.Kind.VIDEO);
                         }
                         case 2 -> game.startRecording(AndroidMediaCapture.Kind.AUDIO);
-                        case 3 -> pickFilter();
-                        case 4 -> pickAspect();
-                        case 5 -> {
+                        case 3 -> showGraphicsQualityDialog();
+                        case 4 -> pickFilter();
+                        case 5 -> pickAspect();
+                        case 6 -> {
                             game.settings.set("display.integer", !game.settings.flag("display.integer", false));
                             game.refreshSettingsLive();
                         }
-                        case 6 -> pickGbPalette();
-                        case 7 -> showDsScreenMenu();
-                        case 8 -> showN64Menu();
+                        case 7 -> pickGbPalette();
+                        case 8 -> showDsScreenMenu();
+                        case 9 -> showN64Menu();
+                        case 10 -> pickN3dsStereo3D();
                     }
                 })
                 .setNegativeButton(AndroidText.text("Fechar"), null)
                 .show();
+    }
+
+    private void pickN3dsStereo3D() {
+        Pica200Gpu.Stereo3DMode[] modes = Pica200Gpu.Stereo3DMode.values();
+        Pica200Gpu.Stereo3DMode current = game.settings.option("n3ds.stereo3d", Pica200Gpu.Stereo3DMode.OFF);
+        String[] labels = new String[modes.length];
+        for (int i = 0; i < modes.length; i++) {
+            labels[i] = (modes[i] == current ? "● " : "   ") + modes[i].label();
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle("3D estereoscópico (Nintendo 3DS)")
+                .setItems(labels, (d, which) -> game.setN3dsStereo3D(modes[which]))
+                .setNegativeButton(AndroidText.text("Fechar"), null)
+                .show();
+    }
+
+    private void showGraphicsQualityDialog() {
+        if (!game.hasConsole()) {
+            toast("Abra uma ROM de um console estável (GBA, GBC ou NES) para ajustar a qualidade gráfica.");
+            return;
+        }
+        ConsoleType type = game.activeType();
+        GraphicsQuality.Policy policy = game.qualityPolicyForActive();
+        if (!policy.enabled()) {
+            new AlertDialog.Builder(activity)
+                    .setTitle("Qualidade gráfica indisponível")
+                    .setMessage(policy.disabledReason())
+                    .setPositiveButton(AndroidText.text("Fechar"), null)
+                    .show();
+            return;
+        }
+        GraphicsQuality.Settings cur = game.activeQuality();
+        boolean hasGameOverride = game.hasGameQualityOverride();
+        String[] presetItems = {
+                "Original — " + GraphicsQuality.Preset.ORIGINAL.description(),
+                "Melhorada — " + GraphicsQuality.Preset.ENHANCED.description(),
+                "Alta — " + GraphicsQuality.Preset.HIGH.description(),
+                "Ajustes avançados…"
+        };
+        new AlertDialog.Builder(activity)
+                .setTitle("Qualidade gráfica (" + type + ")")
+                .setItems(presetItems, (d, which) -> {
+                    if (which < 3) {
+                        GraphicsQuality.Preset chosen = GraphicsQuality.Preset.values()[which];
+                        GraphicsQuality.Settings s = GraphicsQuality.forPreset(chosen, type, true)
+                                .withAutoDowngrade(cur.autoDowngrade());
+                        game.saveQuality(s, hasGameOverride, false);
+                        toast("Qualidade gráfica: " + chosen.label());
+                    } else {
+                        showAdvancedQualityDialog(type, policy, cur, hasGameOverride);
+                    }
+                })
+                .setNegativeButton(AndroidText.text("Fechar"), null)
+                .show();
+    }
+
+    private void showAdvancedQualityDialog(ConsoleType type, GraphicsQuality.Policy policy,
+            GraphicsQuality.Settings cur, boolean hasGameOverride) {
+        LinearLayout root = verticalLayout(12);
+        TextView warn = new TextView(activity);
+        warn.setText(GraphicsQuality.PERFORMANCE_WARNING);
+        root.addView(warn);
+
+        CheckBox bilinear = new CheckBox(activity);
+        bilinear.setText("Filtro bilinear");
+        bilinear.setChecked(cur.bilinear());
+
+        CheckBox intScale = new CheckBox(activity);
+        intScale.setText("Escala inteira");
+        intScale.setChecked(cur.integerScale());
+
+        CheckBox scale2x = new CheckBox(activity);
+        scale2x.setText("Ampliação de pixel art: Scale2x / EPX");
+        scale2x.setChecked(cur.upscaler2d() == GraphicsQuality.Upscaler2D.SCALE2X);
+
+        CheckBox edgeSmooth = new CheckBox(activity);
+        edgeSmooth.setText("Ampliação suavizada de bordas 2×");
+        edgeSmooth.setChecked(cur.upscaler2d() == GraphicsQuality.Upscaler2D.EDGE_SMOOTH);
+
+        scale2x.setOnCheckedChangeListener((b, c) -> { if (c) edgeSmooth.setChecked(false); });
+        edgeSmooth.setOnCheckedChangeListener((b, c) -> { if (c) scale2x.setChecked(false); });
+
+        CheckBox res2x = new CheckBox(activity);
+        res2x.setText("Resolução interna 2× (3D)");
+        res2x.setChecked(cur.internalScale3d() >= 2);
+
+        CheckBox tex3d = new CheckBox(activity);
+        tex3d.setText("Filtragem de texturas 3D");
+        tex3d.setChecked(cur.textureFiltering3d());
+
+        CheckBox aa3d = new CheckBox(activity);
+        aa3d.setText("Suavização de bordas (AA)");
+        aa3d.setChecked(cur.antiAliasing3d());
+
+        if (policy.mode() == GraphicsQuality.Mode.TWO_D) {
+            root.addView(scale2x);
+            root.addView(edgeSmooth);
+            root.addView(bilinear);
+            root.addView(intScale);
+        } else {
+            root.addView(res2x);
+            root.addView(tex3d);
+            root.addView(aa3d);
+            root.addView(bilinear);
+        }
+
+        CheckBox autoDown = new CheckBox(activity);
+        autoDown.setText("Reduzir qualidade automaticamente quando o FPS cair");
+        autoDown.setChecked(cur.autoDowngrade());
+        root.addView(autoDown);
+
+        CheckBox perGame = new CheckBox(activity);
+        perGame.setText("Salvar apenas para este jogo");
+        perGame.setChecked(hasGameOverride);
+        root.addView(perGame);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity)
+                .setTitle("Ajustes avançados — " + type)
+                .setView(root)
+                .setPositiveButton(AndroidText.text("Salvar"), (d, w) -> {
+                    GraphicsQuality.Upscaler2D up = edgeSmooth.isChecked()
+                            ? GraphicsQuality.Upscaler2D.EDGE_SMOOTH
+                            : scale2x.isChecked() ? GraphicsQuality.Upscaler2D.SCALE2X
+                            : GraphicsQuality.Upscaler2D.NONE;
+                    GraphicsQuality.Preset p = (up == GraphicsQuality.Upscaler2D.NONE && !bilinear.isChecked()
+                            && cur.overlay() == GraphicsQuality.Overlay.NONE && !res2x.isChecked()
+                            && !tex3d.isChecked() && !aa3d.isChecked())
+                            ? GraphicsQuality.Preset.ORIGINAL
+                            : (up == GraphicsQuality.Upscaler2D.EDGE_SMOOTH || aa3d.isChecked() || res2x.isChecked())
+                            ? GraphicsQuality.Preset.HIGH
+                            : GraphicsQuality.Preset.ENHANCED;
+                    GraphicsQuality.Settings next = new GraphicsQuality.Settings(
+                            p, up, bilinear.isChecked(), intScale.isChecked(), cur.overlay(),
+                            res2x.isChecked() ? 2 : 1, tex3d.isChecked(), aa3d.isChecked(),
+                            cur.widescreenN64(), autoDown.isChecked());
+                    game.saveQuality(next, perGame.isChecked(), false);
+                    toast("Qualidade gráfica aplicada.");
+                })
+                .setNegativeButton(AndroidText.text("Cancelar"), null);
+        if (hasGameOverride) {
+            builder.setNeutralButton("Padrão do console", (d, w) -> {
+                game.saveQuality(cur, false, true);
+                toast("Usando qualidade padrão do console.");
+            });
+        }
+        builder.show();
     }
 
     private void pickFilter() {
@@ -908,9 +1073,11 @@ final class AndroidDialogs {
                 AndroidText.text("Desempenho") + " (Modo desempenho, Pular quadros, FPS/ms)…",
                 "Estado automático: " + (game.settings.flag("auto.state", false) ? "Ligado" : "Desligado"),
                 "Pausar ao perder foco: " + (game.settings.flag("pauseOnBlur", true) ? "Ligado" : "Desligado"),
-                "Memória de novos cartuchos do N64: " + game.settings.option("n64.saveType", N64Console.SaveType.SRAM).name(),
+                "Memória de novos cartuchos do N64: " + game.settings.option("n64.saveType", N64Console.SaveType.AUTO).name(),
                 "Memória de novos cartuchos do DS…",
                 AndroidText.text("Temas por console") + "…",
+                "Evolução visual: " + (game.settings.flag("visual.evolution", true) ? "Ligada" : "Desligada"),
+                "Reduzir movimento: " + (game.settings.flag("visual.reduceMotion", false) ? "Ligado" : "Desligado"),
                 AndroidText.text("Idioma") + ": " + ("en".equals(AndroidText.language()) ? "English" : "Português")
         };
         new AlertDialog.Builder(activity)
@@ -931,7 +1098,19 @@ final class AndroidDialogs {
                         case 3 -> pickN64SaveType();
                         case 4 -> pickDsSaveCapacity();
                         case 5 -> showThemesDialog();
-                        case 6 -> pickLanguage();
+                        case 6 -> {
+                            boolean next = !game.settings.flag("visual.evolution", true);
+                            game.settings.set("visual.evolution", next);
+                            activity.applyTheme();
+                            toast("Evolução visual: " + (next ? "Ligada" : "Desligada"));
+                        }
+                        case 7 -> {
+                            boolean next = !game.settings.flag("visual.reduceMotion", false);
+                            game.settings.set("visual.reduceMotion", next);
+                            activity.applyTheme();
+                            toast("Reduzir movimento: " + (next ? "Ligado" : "Desligado"));
+                        }
+                        case 8 -> pickLanguage();
                     }
                 })
                 .setNegativeButton(AndroidText.text("Fechar"), null)
@@ -974,7 +1153,7 @@ final class AndroidDialogs {
 
     private void pickN64SaveType() {
         N64Console.SaveType[] types = N64Console.SaveType.values();
-        String[] labels = {"SRAM 32 KiB", "EEPROM 4 Kbit", "EEPROM 16 Kbit", "FlashRAM 128 KiB"};
+        String[] labels = {"Automática", "SRAM 32 KiB", "EEPROM 4 Kbit", "EEPROM 16 Kbit", "FlashRAM 128 KiB"};
         new AlertDialog.Builder(activity).setTitle("Memória de novos cartuchos do N64").setItems(labels, (d, i) -> {
             game.settings.set("n64.saveType", types[i]);
             toast("Memória N64: " + labels[i] + " (vale para novos jogos).");
@@ -1024,8 +1203,9 @@ final class AndroidDialogs {
 
     void showAboutDialog() {
         new AlertDialog.Builder(activity)
-                .setTitle("TouEmu")
-                .setMessage("TouEmu para Android — GBA, GB/GBC, NES, Nintendo DS e Nintendo 64.\n\n"
+                .setTitle(AppInfo.NAME)
+                .setMessage(AppInfo.SLOGAN + "\n\n"
+                        + "GBA, GB/GBC, NES, Nintendo DS e Nintendo 64.\n\n"
                         + "TouEmu e binjnes usam licença MIT. mGBA 0.10.5 usa MPL 2.0.\n\n"
                         + "Fontes do mGBA: https://github.com/mgba-emu/mgba/tree/0.10.5\n"
                         + "Fontes do binjnes: https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd")

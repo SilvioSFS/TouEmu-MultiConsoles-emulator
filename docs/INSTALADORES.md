@@ -7,7 +7,7 @@ Gere cada pacote no sistema de destino, na pasta que contém o [POM principal](.
 1. Em `package`, o Assembly Plugin cria `ui/target/ui-<versão>-jar-with-dependencies.jar`.
 2. Com `-Pinstaller`, o Resources Plugin copia esse JAR para `ui/target/jpackage-input/` em `pre-integration-test`.
 3. Em `verify`, o Exec Maven Plugin chama `jpackage` pelo JDK do Maven. Os perfis `jpackage-linux` e `jpackage-windows` são ativados pelo sistema operacional e selecionam o arquivo de argumentos e o ícone.
-4. Os argumentos comuns definem o nome `TouEmu`, a versão de `touemu.appVersion` (padrão do POM), a classe `org.example.touemu.ui.Main`, a licença MIT e os módulos `java.desktop` e `jdk.unsupported` para o runtime embutido. Os pacotes são escritos em `ui/target/installers/`.
+4. Os argumentos comuns definem o nome `TouEmu`, a descrição `TouEmu, o emulador da nostalgia`, a versão de `touemu.appVersion` (padrão do POM), a classe `org.example.touemu.ui.Main`, a licença MIT e os módulos `java.desktop` e `jdk.unsupported` para o runtime embutido. Os pacotes são escritos em `ui/target/installers/`.
 
 | Plataforma | Configuração da plataforma | Saída |
 | --- | --- | --- |

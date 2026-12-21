@@ -312,13 +312,24 @@ final class DsMemory {
         }
         // DS software probes DSi-only SCFG registers to choose the boot path.
         if (address >= 0x04004000 && address < 0x04004020) return 0;
+        if (core == 0 && address >= 0x04000620 && address < 0x04000630) {
+            int result = video.geometryPosResult((address - 0x04000620) >>> 2);
+            return (result >>> ((address & 3) * 8)) & (-1 >>> (32 - size * 8));
+        }
+        if (core == 0 && address >= 0x04000630 && address < 0x04000636) {
+            int half = (address - 0x04000630) >>> 1;
+            int result = size == 4 && half < 2
+                    ? video.geometryVecResult(half) | (video.geometryVecResult(half + 1) << 16)
+                    : video.geometryVecResult(half);
+            return (result >>> ((address & 1) * 8)) & (-1 >>> (32 - size * 8));
+        }
         if (core == 0 && address >= 0x04000640 && address < 0x040006a4) {
             int result = video.geometryResult((address - 0x04000640) >>> 2);
             return (result >>> ((address & 3) * 8)) & (-1 >>> (32 - size * 8));
         }
-        // Geometry commands are consumed synchronously. GXSTAT reports an empty FIFO.
+        // Geometry commands are consumed synchronously. GXSTAT reports empty FIFO + live BOX_TEST result (bit 1).
         if (core == 0 && address >= 0x04000600 && address < 0x04000604) {
-            int gx = (get(io[0], 0x600, 4) & 0xc0000000) | 0x06000000;
+            int gx = (get(io[0], 0x600, 4) & 0xc0000000) | 0x06000000 | (video.geometryBoxTestPassed() ? 2 : 0);
             return (gx >>> ((address & 3) * 8)) & (-1 >>> (32 - size * 8));
         }
         if (dma && region < 2) return 0;

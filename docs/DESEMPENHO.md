@@ -206,3 +206,32 @@ Consulte também [FONTES-E-INSPIRACOES.md](FONTES-E-INSPIRACOES.md).
   e [SGI RDP Command Summary](https://ultra64.ca/files/documentation/silicon-graphics/SGI_RDP_Command_Summary.pdf);
   ideias arquiteturais públicas de cache de TLB, loteamento de eventos CPU/RSP e otimização vetorial
   discutidas em Mupen64Plus, ares, ParaLLEl-RDP e Project64.
+
+## 7. Medições iniciais — Nintendo 3DS (PICA200) e GameCube (Flipper) · Marco 3 (experimental)
+
+Ambiente: Linux x86-64, OpenJDK `27.0.1.0.3`, 30 quadros de aquecimento + 120 quadros medidos em cenas sintéticas leves (triângulo texturizado + cópia/apresentação completa dos framebuffers, sem alocações por quadro nos rasterizadores por software):
+
+| Console e cena sintética | Média FPS | Tempo por quadro | Observação honesta |
+| --- | ---: | ---: | --- |
+| **3DS (PICA200)** — triângulo texturizado Morton 8×8 + TEV + apresentação 400×240 + 320×240 | **153,50 FPS** | **6,51 ms** | Cena sintética leve (1 triângulo); jogos comerciais 3D reais **não verificados** |
+| **GameCube (Flipper)** — Gekko + GX FIFO + TEV + EFB→XFB YUY2 640×480 + apresentação VI | **189,24 FPS** | **5,28 ms** | Cena sintética leve (1 triângulo); jogos comerciais 3D reais **não verificados** |
+
+### Medições iniciais em ROMs comerciais reais de teste (Marco 5 · boot parcial sem vídeo ainda)
+
+Ambiente: Linux x86-64, OpenJDK `27.0.1.0.3`, 30 quadros, ROMs externas na pasta local do usuário (fora do Git):
+
+| Jogo real (externo ao repositório) | Média (30 quadros) | Avanço real verificado | Estado honesto |
+| --- | ---: | --- | --- |
+| **GameCube** — *Luigi's Mansion (USA)* (`.nkit.iso`, 187 MiB) | **159,1 FPS** | Carrega DOL (3,8 MiB) em `0x80003100`, executa 4,5M instr. Gekko, passa reset/unhalt do DSP e executa 2 DMAs de ARAM (`PC=0x801DBAF8`) | **Parcial (boot em progresso; ainda sem vídeo XFB/GX)** |
+| **Nintendo 3DS** — *Pokémon X (USA)* (`.3ds`, 2,0 GiB, NoCrypto) | **71,9 FPS** | Carrega `.code` descomprimido via BLZ (5,15 MiB) em `0x100000`, executa 3,6M instr. ARM11 (`LDREX`/`STREX` corrigidos) e 19.565 IPCs HLE (`PC=0x133974`) | **Parcial (boot em progresso; ainda sem vídeo GSP/PICA200)** |
+
+### Medições em ROMs comerciais reais de teste — primeiros quadros reais (evolução pós-Marco 6)
+
+Ambiente: Linux x86-64, OpenJDK `27.0.1.0.3`, benchmark headless (ROMs externas na pasta local do usuário, fora do Git):
+
+| Jogo real (externo ao repositório) | Média medida | Avanço real verificado | Estado honesto |
+| --- | ---: | --- | --- |
+| **GameCube** — *Luigi's Mansion (USA)* (`.nkit.iso`, 187 MiB) | **13,4 FPS** (`30` aquec. + `240` quadros em `17,92 s`) | Cena 3D completa em `640×480` (mansão, janelas verdes, céu em degradê, árvores, lápides — `62.089` pixels não pretos, `471` DVD DMAs, `718` ARAM DMAs, `260` AI DMAs, `1,63 MiB` GX FIFO, `1.302` triângulos, `356` cópias EFB→XFB) | **Parcial (vídeo 3D real na abertura; gargalo no interpretador Gekko + rasterizador software; DSP nativo pendente)** |
+| **Nintendo 3DS** — *Pokémon X (USA)* (`.3ds`, 2,0 GiB, NoCrypto) | **31,1 FPS** (`30` aquec. + `150` quadros em `4,83 s`; `37,3 FPS` em 180 quadros frios) | `6` threads cooperativas ARM11, `4` módulos `.cro` relocados (`ldr:ro`), `346` listas PICA200, `1.323` draw calls, `1.134` triângulos VSH, `131` MemoryFills, `130` DisplayTransfers; gradiente verde-azulado da tela de seleção de idioma na tela inferior + limpeza RGBA8 correta na superior (`56.429` pixels) | **Parcial (vídeo VSH real na tela inicial; textos/UI dependem de Geometry Shader + ETC1; interpretador ARM11 + rasterizador software)** |
+
+> **Nota sobre OpenGL e JIT:** o cache Maven offline contém apenas `lwjgl`, `lwjgl-glfw` e `lwjgl-sdl` (sem `lwjgl-opengl`); por isso, PICA200 e Flipper usam renderização por software (arrays primitivos reutilizados) e as CPUs Gekko/ARM11 operam em interpretador Java puro, funcionando tanto no desktop quanto no Android. Caminho OpenGL dedicado e recompilação dinâmica (JIT) permanecem **pendentes / não verificados**.

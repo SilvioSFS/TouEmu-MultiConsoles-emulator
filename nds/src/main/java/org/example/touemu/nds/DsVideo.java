@@ -718,7 +718,12 @@ final class DsVideo implements Video {
         return color(mapped(TEX_PAL, offset) | (mapped(TEX_PAL, offset + 1) << 8));
     }
 
+    int register3d(int offset, int size) { return memory.videoRegister(offset, size); }
     int geometryResult(int offset) { return geometry.result(offset); }
+    void setTextureFiltering(boolean enabled) { geometry.setTextureFiltering(enabled); }
+    boolean geometryBoxTestPassed() { return geometry.boxTestPassed(); }
+    int geometryPosResult(int word) { return geometry.posResult(word); }
+    int geometryVecResult(int index) { return geometry.vecResult(index); }
 
     void geometryCommand(int offset, int value) {
         geometry.command(offset, value);

@@ -1,5 +1,6 @@
 package org.example.touemu.ui;
 
+import org.example.touemu.n3ds.N3dsConsole;
 import org.example.touemu.nds.NdsConsole;
 
 import java.awt.Cursor;
@@ -12,6 +13,7 @@ import javax.swing.SwingUtilities;
 final class DsTouch extends MouseAdapter {
     private final DisplayPanel display;
     private NdsConsole console;
+    private N3dsConsole n3dsConsole;
     private NdsConsole.Layout layout;
     private boolean swapped;
 
@@ -24,14 +26,23 @@ final class DsTouch extends MouseAdapter {
     void attach(NdsConsole ds, NdsConsole.Layout layout, boolean swapped) {
         release();
         console = ds;
+        n3dsConsole = null;
         this.layout = layout;
         this.swapped = swapped;
         if (ds != null) ds.setLayout(layout, swapped);
         display.setCursor(null);
     }
 
+    void attach3ds(N3dsConsole n3ds) {
+        release();
+        console = null;
+        n3dsConsole = n3ds;
+        display.setCursor(null);
+    }
+
     void release() {
         if (console != null) console.setTouch(0, 0, false);
+        if (n3dsConsole != null) n3dsConsole.n3dsInput().setTouch(0, 0, false);
     }
 
     @Override public void mouseMoved(MouseEvent event) { update(event, false); }
@@ -41,6 +52,14 @@ final class DsTouch extends MouseAdapter {
     @Override public void mouseExited(MouseEvent event) { release(); display.setCursor(null); }
 
     private void update(MouseEvent event, boolean down) {
+        if (n3dsConsole != null) {
+            Point pixel = display.videoPoint(event.getPoint());
+            boolean touch = pixel != null && pixel.x >= 40 && pixel.x < 360 && pixel.y >= 240 && pixel.y < 480;
+            display.setCursor(touch ? Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR) : null);
+            if (touch && down) n3dsConsole.n3dsInput().setTouch(pixel.x - 40, pixel.y - 240, true);
+            else release();
+            return;
+        }
         if (console == null) return;
         Point pixel = display.videoPoint(event.getPoint());
         boolean touch = pixel != null && isTouchScreen(pixel, layout, swapped);
