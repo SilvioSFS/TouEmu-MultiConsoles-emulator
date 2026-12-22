@@ -1,13 +1,12 @@
 package org.example.touemu.n3ds;
 
+import org.example.touemu.core.CodePageInvalidator;
 import org.example.touemu.core.StateCodec;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * Clean-room Nintendo 3DS virtual (ARM11 userland) and physical (ARM9) memory manager
@@ -42,8 +41,13 @@ public final class N3dsMemory {
     private static final VarHandle LE_SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle LE_INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
 
-    // ARM11 sparse 4 KiB pages (key = address >>> 12)
-    private final Map<Integer, byte[]> arm11Pages = new HashMap<>(256);
+    // ARM11 two-level direct primitive page table (1024 × 1024 = 2^20 pages × 4 KiB = 4 GiB, zero boxing)
+    private static final int L1_SIZE = 1024;
+    private static final int L2_SIZE = 1024;
+    private static final int L2_MASK = L2_SIZE - 1;
+    private final byte[][][] pageDir = new byte[L1_SIZE][][];
+    private final CodePageInvalidator codePages = new CodePageInvalidator(0x2000_0000); // 512 MiB userland
+    private int mappedPages;
     private int lastPageKey = -1;
     private byte[] lastPageData;
 
@@ -67,7 +71,9 @@ public final class N3dsMemory {
     }
 
     public void reset() {
-        arm11Pages.clear();
+        Arrays.fill(pageDir, null);
+        codePages.invalidateAll();
+        mappedPages = 0;
         lastPageKey = -1;
         lastPageData = null;
         Arrays.fill(arm9Ram, (byte) 0);
@@ -117,7 +123,7 @@ public final class N3dsMemory {
         int startPage = startAddress >>> PAGE_SHIFT;
         int endPage = (startAddress + Math.max(1, sizeBytes) - 1) >>> PAGE_SHIFT;
         for (int p = startPage; p <= endPage; p++) {
-            arm11Pages.computeIfAbsent(p, k -> new byte[PAGE_SIZE]);
+            getOrAllocPage(p);
         }
     }
 
@@ -125,7 +131,14 @@ public final class N3dsMemory {
         int startPage = startAddress >>> PAGE_SHIFT;
         int endPage = (startAddress + Math.max(1, sizeBytes) - 1) >>> PAGE_SHIFT;
         for (int p = startPage; p <= endPage; p++) {
-            arm11Pages.remove(p);
+            byte[][] l2 = pageDir[p >>> 10];
+            if (l2 != null && l2[p & L2_MASK] != null) {
+                l2[p & L2_MASK] = null;
+                mappedPages--;
+            }
+            if (p >= 0 && p < codePages.pageCount()) {
+                codePages.onWrite(p << PAGE_SHIFT);
+            }
             if (p == lastPageKey) {
                 lastPageKey = -1;
                 lastPageData = null;
@@ -134,20 +147,31 @@ public final class N3dsMemory {
     }
 
     public boolean isMapped(int address) {
-        return arm11Pages.containsKey(address >>> PAGE_SHIFT);
+        return getPage(address >>> PAGE_SHIFT) != null;
     }
 
     public int mappedPageCount() {
-        return arm11Pages.size();
+        return mappedPages;
+    }
+
+    public CodePageInvalidator codePages() {
+        return codePages;
     }
 
     void saveState(StateCodec.Writer w) {
-        // Save all non-zero ARM11 4 KiB pages deterministically sorted by page index
-        int[] keys = arm11Pages.keySet().stream().mapToInt(Integer::intValue).sorted().toArray();
-        w.writeInt(keys.length);
-        for (int key : keys) {
-            w.writeInt(key);
-            w.writeBytes(arm11Pages.get(key));
+        // Save all allocated ARM11 4 KiB pages deterministically sorted by page index (zero boxing)
+        w.writeInt(mappedPages);
+        for (int l1 = 0; l1 < L1_SIZE; l1++) {
+            byte[][] dir = pageDir[l1];
+            if (dir == null) continue;
+            int base = l1 << 10;
+            for (int l2 = 0; l2 < L2_SIZE; l2++) {
+                byte[] page = dir[l2];
+                if (page != null) {
+                    w.writeInt(base | l2);
+                    w.writeBytes(page);
+                }
+            }
         }
         w.writeSparseBytes(arm9Ram);
         w.writeSparseBytes(arm9Itcm);
@@ -161,16 +185,17 @@ public final class N3dsMemory {
     }
 
     void loadState(StateCodec.Reader rd) {
-        arm11Pages.clear();
+        Arrays.fill(pageDir, null);
+        codePages.invalidateAll();
+        mappedPages = 0;
         lastPageKey = -1;
         lastPageData = null;
         int pageCount = rd.readInt();
         if (pageCount < 0 || pageCount > 65536) throw new IllegalArgumentException("Estado 3DS inválido.");
         for (int i = 0; i < pageCount; i++) {
             int key = rd.readInt();
-            byte[] page = new byte[PAGE_SIZE];
+            byte[] page = getOrAllocPage(key);
             rd.readBytes(page);
-            arm11Pages.put(key, page);
         }
         rd.readSparseBytes(arm9Ram);
         rd.readSparseBytes(arm9Itcm);
@@ -192,6 +217,9 @@ public final class N3dsMemory {
             int chunk = Math.min(length - pos, PAGE_SIZE - off);
             System.arraycopy(src, srcOff + pos, page, off, chunk);
             pos += chunk;
+        }
+        if ((address >>> PAGE_SHIFT) < codePages.pageCount()) {
+            codePages.onWriteRange(address, length);
         }
     }
 
@@ -220,6 +248,9 @@ public final class N3dsMemory {
             int chunk = Math.min(length - pos, PAGE_SIZE - off);
             Arrays.fill(page, off, off + chunk, (byte) 0);
             pos += chunk;
+        }
+        if ((address >>> PAGE_SHIFT) < codePages.pageCount()) {
+            codePages.onWriteRange(address, length);
         }
     }
 
@@ -258,6 +289,7 @@ public final class N3dsMemory {
     public void write8(int address, int value) {
         byte[] page = getOrAllocPage(address >>> PAGE_SHIFT);
         page[address & PAGE_MASK] = (byte) value;
+        if ((address >>> PAGE_SHIFT) < codePages.pageCount()) codePages.onWrite(address);
     }
 
     public void write16(int address, int value) {
@@ -265,6 +297,7 @@ public final class N3dsMemory {
         if (off <= PAGE_SIZE - 2) {
             byte[] page = getOrAllocPage(address >>> PAGE_SHIFT);
             LE_SHORT.set(page, off, (short) value);
+            if ((address >>> PAGE_SHIFT) < codePages.pageCount()) codePages.onWrite(address);
             return;
         }
         write8(address, value);
@@ -276,6 +309,7 @@ public final class N3dsMemory {
         if (off <= PAGE_SIZE - 4) {
             byte[] page = getOrAllocPage(address >>> PAGE_SHIFT);
             LE_INT.set(page, off, value);
+            if ((address >>> PAGE_SHIFT) < codePages.pageCount()) codePages.onWrite(address);
             return;
         }
         write8(address, value);
@@ -291,7 +325,8 @@ public final class N3dsMemory {
 
     private byte[] getPage(int key) {
         if (key == lastPageKey) return lastPageData;
-        byte[] p = arm11Pages.get(key);
+        byte[][] dir = pageDir[(key >>> 10) & L2_MASK];
+        byte[] p = dir == null ? null : dir[key & L2_MASK];
         if (p != null) {
             lastPageKey = key;
             lastPageData = p;
@@ -301,7 +336,19 @@ public final class N3dsMemory {
 
     private byte[] getOrAllocPage(int key) {
         if (key == lastPageKey && lastPageData != null) return lastPageData;
-        byte[] p = arm11Pages.computeIfAbsent(key, k -> new byte[PAGE_SIZE]);
+        int l1 = (key >>> 10) & L2_MASK;
+        byte[][] dir = pageDir[l1];
+        if (dir == null) {
+            dir = new byte[L2_SIZE][];
+            pageDir[l1] = dir;
+        }
+        int l2 = key & L2_MASK;
+        byte[] p = dir[l2];
+        if (p == null) {
+            p = new byte[PAGE_SIZE];
+            dir[l2] = p;
+            mappedPages++;
+        }
         lastPageKey = key;
         lastPageData = p;
         return p;

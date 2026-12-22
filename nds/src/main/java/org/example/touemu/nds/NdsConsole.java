@@ -4,6 +4,7 @@ import org.example.touemu.core.BootRom;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.ExperimentalAudio;
+import org.example.touemu.core.GameDatabase;
 import org.example.touemu.core.RomImage;
 import org.example.touemu.core.StateCodec;
 
@@ -29,6 +30,7 @@ public final class NdsConsole extends ExperimentalConsole {
     public enum Layout { VERTICAL, HORIZONTAL, SINGLE }
     private final DsFirmware files;
     private final String bootDescription;
+    private final boolean databaseSaveCapacity;
 
     @FunctionalInterface
     public interface FirmwareArchive {
@@ -52,7 +54,21 @@ public final class NdsConsole extends ExperimentalConsole {
         this.files = files;
         byte[] cart = rom.bytes();
         bootDescription = DsSecureArea.prepare(cart, files.arm7());
-        memory = new DsMemory(cart, input(), files, capacity != 0 ? capacity : cart.length >= 1048576 ? 65536 : 512);
+        int resolvedCapacity = capacity;
+        boolean fromDb = false;
+        if (resolvedCapacity == 0) {
+            int dbCap = GameDatabase.lookupDsRom(cart, rom.fileName())
+                    .map(GameDatabase.Entry::dsSaveCapacity)
+                    .orElse(0);
+            if (dbCap > 0 && Eeprom.supported(dbCap)) {
+                resolvedCapacity = dbCap;
+                fromDb = true;
+            } else {
+                resolvedCapacity = cart.length >= 1048576 ? 65536 : 512;
+            }
+        }
+        this.databaseSaveCapacity = fromDb;
+        memory = new DsMemory(cart, input(), files, resolvedCapacity);
     }
 
     @Override public BootRom bootRom() { return files.arm9(); }
@@ -79,6 +95,46 @@ public final class NdsConsole extends ExperimentalConsole {
 
     public void setTextureFiltering(boolean enabled) {
         memory.video.setTextureFiltering(enabled);
+    }
+
+    public void attachGlBackend(DsGlBackend backend) {
+        memory.video.attachGlBackend(backend);
+    }
+
+    public DsGlBackend glBackend() {
+        return memory.video.glBackend();
+    }
+
+    public void setGraphicsQuality(int internalScale, boolean textureFiltering, boolean antiAliasing) {
+        memory.video.setTextureFiltering(textureFiltering);
+        DsGlBackend gl = memory.video.glBackend();
+        if (gl != null) {
+            gl.setQuality(internalScale, textureFiltering, antiAliasing);
+        }
+    }
+
+    public boolean isJitEnabled() {
+        return arm9 != null && arm9.isJitEnabled();
+    }
+
+    public void setJitEnabled(boolean enabled) {
+        if (!initialized) reset();
+        arm9.setJitEnabled(enabled);
+        arm7.setJitEnabled(enabled);
+    }
+
+    public void setBlockCacheEnabled(boolean enabled) {
+        if (!initialized) reset();
+        arm9.setBlockCacheEnabled(enabled);
+        arm7.setBlockCacheEnabled(enabled);
+    }
+
+    public int jitCompiledBlocks() {
+        return initialized ? (arm9.jitCompiledBlocks() + arm7.jitCompiledBlocks()) : 0;
+    }
+
+    public long jitExecutions() {
+        return initialized ? (arm9.jitExecutions() + arm7.jitExecutions()) : 0;
     }
 
     public void setComponentTiming(boolean enabled) {
@@ -237,6 +293,7 @@ public final class NdsConsole extends ExperimentalConsole {
     }
 
     @Override public void close() {
+        memory.video.attachGlBackend(null);
         memory.wireless.unlink();
     }
 
@@ -267,7 +324,7 @@ public final class NdsConsole extends ExperimentalConsole {
     }
 
     @Override public byte[] batteryData() { return memory.eeprom.contents(); }
-    @Override public void restoreBatteryData(byte[] data) { memory.eeprom.restore(data); }
+    @Override public void restoreBatteryData(byte[] data) { memory.eeprom.restore(data, databaseSaveCapacity); }
     @Override protected int batterySize() { return Eeprom.MAX_SIZE; }
     @Override protected boolean validBatterySize(int size) { return Eeprom.supported(size); }
 

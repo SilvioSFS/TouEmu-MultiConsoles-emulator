@@ -313,22 +313,19 @@ final class DisplayPanel extends JPanel {
 
     private Dimension fittedFrame() {
         Dimension frame = getPreferredSize();
-        boolean useInteger = effectiveIntegerScale();
-        boolean canShrink = consoleType != null && consoleType.experimental();
-        boolean dualScreen = consoleType == ConsoleType.NDS || consoleType == ConsoleType.N3DS;
-        boolean fits = frame.width <= getWidth() && frame.height <= getHeight();
-        if (image == null || getWidth() <= 0 || getHeight() <= 0
-                || (!fullscreen && !dualScreen && useInteger && (!canShrink || fits))) {
+        if (image == null || getWidth() <= 0 || getHeight() <= 0) {
             return frame;
         }
+        boolean useInteger = effectiveIntegerScale();
+        boolean pixel2d = consoleType == ConsoleType.NES || consoleType == ConsoleType.GBC || consoleType == ConsoleType.GBA;
         int availableWidth = Math.max(1, getWidth() - horizontalTrim());
         int availableHeight = Math.max(1, getHeight() - verticalTrim());
-        if (aspect == Aspect.STRETCH && !useInteger && !(consoleType == ConsoleType.N64 && n64Widescreen)) {
+        if (aspect == Aspect.STRETCH && !(useInteger && pixel2d) && !(consoleType == ConsoleType.N64 && n64Widescreen)) {
             return new Dimension(availableWidth + horizontalTrim(), availableHeight + verticalTrim());
         }
         double baseWidth = baseWidth();
         double factor = Math.min(availableWidth / baseWidth, (double) availableHeight / image.getHeight());
-        if (useInteger && !dualScreen && factor >= 1) {
+        if (useInteger && pixel2d && factor >= 1.0) {
             factor = Math.floor(factor);
         }
         return new Dimension(Math.max(1, (int) Math.round(baseWidth * factor)) + horizontalTrim(),

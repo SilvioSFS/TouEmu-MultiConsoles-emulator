@@ -69,6 +69,35 @@ public final class N64Console extends ExperimentalConsole {
         memory.setTextureFiltering(enabled);
     }
 
+    public void attachGlBackend(RdpGlBackend backend) {
+        memory.attachGlBackend(backend);
+    }
+
+    public RdpGlBackend glBackend() {
+        return memory.glBackend();
+    }
+
+    public void setGraphicsQuality(int internalScale, boolean textureFiltering, boolean antiAliasing, boolean widescreen) {
+        memory.setTextureFiltering(textureFiltering);
+        RdpGlBackend gl = memory.glBackend();
+        if (gl != null) {
+            gl.setQuality(internalScale, textureFiltering, antiAliasing, widescreen);
+        } else {
+            memory.video.setDoubleResolution(internalScale > 1);
+        }
+    }
+
+    @Override
+    public void close() {
+        memory.attachGlBackend(null);
+    }
+
+    public boolean isJitEnabled() { return cpu.isJitEnabled(); }
+    public void setJitEnabled(boolean enabled) { cpu.setJitEnabled(enabled); }
+    public void setBlockCacheEnabled(boolean enabled) { cpu.setBlockCacheEnabled(enabled); }
+    public int jitCompiledBlocks() { return cpu.jitCompiledBlocks(); }
+    public long jitExecutions() { return cpu.jitExecutions(); }
+
     @Override public int width() { return memory.video.width(); }
     @Override public int height() { return memory.video.height(); }
 
@@ -149,6 +178,14 @@ public final class N64Console extends ExperimentalConsole {
 
     public long cpuStateHash() {
         return cpu.stateHash();
+    }
+
+    public long register(int index) {
+        return cpu.register(index);
+    }
+
+    public int pc() {
+        return cpu.pc();
     }
 
     /** Clock AI from Count in short bursts so DMA interrupts can wake the CPU within a field. */

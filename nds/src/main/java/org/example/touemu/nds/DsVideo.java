@@ -29,6 +29,8 @@ final class DsVideo implements Video {
     private final int[] spriteColor = new int[WIDTH * HEIGHT];
     private final byte[] spritePriority = new byte[WIDTH * HEIGHT];
     private final byte[] palette = new byte[2048];
+    // Pre-converted BGR555 -> ARGB8888 palette cache updated lazily on palette RAM writes.
+    private final int[] paletteArgb = new int[1024];
     private final int[] engineA = new int[WIDTH * HEIGHT];
     private final int[] engineB = new int[WIDTH * HEIGHT];
     private final DsGeometry geometry = new DsGeometry(this);
@@ -52,6 +54,7 @@ final class DsVideo implements Video {
     void reset() {
         for (byte[] bank : banks) Arrays.fill(bank, (byte) 0);
         Arrays.fill(palette, (byte) 0);
+        Arrays.fill(paletteArgb, BLACK);
         Arrays.fill(oam, (byte) 0);
         Arrays.fill(pages, 0);
         Arrays.fill(direct, null);
@@ -226,7 +229,7 @@ final class DsVideo implements Video {
         }
         boolean enabled = (display & 0x80) == 0;
         if (enabled && mode == 1) {
-            Arrays.fill(pixels, color(rgb(palette, engine * 1024)));
+            Arrays.fill(pixels, paletteArgb[engine * 512]);
             boolean objects = (display & 4096) != 0;
             int spriteMask = objects ? drawSprites(engine, display) : 0;
             int bgMode = display & 7;
@@ -289,8 +292,7 @@ final class DsVideo implements Video {
         byte[][] directPages = this.direct;
         int[] masks = directMasks;
         int[] pageFlags = pages;
-        byte[] pal = palette;
-        int[] lut = COLOR_LUT;
+        int[] palArgb = paletteArgb;
         for (int y = 0; y < HEIGHT; y++) {
             int sy = (y + scrollY) & (height - 1);
             int row = screenBase + (sy >>> 8) * (width >>> 8) * 2048 + (sy >>> 3 & 31) * 64;
@@ -319,25 +321,36 @@ final class DsVideo implements Video {
                     x += 8 - iStart;
                     continue;
                 }
-                int colors = engine * 1024 + (eightBit ? 0 : (tile >>> 12) * 32);
+                int colorsIdx = engine * 512 + (eightBit ? 0 : (tile >>> 12) * 16);
                 int flip = (tile & 0x400) == 0 ? 0 : 7;
                 if (tileBank != null && !extended) {
                     int tOff = start & masks[tileSlot];
                     if (!eightBit) {
-                        for (int i = iStart; i < 8 && x < WIDTH; i++, x++) {
-                            int px = i ^ flip;
-                            int entry = (tileBank[tOff + (px >>> 1)] >>> ((px & 1) << 2)) & 15;
-                            if (entry != 0) {
-                                int po = colors + (entry << 1);
-                                pixels[rowBase + x] = lut[((pal[po] & 255) | ((pal[po + 1] & 255) << 8)) & 0x7fff];
+                        if (flip == 0 && iStart == 0 && x + 8 <= WIDTH) {
+                            int dst = rowBase + x;
+                            for (int b = 0; b < 4; b++) {
+                                int packed = tileBank[tOff + b] & 255;
+                                int e0 = packed & 15;
+                                if (e0 != 0) pixels[dst] = palArgb[colorsIdx + e0];
+                                int e1 = packed >>> 4;
+                                if (e1 != 0) pixels[dst + 1] = palArgb[colorsIdx + e1];
+                                dst += 2;
+                            }
+                            x += 8;
+                        } else {
+                            for (int i = iStart; i < 8 && x < WIDTH; i++, x++) {
+                                int px = i ^ flip;
+                                int entry = (tileBank[tOff + (px >>> 1)] >>> ((px & 1) << 2)) & 15;
+                                if (entry != 0) {
+                                    pixels[rowBase + x] = palArgb[colorsIdx + entry];
+                                }
                             }
                         }
                     } else {
                         for (int i = iStart; i < 8 && x < WIDTH; i++, x++) {
                             int entry = tileBank[tOff + (i ^ flip)] & 255;
                             if (entry != 0) {
-                                int po = colors + (entry << 1);
-                                pixels[rowBase + x] = lut[((pal[po] & 255) | ((pal[po + 1] & 255) << 8)) & 0x7fff];
+                                pixels[rowBase + x] = palArgb[colorsIdx + entry];
                             }
                         }
                     }
@@ -347,7 +360,7 @@ final class DsVideo implements Video {
                         int entry = bgByte(engine, start + (eightBit ? px : px >>> 1));
                         if (!eightBit) entry = (entry >>> ((px & 1) * 4)) & 15;
                         if (entry != 0) pixels[rowBase + x] = extended ? extended(engine, slot, tile >>> 12, entry)
-                                : color(rgb(pal, colors + entry * 2));
+                                : palArgb[colorsIdx + entry];
                     }
                 }
             }
@@ -395,11 +408,11 @@ final class DsVideo implements Video {
         byte[][] directPages = this.direct;
         int[] masks = directMasks;
         int[] pageFlags = pages;
-        byte[] pal = palette;
+        int[] palArgb = paletteArgb;
         int[] lut = COLOR_LUT;
         boolean wrapAround = (control & 8192) != 0;
         boolean useExtPal = ext && !bitmap && (display & 0x40000000) != 0;
-        int palBase = engine * 1024;
+        int palBaseIdx = engine * 512;
         for (int y = 0; y < HEIGHT; y++, x0 += b, y0 += d) {
             int rowBase = y * WIDTH;
             int px0 = x0, py0 = y0;
@@ -453,10 +466,7 @@ final class DsVideo implements Video {
                 }
                 if (index != 0) {
                     if (useExtPal) pixels[rowBase + x] = extended(engine, bg, number, index);
-                    else {
-                        int po = palBase + (index << 1);
-                        pixels[rowBase + x] = lut[((pal[po] & 255) | ((pal[po + 1] & 255) << 8)) & 0x7fff];
-                    }
+                    else pixels[rowBase + x] = palArgb[palBaseIdx + index];
                 }
             }
         }
@@ -474,7 +484,7 @@ final class DsVideo implements Video {
         byte[][] directPages = direct;
         int[] masks = directMasks;
         int[] pageFlags = pages;
-        byte[] pal = palette;
+        int[] palArgb = paletteArgb;
         int[] lut = COLOR_LUT;
         byte[] sprPrio = spritePriority;
         int[] sprCol = spriteColor;
@@ -506,7 +516,7 @@ final class DsVideo implements Video {
             int c = (short) rgb(oam, matrix + 22), d = (short) rgb(oam, matrix + 30);
             int priority = tile >>> 10 & 3;
             int stride = linear ? w * (eight ? 8 : 4) : 1024;
-            int palOffset = base + 512 + (eight ? 0 : (tile >>> 12) * 32);
+            int palBaseIdx = engine * 512 + 256 + (eight ? 0 : (tile >>> 12) * 16);
             boolean extPal = eight && display < 0;
             boolean hFlip = !affine && (pos & 4096) != 0;
             boolean vFlip = !affine && (pos & 8192) != 0;
@@ -557,10 +567,7 @@ final class DsVideo implements Video {
                         if (!eight) index = (index >>> ((px & 1) << 2)) & 15;
                         if (index == 0) continue;
                         if (extPal) pixel = extended(engine, 4, tile >>> 12, index);
-                        else {
-                            int po = palOffset + (index << 1);
-                            pixel = lut[((pal[po] & 255) | ((pal[po + 1] & 255) << 8)) & 0x7fff];
-                        }
+                        else pixel = palArgb[palBaseIdx + index];
                     }
                     sprPrio[dest] = (byte) priority;
                     sprCol[dest] = pixel;
@@ -697,8 +704,13 @@ final class DsVideo implements Video {
     }
 
     void writeByte(int address, int value) {
-        if (address >>> 24 == 5) palette[address & 2047] = (byte) value;
-        else if (address >>> 24 == 7) oam[address & 2047] = (byte) value;
+        if (address >>> 24 == 5) {
+            int off = address & 2047;
+            palette[off] = (byte) value;
+            int idx = off >>> 1;
+            int base = idx << 1;
+            paletteArgb[idx] = COLOR_LUT[((palette[base] & 255) | ((palette[base + 1] & 255) << 8)) & 0x7fff];
+        } else if (address >>> 24 == 7) oam[address & 2047] = (byte) value;
         else switch (address >>> 21 & 7) {
             case 0 -> store(BG_A, address & 0x7ffff, value);
             case 1 -> store(BG_B, address & 0x1ffff, value);
@@ -721,6 +733,9 @@ final class DsVideo implements Video {
     int register3d(int offset, int size) { return memory.videoRegister(offset, size); }
     int geometryResult(int offset) { return geometry.result(offset); }
     void setTextureFiltering(boolean enabled) { geometry.setTextureFiltering(enabled); }
+    void attachGlBackend(DsGlBackend backend) { geometry.attachGlBackend(backend); }
+    DsGlBackend glBackend() { return geometry.glBackend(); }
+    int cachedPaletteArgb(int index) { return paletteArgb[index & 1023]; }
     boolean geometryBoxTestPassed() { return geometry.boxTestPassed(); }
     int geometryPosResult(int word) { return geometry.posResult(word); }
     int geometryVecResult(int index) { return geometry.vecResult(index); }
@@ -771,6 +786,9 @@ final class DsVideo implements Video {
         for (byte[] bank : banks) in.readSparseBytes(bank);
         in.readBytes(oam);
         in.readBytes(palette);
+        for (int i = 0; i < 1024; i++) {
+            paletteArgb[i] = COLOR_LUT[((palette[i << 1] & 255) | ((palette[(i << 1) + 1] & 255) << 8)) & 0x7fff];
+        }
         geometry.loadState(in);
         mapBanks();
         rendered = in.readBoolean();

@@ -31,12 +31,21 @@ final class PcmRingBuffer {
     }
 
     synchronized int read(short[] destination) {
-        int count = Math.min(size, destination.length / channels * channels);
+        return readFrames(destination, destination.length / channels);
+    }
+
+    synchronized int readFrames(short[] destination, int maxFrames) {
+        int limit = Math.min(maxFrames, destination.length / channels) * channels;
+        int count = Math.min(size, limit);
         int first = Math.min(count, samples.length - readIndex);
         System.arraycopy(samples, readIndex, destination, 0, first);
         System.arraycopy(samples, 0, destination, first, count - first);
         remove(count);
         return count;
+    }
+
+    int capacityFrames() {
+        return samples.length / channels;
     }
 
     synchronized int availableFrames() {

@@ -460,6 +460,33 @@ JNIEXPORT jint JNICALL Java_org_example_touemu_core_MgbaConsole_drainCoreSamples
     return 2 * count;
 }
 
+JNIEXPORT jint JNICALL Java_org_example_touemu_core_MgbaConsole_readCoreMemory8(
+        JNIEnv* env, jclass type, jlong handle, jint address) {
+    (void) env;
+    (void) type;
+    struct Session* session = (struct Session*) (intptr_t) handle;
+    struct mCore* core = session->core;
+    return (jint) (core->rawRead8(core, (uint32_t) address, -1) & 0xFFu);
+}
+
+JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_readCoreRegister(
+        JNIEnv* env, jclass type, jlong handle, jstring name) {
+    (void) type;
+    struct Session* session = (struct Session*) (intptr_t) handle;
+    struct mCore* core = session->core;
+    if (!name || !core->readRegister) {
+        return -1;
+    }
+    const char* regName = (*env)->GetStringUTFChars(env, name, NULL);
+    if (!regName) {
+        return -1;
+    }
+    uint32_t value = 0;
+    bool ok = core->readRegister(core, regName, &value);
+    (*env)->ReleaseStringUTFChars(env, name, regName);
+    return ok ? (jlong) (uint64_t) value : -1;
+}
+
 JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_closeCore(
         JNIEnv* env, jclass type, jlong handle) {
     destroySession((struct Session*) (intptr_t) handle);

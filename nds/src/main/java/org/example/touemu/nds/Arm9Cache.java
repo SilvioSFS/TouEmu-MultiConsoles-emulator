@@ -1,5 +1,6 @@
 package org.example.touemu.nds;
 
+import org.example.touemu.core.CodePageInvalidator;
 import org.example.touemu.core.StateCodec;
 
 import java.util.Arrays;
@@ -7,6 +8,7 @@ import java.util.Arrays;
 /** ARM946E-S main RAM cache. Four ways, 32-byte lines, round-robin replacement. */
 final class Arm9Cache {
     private final byte[] ram;
+    private final CodePageInvalidator invalidator;
     private final byte[] lines;
     private final int[] tag;
     private final boolean[] dirty;
@@ -19,7 +21,12 @@ final class Arm9Cache {
     int stalls;
 
     Arm9Cache(byte[] ram, int capacity) {
+        this(ram, capacity, null);
+    }
+
+    Arm9Cache(byte[] ram, int capacity, CodePageInvalidator invalidator) {
         this.ram = ram;
+        this.invalidator = invalidator;
         lines = new byte[capacity];
         tag = new int[capacity / 32];
         dirty = new boolean[tag.length];
@@ -33,6 +40,11 @@ final class Arm9Cache {
         Arrays.fill(dirty, false);
         Arrays.fill(next, 0);
         lastBase = -1;
+    }
+
+    boolean hasLine(int address) {
+        int base = address & ~31;
+        return base == lastBase || find(address) >= 0;
     }
 
     private int find(int address) {
@@ -118,7 +130,9 @@ final class Arm9Cache {
     private void clean(int line) {
         if (dirty[line]) {
             stalls += LINE_CLOCKS;
-            System.arraycopy(lines, line * 32, ram, tag[line] & (ram.length - 1), 32);
+            int off = tag[line] & (ram.length - 1);
+            System.arraycopy(lines, line * 32, ram, off, 32);
+            if (invalidator != null) invalidator.onWriteRange(off, 32);
             dirty[line] = false;
         }
     }

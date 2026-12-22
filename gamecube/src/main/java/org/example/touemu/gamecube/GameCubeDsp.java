@@ -28,6 +28,7 @@ public final class GameCubeDsp {
     private int arDmaTransfers;
     private boolean iromParamPending;
     private boolean iromBootPending;
+    private boolean axListAddrPending;
     private GameCubeAudio audio;
 
     public void attachAudio(GameCubeAudio audio) {
@@ -63,6 +64,7 @@ public final class GameCubeDsp {
         arDmaTransfers = 0;
         iromParamPending = false;
         iromBootPending = false;
+        axListAddrPending = false;
     }
 
     public int arDmaTransfers() { return arDmaTransfers; }
@@ -127,7 +129,16 @@ public final class GameCubeDsp {
                 int mail = (cpuMailboxHi << 16) | cpuMailboxLo;
                 // HLE acknowledge: clear CPU-to-DSP busy bit
                 cpuMailboxHi &= ~0x8000;
-                if (iromParamPending) {
+                if (axListAddrPending) {
+                    axListAddrPending = false;
+                    if (audio != null) {
+                        audio.processAxCommandList(mail);
+                    }
+                    dspMailboxHi = 0xDCD1;
+                    dspMailboxLo = 0x0002; // AX task done
+                    csr |= 0x0080;
+                    updatePiIrq(mem);
+                } else if (iromParamPending) {
                     // Second word (address/length/entry PC) of a 2-word IROM boot command
                     iromParamPending = false;
                     if (iromBootPending) {
@@ -137,6 +148,9 @@ public final class GameCubeDsp {
                         dspMailboxHi = 0xDCD1;
                         dspMailboxLo = 0x0000;
                     }
+                } else if ((mail & 0xFFFF_0000) == 0xBABE_0000) {
+                    // Standard Nintendo AX HLE command-list header -> next mailbox word is MEM1 list address
+                    axListAddrPending = true;
                 } else if ((mail & 0xFFFE_0000) == 0x80F2_0000 || (mail & 0xFFFE_0000) == 0x80F4_0000) {
                     // First word of a 2-word Nintendo DSP IROM loader command (0x80F3A001, 0x80F4A001, ..., 0x80F3D001)
                     iromParamPending = true;
@@ -220,6 +234,11 @@ public final class GameCubeDsp {
     public byte readAramByte(int offset) {
         if (aram == null || offset < 0 || offset >= ARAM_SIZE) return 0;
         return aram[offset];
+    }
+
+    public void writeAramByte(int offset, byte value) {
+        if (offset < 0 || offset >= ARAM_SIZE) return;
+        ensureAram()[offset] = value;
     }
 
     private byte[] ensureAram() {

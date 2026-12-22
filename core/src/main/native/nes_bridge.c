@@ -234,6 +234,22 @@ JNIEXPORT jint JNICALL Java_org_example_touemu_nes_NesConsole_drainCoreSamples(
     return (jint) count;
 }
 
+JNIEXPORT jint JNICALL Java_org_example_touemu_nes_NesConsole_peekCoreByte(
+        JNIEnv* env, jclass type, jlong handle, jint address) {
+    (void) env;
+    (void) type;
+    struct NesSession* session = (struct NesSession*)(intptr_t) handle;
+    Emulator* core = session->core;
+    u16 addr = (u16) (address & 0xFFFF);
+    if (addr < 0x2000) {
+        return (jint) core->s.c.ram[addr & 0x7FF];
+    }
+    if (addr >= 0x6000 && addr < 0x8000) {
+        return (jint) core->s.c.prg_ram[addr & 0x1FFF];
+    }
+    return 0;
+}
+
 JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_closeCore(
         JNIEnv* env, jclass type, jlong handle) {
     destroySession((struct NesSession*)(intptr_t) handle);

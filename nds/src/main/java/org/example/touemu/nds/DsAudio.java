@@ -24,6 +24,8 @@ final class DsAudio extends ExperimentalAudio {
     private final DsMemory bus;
     private final Channel[] channels = new Channel[16];
     private final byte[] registers = new byte[0x20c];
+    private double dcPrevInL, dcPrevOutL;
+    private double dcPrevInR, dcPrevOutR;
 
     DsAudio(DsMemory bus) {
         super(CHANNELS);
@@ -33,7 +35,12 @@ final class DsAudio extends ExperimentalAudio {
 
     void reset() {
         Arrays.fill(registers, (byte) 0);
-        for (Channel channel : channels) channel.active = false;
+        for (Channel channel : channels) {
+            channel.active = false;
+            channel.prevSample = 0;
+        }
+        dcPrevInL = dcPrevOutL = 0.0;
+        dcPrevInR = dcPrevOutR = 0.0;
         clear();
     }
 
@@ -68,6 +75,7 @@ final class DsAudio extends ExperimentalAudio {
         channel.repeat = (control >>> 27) & 3;
         channel.phase = 0;
         channel.position = 0;
+        channel.prevSample = 0;
         channel.noise = 0x7fff;
         channel.active = channel.format == 3 ? index >= 8 : channel.end > 0;
         if (channel.format == 2 && channel.end >= 4) {
@@ -77,7 +85,11 @@ final class DsAudio extends ExperimentalAudio {
             channel.loopPredictor = channel.predictor;
             channel.loopStepIndex = channel.stepIndex;
         }
-        if (!channel.active) stop(index);
+        if (channel.active) {
+            channel.prevSample = voice(index, channel, control);
+        } else {
+            stop(index);
+        }
     }
 
     @Override
@@ -92,6 +104,11 @@ final class DsAudio extends ExperimentalAudio {
             int base = index * 16;
             int control = read(base, 4);
             int sample = voice(index, channel, control);
+            // Smooth linear interpolation between previous and current PCM/ADPCM sample eliminates
+            // metallic nearest-neighbor pitch aliasing while keeping PSG/noise waveforms crisp.
+            if (channel.format != 3 && channel.phase > 0.0 && channel.phase < 1.0) {
+                sample = channel.prevSample + (int) ((sample - channel.prevSample) * channel.phase);
+            }
             if (audible(CHANNELS.get(index))) {
                 int volume = control & 127;
                 int pan = (control >>> 16) & 127;
@@ -101,6 +118,7 @@ final class DsAudio extends ExperimentalAudio {
             }
             channel.phase += (double) SOUND_CLOCK / ((65536 - read(base + 8, 2)) * (double) sampleRate());
             while (channel.active && channel.phase >= 1) {
+                channel.prevSample = voice(index, channel, control);
                 channel.phase--;
                 advanceVoice(index, channel);
             }
@@ -169,6 +187,7 @@ final class DsAudio extends ExperimentalAudio {
     private static final class Channel {
         int format, repeat, address, loop, end, position, noise;
         int predictor, stepIndex, loopPredictor, loopStepIndex;
+        int prevSample;
         double phase;
         boolean active;
     }

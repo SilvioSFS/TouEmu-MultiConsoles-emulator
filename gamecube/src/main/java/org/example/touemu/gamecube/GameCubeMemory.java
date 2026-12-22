@@ -1,5 +1,6 @@
 package org.example.touemu.gamecube;
 
+import org.example.touemu.core.CodePageInvalidator;
 import org.example.touemu.core.StateCodec;
 
 import java.lang.invoke.MethodHandles;
@@ -34,6 +35,7 @@ public final class GameCubeMemory {
 
     private final byte[] mem1 = new byte[MEM1_SIZE];
     private final byte[] lockedCache = new byte[16 * 1024];
+    private final CodePageInvalidator codePages = new CodePageInvalidator(MEM1_SIZE);
     private final GameCubeDsp dsp;
     private final GameCubeDvd dvd;
     private final GameCubeMemoryCard memCard;
@@ -109,17 +111,24 @@ public final class GameCubeMemory {
 
     public void pollControllers() {
         int sr = siSr & ~0x8888_0000;
+        boolean anyReady = false;
         for (int i = 0; i < 4; i++) {
             if (controllers[i].isConnected()) {
                 siInBufH[i] = controllers[i].pollWordHigh();
                 siInBufL[i] = controllers[i].pollWordLow();
                 sr |= (0x8000_0000 >>> (i * 8)); // RDSTi = ready
+                sr &= ~(0x0800_0000 >>> (i * 8)); // clear NOREP for connected port
+                anyReady = true;
             } else {
                 siInBufH[i] = 0;
                 siInBufL[i] = 0;
             }
         }
         siSr = sr;
+        if (anyReady && (siPoll & 0xF0) != 0) {
+            siComCsr |= 0x0800_0000; // RDSTINT
+            updateSiPiIrq();
+        }
     }
 
     public void setIplRom(byte[] iplRom) {
@@ -129,6 +138,7 @@ public final class GameCubeMemory {
     public void reset() {
         Arrays.fill(mem1, (byte) 0);
         Arrays.fill(lockedCache, (byte) 0);
+        codePages.invalidateAll();
         piIntsr = 0;
         piIntmr = 0;
         piFifoBase = piFifoEnd = piFifoWp = 0;
@@ -280,6 +290,7 @@ public final class GameCubeMemory {
     }
 
     public byte[] mem1Raw() { return mem1; }
+    public CodePageInvalidator codePages() { return codePages; }
 
     void saveState(StateCodec.Writer w) {
         w.writeSparseBytes(mem1);
@@ -297,6 +308,7 @@ public final class GameCubeMemory {
     void loadState(StateCodec.Reader rd) {
         rd.readSparseBytes(mem1);
         rd.readSparseBytes(lockedCache);
+        codePages.invalidateAll();
         piIntsr = rd.readInt(); piIntmr = rd.readInt();
         piFifoBase = rd.readInt(); piFifoEnd = rd.readInt(); piFifoWp = rd.readInt();
         rd.readShorts(viRegs);
@@ -314,6 +326,7 @@ public final class GameCubeMemory {
         if (phys >= 0 && phys < MEM1_SIZE) {
             int count = Math.min(length, MEM1_SIZE - phys);
             System.arraycopy(src, srcOff, mem1, phys, count);
+            codePages.onWriteRange(phys, count);
             return;
         }
         for (int i = 0; i < length; i++) write8(address + i, src[srcOff + i]);
@@ -324,6 +337,7 @@ public final class GameCubeMemory {
         if (phys >= 0 && phys < MEM1_SIZE) {
             int count = Math.min(length, MEM1_SIZE - phys);
             Arrays.fill(mem1, phys, phys + count, (byte) 0);
+            codePages.onWriteRange(phys, count);
             return;
         }
         for (int i = 0; i < length; i++) write8(address + i, 0);
@@ -377,7 +391,10 @@ public final class GameCubeMemory {
     public void write8(int addr, int value) {
         int phys = toMem1Offset(addr);
         if (phys >= 0) {
-            if (phys < MEM1_SIZE) mem1[phys] = (byte) value;
+            if (phys < MEM1_SIZE) {
+                mem1[phys] = (byte) value;
+                codePages.onWrite(phys);
+            }
             return;
         }
         if ((addr & 0xFFFF_C000) == 0xE000_0000) {
@@ -397,7 +414,10 @@ public final class GameCubeMemory {
     public void write16(int addr, int value) {
         int phys = toMem1Offset(addr);
         if (phys >= 0) {
-            if (phys + 1 < MEM1_SIZE) BE_SHORT.set(mem1, phys, (short) value);
+            if (phys + 1 < MEM1_SIZE) {
+                BE_SHORT.set(mem1, phys, (short) value);
+                codePages.onWrite(phys);
+            }
             return;
         }
         if ((addr & 0xFFFF_C000) == 0xE000_0000) {
@@ -415,7 +435,10 @@ public final class GameCubeMemory {
     public void write32(int addr, int value) {
         int phys = toMem1Offset(addr);
         if (phys >= 0) {
-            if (phys + 3 < MEM1_SIZE) BE_INT.set(mem1, phys, value);
+            if (phys + 3 < MEM1_SIZE) {
+                BE_INT.set(mem1, phys, value);
+                codePages.onWrite(phys);
+            }
             return;
         }
         if ((addr & 0xFFFF_C000) == 0xE000_0000) {
@@ -624,6 +647,8 @@ public final class GameCubeMemory {
             }
             updateSiPiIrq();
         } else if (off == 0x38) {
+            // Bits 0x0F0F_0F0F are write-1-to-clear error flags (NOREP/COLL/OVR/UND)
+            siSr &= ~(value & 0x0F0F_0F0F);
             if ((value & 0x8000_0000) != 0) pollControllers();
         } else if (off >= 0x80 && off + 4 <= 0x100) {
             BE_INT.set(siBuffer, off - 0x80, value);
@@ -638,6 +663,7 @@ public final class GameCubeMemory {
             return;
         }
         siComCsr &= ~(1 << 29);
+        siSr &= ~(0x0800_0000 >>> ((channel & 3) * 8));
         int cmd = siBuffer[0] & 0xFF;
         switch (cmd) {
             case 0x00, 0xFF -> { // Get ID / Reset -> standard GameCube controller 0x09000000

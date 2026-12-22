@@ -231,6 +231,14 @@ public abstract class MgbaConsole implements Console, Video, Audio {
         return coreRumbleActive(openHandle());
     }
 
+    public final int readMemory8(int address) {
+        return readCoreMemory8(openHandle(), address);
+    }
+
+    public final long readRegister(String name) {
+        return readCoreRegister(openHandle(), Objects.requireNonNull(name, "name"));
+    }
+
     @Override
     public final void close() {
         if (handle != 0) {
@@ -287,6 +295,10 @@ public abstract class MgbaConsole implements Console, Video, Audio {
     private static native void enableTrack(long handle, int id, boolean enabled);
 
     private static native int drainCoreSamples(long handle, short[] destination);
+
+    private static native int readCoreMemory8(long handle, int address);
+
+    private static native long readCoreRegister(long handle, String name);
 
     private static native void closeCore(long handle);
 }

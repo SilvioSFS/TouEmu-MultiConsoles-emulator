@@ -4,100 +4,145 @@ import org.example.touemu.core.Audio;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.core.FrameTripleBuffer;
 import org.example.touemu.nds.NdsConsole;
 
 import javax.swing.SwingUtilities;
+import java.awt.Toolkit;
 import java.util.List;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
+/**
+ * Dedicated emulation thread with lock-free triple buffering ({@link FrameTripleBuffer}),
+ * high-resolution hybrid frame pacing ({@code LockSupport.parkNanos} + micro-spin),
+ * audio-driven clock synchronization, optional VSync and adaptive frame-skip.
+ */
 final class EmulationLoop implements AutoCloseable {
     record FrameStats(int fps, int emulationPercent, double frameTimeMs) {}
     record FrameSnapshot(ConsoleType type, int width, int height, int[] pixels, int fps, boolean rumbleActive) {}
 
     private static final long NANOS_PER_SECOND = TimeUnit.SECONDS.toNanos(1);
+    private static final long SPIN_THRESHOLD_NANOS = 1_500_000L; // 1.5 ms hybrid spin threshold
+
     private final AudioOutput output;
     private final Consumer<FrameSnapshot> presentFrame;
     private final Consumer<RuntimeException> onError;
     private final RewindHistory history = new RewindHistory(RewindHistory.DEFAULT_MIB);
-    private final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1, task -> {
-        Thread thread = new Thread(task, "TouEmu emulação");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final Object stateLock = new Object();
+    private final Thread worker;
+    private volatile boolean closed;
     private volatile Session current;
-    private ScheduledFuture<?> scheduled;
     private EmulationSpeed speed = EmulationSpeed.NORMAL;
     private boolean fastAudio = true;
     private int frameSkip;
+    private boolean adaptiveFrameSkip;
+    private boolean vsyncEnabled;
     private volatile FrameStats lastStats = new FrameStats(0, 0, 0.0);
     private MediaCapture recording;
     private List<ExperimentalCheats> cartridgeCheats = List.of();
     private volatile Runnable beforeFrame;
 
+    EmulationLoop(AudioOutput output, Consumer<FrameSnapshot> presentFrame, Consumer<RuntimeException> onError) {
+        this.output = output;
+        this.presentFrame = presentFrame;
+        this.onError = onError;
+        this.worker = new Thread(this::runLoop, "TouEmu emulação");
+        this.worker.setDaemon(true);
+        this.worker.start();
+    }
+
     void setBeforeFrame(Runnable beforeFrame) {
         this.beforeFrame = beforeFrame;
     }
 
-    synchronized void setFrameSkip(int frameSkip) {
-        this.frameSkip = Math.max(0, Math.min(4, frameSkip));
+    void setFrameSkip(int frameSkip) {
+        synchronized (stateLock) {
+            this.frameSkip = Math.max(0, Math.min(4, frameSkip));
+        }
+    }
+
+    void setAdaptiveFrameSkip(boolean enabled) {
+        synchronized (stateLock) {
+            this.adaptiveFrameSkip = enabled;
+        }
+    }
+
+    void setVsync(boolean enabled) {
+        synchronized (stateLock) {
+            this.vsyncEnabled = enabled;
+        }
     }
 
     FrameStats lastStats() {
         return lastStats;
     }
 
-    synchronized void cartridgeCheats(ConsoleType type, List<String> codes) {
-        cartridgeCheats = codes.stream().map(code -> ExperimentalCheats.parse(type, code)).toList();
-    }
-
-    EmulationLoop(AudioOutput output, Consumer<FrameSnapshot> presentFrame, Consumer<RuntimeException> onError) {
-        this.output = output;
-        this.presentFrame = presentFrame;
-        this.onError = onError;
-        worker.setRemoveOnCancelPolicy(true);
-    }
-
-    synchronized void start(Console console) {
-        stop();
-        Session session = new Session(console);
-        current = session;
-        schedule(session, 0);
-    }
-
-    // Waits for an in-flight native frame, so the caller can safely reset, reconfigure or close the core.
-    synchronized void stop() {
-        if (scheduled != null) {
-            scheduled.cancel(false);
-            scheduled = null;
+    void cartridgeCheats(ConsoleType type, List<String> codes) {
+        synchronized (stateLock) {
+            cartridgeCheats = codes.stream().map(code -> ExperimentalCheats.parse(type, code)).toList();
         }
+    }
+
+    void start(Console console) {
+        synchronized (stateLock) {
+            stopLocked();
+            Session session = new Session(console, this::presentOnEdt);
+            current = session;
+            LockSupport.unpark(worker);
+        }
+    }
+
+    // Waits for any in-flight frame to finish so the caller can safely reset, reconfigure or close the core.
+    void stop() {
+        synchronized (stateLock) {
+            stopLocked();
+        }
+    }
+
+    private void stopLocked() {
         current = null;
+        LockSupport.unpark(worker);
         output.stop();
     }
 
-    synchronized void configure(EmulationSpeed speed, boolean fastAudio, int rewindMiB) {
-        this.speed = speed;
-        this.fastAudio = fastAudio;
-        history.setLimit(rewindMiB);
+    void configure(EmulationSpeed speed, boolean fastAudio, int rewindMiB) {
+        synchronized (stateLock) {
+            this.speed = speed;
+            this.fastAudio = fastAudio;
+            history.setLimit(rewindMiB);
+            LockSupport.unpark(worker);
+        }
     }
 
-    synchronized void clearHistory() {
-        history.clear();
+    void clearHistory() {
+        synchronized (stateLock) {
+            history.clear();
+        }
     }
 
-    synchronized void setTrackEnabled(Console console, Audio.Track track, boolean enabled) {
-        console.audio().setTrackEnabled(track, enabled);
+    void setTrackEnabled(Console console, Audio.Track track, boolean enabled) {
+        synchronized (stateLock) {
+            console.audio().setTrackEnabled(track, enabled);
+        }
     }
 
-    synchronized void record(MediaCapture capture) {
-        finishRecording();
-        recording = capture;
+    void record(MediaCapture capture) {
+        synchronized (stateLock) {
+            finishRecordingLocked();
+            recording = capture;
+        }
     }
 
-    synchronized void finishRecording() {
+    void finishRecording() {
+        synchronized (stateLock) {
+            finishRecordingLocked();
+        }
+    }
+
+    private void finishRecordingLocked() {
         if (recording != null) {
             recording.finish();
             recording = null;
@@ -105,21 +150,48 @@ final class EmulationLoop implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
-        finishRecording();
-        stop();
-        clearHistory();
-        worker.shutdown();
-    }
-
-    private void schedule(Session session, long delay) {
-        scheduled = worker.schedule(() -> tick(session), delay, TimeUnit.NANOSECONDS);
-    }
-
-    private synchronized void tick(Session session) {
-        if (current != session) {
-            return;
+    public void close() {
+        synchronized (stateLock) {
+            closed = true;
+            finishRecordingLocked();
+            stopLocked();
+            history.clear();
         }
+        LockSupport.unpark(worker);
+    }
+
+    private void runLoop() {
+        while (!closed) {
+            Session session = current;
+            if (session == null) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+                continue;
+            }
+            long delayNanos;
+            synchronized (stateLock) {
+                if (current != session) continue;
+                delayNanos = tick(session);
+            }
+            if (delayNanos > 0L && current == session && !closed) {
+                paceUntil(System.nanoTime() + delayNanos, session);
+            }
+        }
+    }
+
+    /** High-resolution hybrid pacer: OS park for bulk delay, then short spin for sub-ms jitter. */
+    private void paceUntil(long deadline, Session session) {
+        while (current == session && !closed) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0L) return;
+            if (remaining > SPIN_THRESHOLD_NANOS) {
+                LockSupport.parkNanos(remaining - SPIN_THRESHOLD_NANOS);
+            } else {
+                Thread.onSpinWait();
+            }
+        }
+    }
+
+    private long tick(Session session) {
         try {
             long workStart = System.nanoTime();
             boolean modeChanged = updatePlayback(session);
@@ -136,12 +208,13 @@ final class EmulationLoop implements AutoCloseable {
                 }
                 if (session.console instanceof NetplayConsole online) {
                     if (!online.advance()) {
-                        schedule(session, TimeUnit.MILLISECONDS.toNanos(2));
-                        return;
+                        return TimeUnit.MILLISECONDS.toNanos(2);
                     }
                 } else {
                     if (session.console instanceof ExperimentalConsole cartridge) {
-                        for (var cheat : cartridgeCheats) cheat.apply(cartridge);
+                        for (int i = 0, n = cartridgeCheats.size(); i < n; i++) {
+                            cartridgeCheats.get(i).apply(cartridge);
+                        }
                     }
                     session.console.runFrame();
                 }
@@ -155,7 +228,8 @@ final class EmulationLoop implements AutoCloseable {
 
             long now = System.nanoTime();
             double workMs = (now - workStart) / 1_000_000.0;
-            session.smoothedFrameMs = session.smoothedFrameMs == 0.0 ? workMs : session.smoothedFrameMs * 0.85 + workMs * 0.15;
+            session.smoothedFrameMs = session.smoothedFrameMs == 0.0
+                    ? workMs : session.smoothedFrameMs * 0.85 + workMs * 0.15;
             long elapsed = now - session.fpsStart;
             if (elapsed >= NANOS_PER_SECOND) {
                 session.fps = (int) Math.round(session.frames * (double) NANOS_PER_SECOND / elapsed);
@@ -164,29 +238,40 @@ final class EmulationLoop implements AutoCloseable {
                 session.frames = 0;
                 session.fpsStart = now;
             }
-            // Present at roughly the native rate while running extra frames in the background.
-            // Copy into the inactive double-buffer slot on the emulation thread so Swing EDT never
-            // blocks on synchronized(this) while painting.
-            boolean skipDisplay = frameSkip > 0 && recording == null
-                    && (session.displayCounter++ % (frameSkip + 1)) != 0;
+
+            // Effective frame-skip: combine manual setting with optional adaptive frame-skip when behind schedule.
+            int effSkip = frameSkip;
+            if (adaptiveFrameSkip && speed == EmulationSpeed.NORMAL && recording == null) {
+                double budgetMs = session.framePeriod / 1_000_000.0;
+                if (session.smoothedFrameMs > budgetMs * 1.40) {
+                    effSkip = Math.max(effSkip, 2);
+                } else if (session.smoothedFrameMs > budgetMs * 1.15) {
+                    effSkip = Math.max(effSkip, 1);
+                }
+            }
+
+            boolean skipDisplay = effSkip > 0 && recording == null
+                    && (session.displayCounter++ % (effSkip + 1)) != 0;
             boolean canPaint = !skipDisplay && (!speed.isFast() || now - session.lastPaint >= session.framePeriod * 9 / 10);
-            if ((modeChanged || pictureChanged && canPaint) && session.paintPending.compareAndSet(false, true)) {
+            if (modeChanged || (pictureChanged && canPaint)) {
                 if (session.console instanceof NdsConsole ds) ds.prepareVideoFrame();
                 var video = session.console.video();
                 int width = video.width();
                 int height = video.height();
-                int[] back = session.nextBuffer(width, height);
-                video.copyArgbTo(back);
-                session.front = new FrameSnapshot(session.console.type(), width, height, back,
-                        session.fps, session.console.rumbleActive());
+                FrameTripleBuffer.Slot slot = session.tripleBuffer.beginWrite(width, height);
+                video.copyArgbTo(slot.pixels);
+                session.tripleBuffer.publish(session.console.type(), session.fps, session.console.rumbleActive());
                 session.lastPaint = now;
-                SwingUtilities.invokeLater(() -> present(session));
+                if (session.paintScheduled.compareAndSet(false, true)) {
+                    SwingUtilities.invokeLater(session.presentTask);
+                }
             }
 
-            scheduleNextFrame(session, now);
+            return computeDelayNanos(session, now);
         } catch (RuntimeException e) {
-            stop();
+            stopLocked();
             SwingUtilities.invokeLater(() -> onError.accept(e));
+            return 0L;
         }
     }
 
@@ -207,7 +292,6 @@ final class EmulationLoop implements AutoCloseable {
             Audio audio = session.console.audio();
             session.playback = output.start(audio.sampleRate(), audio.channels());
         } else if (audible) {
-            // Keep the device open across speed changes and start feeding PCM at the new rate.
             session.playback.discardQueuedSamples();
         } else if (session.playback != null) {
             session.playback = null;
@@ -238,7 +322,6 @@ final class EmulationLoop implements AutoCloseable {
             }
             if (session.playback != null) {
                 if (adapt) {
-                    // Keep DMA and recordings on the console clock. Stretch only live audio on slow hosts.
                     double duration = session.measuredPeriod / session.framePeriod;
                     int converted = session.converter.adaptPlayback(session.pcm, count, duration > 1.03 ? duration : 1);
                     session.playback.write(session.converter.output(), converted);
@@ -252,29 +335,37 @@ final class EmulationLoop implements AutoCloseable {
         }
     }
 
-    private void scheduleNextFrame(Session session, long now) {
+    private long computeDelayNanos(Session session, long now) {
         long period = speed == EmulationSpeed.REWIND
                 ? session.framePeriod * history.interval()
                 : speed.period(session.framePeriod);
         if (period == 0) {
-            schedule(session, 0);
-            return;
+            return 0L;
         }
         long correction = session.playback == null ? 0 : session.playback.clockCorrection(period);
         session.nextFrame += period + correction;
-        // Keep small catch-ups bounded after the VM or OS stalls.
         if (session.nextFrame < now - Math.max(period, session.framePeriod)) {
             session.nextFrame = now;
         }
-        schedule(session, Math.max(0, session.nextFrame - System.nanoTime()));
+        return Math.max(0L, session.nextFrame - System.nanoTime());
     }
 
-    private void present(Session session) {
-        FrameSnapshot snapshot = session.front;
-        if (current == session && snapshot != null) {
-            presentFrame.accept(snapshot);
+    private void presentOnEdt(Session session) {
+        session.paintScheduled.set(false);
+        if (current != session) return;
+        FrameTripleBuffer.Slot slot = session.tripleBuffer.acquire();
+        if (slot != null) {
+            presentFrame.accept(new FrameSnapshot(slot.consoleType, slot.width, slot.height,
+                    slot.pixels, slot.fps, slot.rumbleActive));
+            if (vsyncEnabled) {
+                Toolkit.getDefaultToolkit().sync();
+            }
         }
-        session.paintPending.set(false);
+        // If another frame was published while painting, schedule one more pass without dropping it.
+        if (session.tripleBuffer.hasNewFrame() && current == session
+                && session.paintScheduled.compareAndSet(false, true)) {
+            SwingUtilities.invokeLater(session.presentTask);
+        }
     }
 
     private static final class Session {
@@ -282,10 +373,9 @@ final class EmulationLoop implements AutoCloseable {
         private final long framePeriod;
         private final short[] pcm = new short[4096];
         private final PcmSpeed converter;
-        private final int[][] buffers = new int[2][];
-        private int writeSlot;
-        private final AtomicBoolean paintPending = new AtomicBoolean();
-        private volatile FrameSnapshot front;
+        private final FrameTripleBuffer tripleBuffer = new FrameTripleBuffer();
+        private final AtomicBoolean paintScheduled = new AtomicBoolean();
+        private final Runnable presentTask;
         private AudioOutput.Playback playback;
         private EmulationSpeed speed;
         private long nextFrame;
@@ -298,22 +388,11 @@ final class EmulationLoop implements AutoCloseable {
         private int frames;
         private int fps;
 
-        private Session(Console console) {
+        private Session(Console console, Consumer<Session> presenter) {
             this.console = console;
-            framePeriod = Math.round(NANOS_PER_SECOND / console.frameRate());
-            converter = new PcmSpeed(console.audio().channels(), pcm.length);
-        }
-
-        private int[] nextBuffer(int width, int height) {
-            int size = width * height;
-            int slot = writeSlot;
-            writeSlot = slot ^ 1;
-            int[] buffer = buffers[slot];
-            if (buffer == null || buffer.length != size) {
-                buffer = new int[size];
-                buffers[slot] = buffer;
-            }
-            return buffer;
+            this.framePeriod = Math.round(NANOS_PER_SECOND / Math.max(1.0, console.frameRate()));
+            this.converter = new PcmSpeed(console.audio().channels(), pcm.length);
+            this.presentTask = () -> presenter.accept(this);
         }
     }
 }

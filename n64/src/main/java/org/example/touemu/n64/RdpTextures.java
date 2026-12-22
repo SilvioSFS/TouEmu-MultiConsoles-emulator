@@ -5,11 +5,12 @@ import org.example.touemu.core.StateCodec;
 import java.util.Arrays;
 
 /** Linear subset of TMEM. Uploads and reads use the same logical row order. */
-final class RdpTextures {
+public final class RdpTextures {
     private final byte[] memory = new byte[4096];
     private final int[] palette = new int[256];
     private final Tile[] tiles = new Tile[8];
     private int address, width, bits;
+    private long tmemVersion = 1;
     private static final int[] RGBA_5551 = rgba5551();
 
     private static final class Tile {
@@ -22,6 +23,47 @@ final class RdpTextures {
         Arrays.fill(palette, 0);
         for (int i = 0; i < tiles.length; i++) tiles[i] = new Tile();
         address = width = bits = 0;
+        tmemVersion++;
+    }
+
+    public int tileWidth(int index) {
+        Tile t = tiles[index & 7];
+        return Math.max(1, Math.min(256, t.right - t.left + 1));
+    }
+
+    public int tileHeight(int index) {
+        Tile t = tiles[index & 7];
+        return Math.max(1, Math.min(256, t.bottom - t.top + 1));
+    }
+
+    public int tileLeft(int index) { return tiles[index & 7].left; }
+    public int tileTop(int index) { return tiles[index & 7].top; }
+    public int tileFlags(int index) { return tiles[index & 7].flags; }
+
+    public long tileCacheKey(int index, int modes) {
+        Tile t = tiles[index & 7];
+        return (((long) t.base) << 40) ^ (((long) t.format) << 36) ^ (((long) t.bits) << 30)
+                ^ (((long) t.left) << 20) ^ (((long) t.top) << 10) ^ (t.right ^ (t.bottom << 5))
+                ^ ((long) (modes & 0x4000) << 16);
+    }
+
+    public long tileContentHash(int index, int modes) {
+        Tile t = tiles[index & 7];
+        return tmemVersion * 0x9E3779B97F4A7C15L ^ tileCacheKey(index, modes) ^ ((long) t.flags << 32);
+    }
+
+    /** Decodes an N64 TMEM tile into linear ARGB8888 pixels for OpenGL texture cache upload. */
+    public void decodeTileToArgb(int index, int modes, int[] outArgb) {
+        Tile tile = tiles[index & 7];
+        int w = tileWidth(index);
+        int h = tileHeight(index);
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                int rgba = texel(tile, tile.left + x, tile.top + y, modes);
+                outArgb[row + x] = ((rgba & 0xFF) << 24) | ((rgba >>> 8) & 0x00FF_FFFF);
+            }
+        }
     }
 
     void command(int op, int a, int b, byte[] ram) {
@@ -52,10 +94,12 @@ final class RdpTextures {
                 for (int i = 0; i < count; i++) {
                     palette[first + i] = ((ram[start + i * 2] & 255) << 8) | (ram[start + i * 2 + 1] & 255);
                 }
+                tmemVersion++;
             }
             case 0x33 -> {
                 int start = address + ((t * width + s) * bits / 8);
                 copy(ram, start, tile.base, ((endS + 1) * bits + 7) / 8);
+                tmemVersion++;
             }
             case 0x32, 0x34 -> {
                 tile.left = s >> 2;
@@ -68,6 +112,7 @@ final class RdpTextures {
                         int start = address + ((y * width + tile.left) * bits / 8);
                         copy(ram, start, tile.base + (y - tile.top) * tile.stride, count);
                     }
+                    tmemVersion++;
                 }
             }
             default -> throw new IllegalArgumentException();

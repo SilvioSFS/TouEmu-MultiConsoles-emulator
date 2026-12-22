@@ -1,5 +1,6 @@
 package org.example.touemu.nds;
 
+import org.example.touemu.core.CodePageInvalidator;
 import org.example.touemu.core.Input;
 import org.example.touemu.core.Input.Button;
 import org.example.touemu.core.StateCodec;
@@ -19,6 +20,8 @@ final class DsMemory {
     private final byte[] main = new byte[4 << 20];
     private final byte[] shared = new byte[32 << 10];
     private final byte[] arm7 = new byte[64 << 10];
+    private final CodePageInvalidator mainCodePages = new CodePageInvalidator(main.length);
+    private final CodePageInvalidator arm7CodePages = new CodePageInvalidator(arm7.length);
     private static final Button[] KEYS = {Button.A, Button.B, Button.SELECT, Button.START,
             Button.RIGHT, Button.LEFT, Button.UP, Button.DOWN, Button.R, Button.L};
     private final byte[] rom;
@@ -48,7 +51,7 @@ final class DsMemory {
     private int line, dot;
     private int timers, elapsed, deadline;
     private final Arm9Cache codeCache = new Arm9Cache(main, 8192);
-    private final Arm9Cache dataCache = new Arm9Cache(main, 4096);
+    private final Arm9Cache dataCache = new Arm9Cache(main, 4096, mainCodePages);
     private final byte[] attributes = new byte[4096];
     private boolean dma;
     private boolean keypadIrq0, keypadIrq1;
@@ -56,6 +59,8 @@ final class DsMemory {
 
     Arm9Cache codeCache() { return codeCache; }
     Arm9Cache dataCache() { return dataCache; }
+    CodePageInvalidator mainCodePages() { return mainCodePages; }
+    CodePageInvalidator arm7CodePages() { return arm7CodePages; }
 
     DsMemory(byte[] rom, Input input, DsFirmware files, int capacity) {
         eeprom = new Eeprom(capacity);
@@ -82,6 +87,8 @@ final class DsMemory {
         codeCache.clear();
         codeCache.stalls = dataCache.stalls = 0;
         dataCache.clear();
+        mainCodePages.invalidateAll();
+        arm7CodePages.invalidateAll();
         elapsed = 0;
         deadline = Integer.MAX_VALUE;
         cp[0] = 0x41059461;
@@ -170,8 +177,16 @@ final class DsMemory {
     void cpWrite(int key, int value) {
         if ((key >>> 8) == 7) {
             if (key == 0x704 || key == 0x782) halted[0] = true;
-            else if (key >>> 4 == 0x75) codeCache.maintain(key, value);
+            else if (key >>> 4 == 0x75) {
+                codeCache.maintain(key, value);
+                mainCodePages.invalidateAll();
+            }
             else if (key >>> 4 == 0x76 || key >>> 4 == 0x7a || key >>> 4 == 0x7e) dataCache.maintain(key, value);
+            else if (key >>> 4 == 0x77) {
+                codeCache.maintain(key, value);
+                dataCache.maintain(key, value);
+                mainCodePages.invalidateAll();
+            }
             return;
         }
         if (key < 0x100) return;
@@ -333,7 +348,7 @@ final class DsMemory {
             return (gx >>> ((address & 3) * 8)) & (-1 >>> (32 - size * 8));
         }
         if (dma && region < 2) return 0;
-        if (region == 8 || region == 9) return -1 >>> (32 - 8 * size);
+        if (region == 8 || region == 9 || region == 10) return -1 >>> (32 - 8 * size);
         if (core == 1 && DsWireless.contains(address, size)) return wireless.read(address, size);
         if (address == 0x04000130 && size == 4) return keypad() | (get(io[core], 0x132, 2) << 16);
         if (address >= 0x04000130 && address <= 0x04000132 - size) {
@@ -382,7 +397,8 @@ final class DsMemory {
         if (bytes == shared) return get(bytes, sharedOffset(core, address), size);
         if (bytes != null) return get(bytes, address & (bytes.length - 1), size);
         if (address >= 0x04000000 && address <= 0x04000000 + io[core].length - size) return get(io[core], address - 0x04000000, size);
-        throw unmapped(address);
+        // Real DS hardware has no data-abort trap for unused bus regions: unmapped reads return 0.
+        return 0;
     }
 
     void write(int core, int address, int size, int value) {
@@ -398,7 +414,9 @@ final class DsMemory {
                     if (dataCache.write(address, size, value, (flags & 4) != 0)) return;
                 }
             }
-            put(main, address & 0x3fffff, size, value);
+            int off = address & 0x3fffff;
+            put(main, off, size, value);
+            mainCodePages.onWrite(off);
             return;
         }
         if (dma && region < 2) return;
@@ -414,7 +432,9 @@ final class DsMemory {
                 return;
             }
             if (bytes != null) {
-                put(bytes, address & (bytes.length - 1), size, value);
+                int off = address & (bytes.length - 1);
+                put(bytes, off, size, value);
+                if (bytes == arm7) arm7CodePages.onWrite(off);
                 return;
             }
         }
@@ -466,10 +486,16 @@ final class DsMemory {
             writeIo(core, address - 0x04000000, size, value);
             return;
         }
+        if (region == 8 || region == 9 || region == 10) return;
         byte[] bytes = ram(core, address);
         if (bytes == shared) put(bytes, sharedOffset(core, address), size, value);
-        else if (bytes != null) put(bytes, address & (bytes.length - 1), size, value);
-        else throw unmapped(address);
+        else if (bytes != null) {
+            int off = address & (bytes.length - 1);
+            put(bytes, off, size, value);
+            if (bytes == main) mainCodePages.onWrite(off);
+            else if (bytes == arm7) arm7CodePages.onWrite(off);
+        }
+        // Unmapped DS bus writes are silently ignored on real hardware (GBATEK DS Memory Map).
     }
 
     private static boolean isVideoMemory(int address) {
@@ -541,6 +567,14 @@ final class DsMemory {
             scheduleTimers();
             return;
         }
+        int prevDmaControl = 0;
+        int dmaChannel = -1;
+        int dmaBase = 0;
+        if (offset >= 0xb0 && offset < 0xe0) {
+            dmaChannel = (offset - 0xb0) / 12;
+            dmaBase = 0xb0 + dmaChannel * 12;
+            prevDmaControl = get(registers, dmaBase + 8, 4);
+        }
         put(registers, offset, size, value);
         if (offset <= 0x133 && offset + size > 0x132) {
             boolean enabled = (registers[0x133] & 64) != 0;
@@ -559,14 +593,13 @@ final class DsMemory {
         if (offset >= 0x210 && offset < 0x214) updateIrq(core);
         if (core == 0 && offset <= 0x247 && offset + size > 0x247) wramControl = registers[0x247] & 3;
         if (offset >= 0x204 && offset < 0x206 && core == 0) io[1][0x205] = registers[0x205];
-        if (offset >= 0xb0 && offset < 0xe0) {
-            int channel = (offset - 0xb0) / 12;
-            int base = 0xb0 + channel * 12;
-            if (offset + size == base + 12) {
-                transferDma(core, channel, base, 0);
-                if (core == 0) transferDma(0, channel, base, 7);
-                if (cardRemaining[core] > 0) drainCardDma(core);
-            }
+        // Hardware DMA only starts on a 0 -> 1 rising edge of Enable (bit 31). NitroSDK MI_StopDma
+        // clears start-mode bits while Enable is still 1 before clearing Enable; re-triggering on 1 -> 1
+        // fires a spurious immediate DMA (corrupting memory right past Card DMA buffers).
+        if (dmaChannel >= 0 && offset + size == dmaBase + 12 && prevDmaControl >= 0) {
+            transferDma(core, dmaChannel, dmaBase, 0);
+            if (core == 0) transferDma(0, dmaChannel, dmaBase, 7);
+            if (cardRemaining[core] > 0) drainCardDma(core);
         }
         if (offset >= 0x1a4 && offset + size == 0x1a8) startCard(core);
     }
@@ -952,6 +985,8 @@ final class DsMemory {
         keypadIrq0 = in.readBoolean();
         keypadIrq1 = in.readBoolean();
         syncEvent = false;
+        mainCodePages.invalidateAll();
+        arm7CodePages.invalidateAll();
         mapCacheRegions();
         dataBase = cp[0x910] & ~4095;
         dataSize = (cp[0x100] & 0x10000) == 0 ? 0 : tcmSize(cp[0x910]);

@@ -3,6 +3,7 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/n64/RspInstructionCacheTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/nds/DsHardwareTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/AudioTestCartridges.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/BenchmarkAndAccuracyTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/ConsoleAudioTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/ControlSettingsTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/DesktopFeaturesTest.java
@@ -11,6 +12,11 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/ExperimentalCpuTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/GraphicsQualityTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/LocalMultiplayerTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/Marco2ArchitectureTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/Marco3CpuJitTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/Marco4OpenGlTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/Marco5AudioTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/Marco6GoalsTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NetplayTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NextGenAudioTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/example/touemu/ui/NextGenCpuMemoryTest.java

@@ -2,6 +2,7 @@ package org.example.touemu.gamecube;
 
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.EventScheduler;
 import org.example.touemu.core.ExperimentalAudio;
 import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.Input;
@@ -23,6 +24,15 @@ public final class GameCubeConsole extends ExperimentalConsole {
     private static final int STATE_MAGIC = 0x5447_4353; // "TGCS"
     private static final int STATE_VERSION = 1;
     private static final int INSTRUCTIONS_PER_FRAME = 500_000;
+    private static final int EVENT_VI_AUDIO_SLICE = 0;
+    private static final int FRAME_SLICES = 15;
+
+    private final EventScheduler scheduler = new EventScheduler(8);
+    private final EventScheduler.Handler eventHandler = this::onScheduledEvent;
+    private long schedulerCycle;
+    private int currentSliceIndex;
+    private int currentTotalHalfLines;
+    private int currentSliceCycles;
 
     private final GameCubeFirmware firmware;
     private final GameCubeDisc disc;
@@ -36,6 +46,9 @@ public final class GameCubeConsole extends ExperimentalConsole {
     private final int[] framebuffer = new int[WIDTH * HEIGHT];
     private GameCubeDvd.DolLoadResult loadResult = new GameCubeDvd.DolLoadResult(false, 0, 0, "");
     private int frameCounter;
+    private boolean componentTiming;
+    private long audioAdvanceNanos;
+    private long videoPresentNanos;
 
     public GameCubeConsole(RomImage rom, Path firmwareDirectory) throws IOException {
         super(rom, ConsoleType.GAMECUBE, WIDTH, HEIGHT);
@@ -63,6 +76,18 @@ public final class GameCubeConsole extends ExperimentalConsole {
     public GameCubeMemoryCard memoryCard() { return memoryCard; }
     public GameCubeDvd.DolLoadResult loadResult() { return loadResult; }
     public GameCubeController port(int portOneBased) { return memory.controller(portOneBased); }
+
+    public void setGraphicsQuality(int internalScale, boolean textureFiltering, boolean antiAliasing) {
+        FlipperGlBackend gl = gpu.glBackend();
+        if (gl != null) {
+            gl.setQuality(internalScale, textureFiltering, antiAliasing);
+        }
+    }
+
+    @Override
+    public void close() {
+        gpu.attachGlBackend(null);
+    }
 
     @Override public Input input() { return memory.controller(1); }
     @Override public Input secondInput() { return memory.controller(2); }
@@ -110,6 +135,8 @@ public final class GameCubeConsole extends ExperimentalConsole {
     @Override
     public void reset() {
         frameCounter = 0;
+        scheduler.clear();
+        schedulerCycle = 0;
         audio.resetAudio();
         memory.reset();
         gpu.reset();
@@ -128,26 +155,83 @@ public final class GameCubeConsole extends ExperimentalConsole {
         return cpu.step();
     }
 
+    public void setComponentTiming(boolean enabled) {
+        componentTiming = enabled;
+        audioAdvanceNanos = 0;
+        videoPresentNanos = 0;
+        gpu.setTimingEnabled(enabled);
+    }
+
+    public long takeAudioAdvanceNanos() {
+        long nanos = audioAdvanceNanos;
+        audioAdvanceNanos = 0;
+        return nanos;
+    }
+
+    public long takeVideoRenderNanos() {
+        long nanos = videoPresentNanos + gpu.takeRenderNanos();
+        videoPresentNanos = 0;
+        return nanos;
+    }
+
+    public long cpuStateHash() {
+        return cpu.stateHash();
+    }
+
+    private void onScheduledEvent(int eventId, long ts) {
+        if (eventId == EVENT_VI_AUDIO_SLICE) {
+            memory.advanceViLine((currentSliceIndex * currentTotalHalfLines) / FRAME_SLICES, currentTotalHalfLines);
+            if (currentSliceIndex + 1 < FRAME_SLICES) {
+                scheduler.schedule(EVENT_VI_AUDIO_SLICE, ts + currentSliceCycles);
+            }
+        }
+    }
+
     @Override
     public void runFrame() {
         frameCounter++;
         memory.pollControllers();
         int totalHalfLines = disc.region() == GameCubeFirmware.Region.EUR ? 625 : 525;
         if (!cpu.isHalted()) {
-            int slices = 15;
-            int perSlice = INSTRUCTIONS_PER_FRAME / slices;
-            for (int s = 0; s < slices && !cpu.isHalted(); s++) {
-                memory.advanceViLine((s * totalHalfLines) / slices, totalHalfLines);
+            int perSlice = INSTRUCTIONS_PER_FRAME / FRAME_SLICES;
+            currentTotalHalfLines = totalHalfLines;
+            currentSliceCycles = perSlice;
+            scheduler.clear();
+            long frameStartCycle = schedulerCycle;
+            scheduler.schedule(EVENT_VI_AUDIO_SLICE, frameStartCycle);
+            for (int s = 0; s < FRAME_SLICES && !cpu.isHalted(); s++) {
+                currentSliceIndex = s;
+                schedulerCycle = frameStartCycle + (long) s * perSlice;
+                scheduler.dispatchDue(schedulerCycle, eventHandler);
                 cpu.runSlice(perSlice);
-                audio.tickSlice(frameRate(), slices);
+                if (componentTiming) {
+                    long ta = System.nanoTime();
+                    audio.tickSlice(frameRate(), FRAME_SLICES);
+                    audioAdvanceNanos += System.nanoTime() - ta;
+                } else {
+                    audio.tickSlice(frameRate(), FRAME_SLICES);
+                }
             }
+            schedulerCycle = frameStartCycle + (long) FRAME_SLICES * perSlice;
         } else {
             memory.advanceViLine(0, totalHalfLines);
-            audio.tickFrame(frameRate());
+            if (componentTiming) {
+                long ta = System.nanoTime();
+                audio.tickFrame(frameRate());
+                audioAdvanceNanos += System.nanoTime() - ta;
+            } else {
+                audio.tickFrame(frameRate());
+            }
         }
         int xfb = memory.xfbPhysicalAddress();
         if (xfb != 0) {
-            presentXfbYuy2(xfb);
+            if (componentTiming) {
+                long tv = System.nanoTime();
+                presentXfbYuy2(xfb);
+                videoPresentNanos += System.nanoTime() - tv;
+            } else {
+                presentXfbYuy2(xfb);
+            }
         } else if (frameCounter == 1) {
             renderDiagnosticScreen();
         }

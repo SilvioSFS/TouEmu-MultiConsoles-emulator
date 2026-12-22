@@ -1,0 +1,586 @@
+package org.example.touemu.gamecube;
+
+import org.example.touemu.core.CodePageInvalidator;
+import org.example.touemu.core.JvmBytecodeEmitter;
+
+import java.lang.invoke.MethodHandles;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.example.touemu.core.JvmBytecodeEmitter.*;
+
+/**
+ * Clean-room basic-block cache and JVM bytecode dynamic recompiler (JIT) for the
+ * Nintendo GameCube PowerPC Gekko CPU.
+ *
+ * <p>Architecture (inspired by public Dolphin / PowerPC 750CXe JIT principles, written from scratch):
+ * <ul>
+ *   <li><b>Tier 1 (Cached Basic Blocks):</b> decodes MEM1 straight-line sequences up to 32
+ *       instructions into a direct-mapped cache indexed by physical PC, avoiding repeated
+ *       instruction fetches and amortizing TimeBase/Decrementer updates. Works on Desktop and Android.</li>
+ *   <li><b>Tier 2 (JVM Bytecode JIT):</b> once a block crosses {@link #COMPILE_THRESHOLD} hits on
+ *       Desktop JDK 17+, compiles hot integer ALU, compare, rotate, load/store, and branch ops into
+ *       a hidden JVM class via {@link JvmBytecodeEmitter} so HotSpot C2 lowers them to native code.
+ *       Rare/FPU/Paired-Single instructions call back into {@link GekkoCpu#execDecoded(int, int)}.</li>
+ *   <li><b>Self-Modifying Code (SMC):</b> every block is stamped with {@link CodePageInvalidator}
+ *       page versions; MEM1 CPU stores and DVD/EXI/DSP DMA writes immediately invalidate affected
+ *       pages (including mid-block stores).</li>
+ * </ul>
+ */
+final class GekkoJit {
+    static final int CACHE_SIZE = 16384;
+    static final int CACHE_MASK = CACHE_SIZE - 1;
+    static final int MAX_BLOCK_INSNS = 32;
+    static final int COMPILE_THRESHOLD = 256;
+    private static final int MAX_COMPILED_CLASSES = 128;
+    private static final int MIN_JIT_BLOCK_INSNS = 3;
+
+    private static final String CPU_CLASS = "org/example/touemu/gamecube/GekkoCpu";
+    private static final String MEM_CLASS = "org/example/touemu/gamecube/GameCubeMemory";
+    private static final String IFACE_CLASS = "org/example/touemu/gamecube/GekkoJit$Block";
+    private static final String METHOD_DESC = "(L" + CPU_CLASS + ";[IL" + MEM_CLASS + ";)I";
+    private static final AtomicInteger CLASS_SEQ = new AtomicInteger();
+
+    @FunctionalInterface
+    interface Block {
+        int run(GekkoCpu cpu, int[] gpr, GameCubeMemory mem);
+    }
+
+    static final class CachedBlock {
+        final int startPc;
+        final int length;
+        final int[] insns;
+        final int startPage;
+        final int endPage;
+        final int startVer;
+        final int endVer;
+        final int globalVer;
+        final boolean endsWithBranch;
+        int hits;
+        Block compiled;
+        boolean compileAttempted;
+
+        CachedBlock(int startPc, int length, int[] insns, int startPage, int endPage,
+                    int startVer, int endVer, int globalVer, boolean endsWithBranch) {
+            this.startPc = startPc;
+            this.length = length;
+            this.insns = insns;
+            this.startPage = startPage;
+            this.endPage = endPage;
+            this.startVer = startVer;
+            this.endVer = endVer;
+            this.globalVer = globalVer;
+            this.endsWithBranch = endsWithBranch;
+        }
+    }
+
+    private final CachedBlock[] cache = new CachedBlock[CACHE_SIZE];
+    private final int[] decodeBuf = new int[MAX_BLOCK_INSNS];
+    private final GameCubeMemory mem;
+    private final CodePageInvalidator codePages;
+    private boolean jitEnabled = JvmBytecodeEmitter.isJitSupported();
+    private int compiledCount;
+    private long jitExecutions;
+    private long cachedInterpExecutions;
+
+    GekkoJit(GameCubeMemory mem) {
+        this.mem = mem;
+        this.codePages = mem.codePages();
+    }
+
+    boolean isJitEnabled() { return jitEnabled; }
+    void setJitEnabled(boolean enabled) { this.jitEnabled = enabled && JvmBytecodeEmitter.isJitSupported(); }
+    int compiledBlockCount() { return compiledCount; }
+    long jitExecutions() { return jitExecutions; }
+    long cachedInterpExecutions() { return cachedInterpExecutions; }
+
+    void clear() {
+        java.util.Arrays.fill(cache, null);
+        compiledCount = 0;
+    }
+
+    /** Looks up or builds a valid cached basic block at {@code startPc}, or returns null if outside MEM1. */
+    CachedBlock lookupOrDecode(int startPc) {
+        int phys = toMem1Offset(startPc);
+        if (phys < 0 || phys + 4 > GameCubeMemory.MEM1_SIZE) return null;
+        int slot = (phys >>> 2) & CACHE_MASK;
+        CachedBlock entry = cache[slot];
+        if (entry != null && entry.startPc == startPc
+                && codePages.isValid(entry.startPage, entry.endPage, entry.startVer, entry.endVer, entry.globalVer)) {
+            return entry;
+        }
+        entry = decodeBlock(startPc, phys);
+        cache[slot] = entry;
+        return entry;
+    }
+
+    int executeBlock(CachedBlock block, GekkoCpu cpu, int[] gpr) {
+        block.hits++;
+        if (block.compiled != null && jitEnabled) {
+            jitExecutions++;
+            return block.compiled.run(cpu, gpr, mem);
+        }
+        if (jitEnabled && !block.compileAttempted && block.hits >= COMPILE_THRESHOLD
+                && block.length >= MIN_JIT_BLOCK_INSNS
+                && compiledCount < MAX_COMPILED_CLASSES) {
+            block.compileAttempted = true;
+            Block fn = compile(block);
+            if (fn != null) {
+                block.compiled = fn;
+                compiledCount++;
+                jitExecutions++;
+                return fn.run(cpu, gpr, mem);
+            }
+        }
+        // Tier 1 cached basic-block interpreter (also used on Android ART)
+        cachedInterpExecutions++;
+        int startPc = block.startPc;
+        int len = block.length;
+        int[] insns = block.insns;
+        int curPc = startPc;
+        for (int i = 0; i < len; i++) {
+            int insn = insns[i];
+            cpu.setPc(curPc + 4);
+            cpu.execDecoded(insn, curPc);
+            if (i + 1 < len && !cpu.isBlockValid(block.startPage, block.endPage,
+                    block.startVer, block.endVer, block.globalVer)) {
+                cpu.accountBlockCycles(i + 1);
+                return i + 1;
+            }
+            curPc += 4;
+        }
+        cpu.accountBlockCycles(len);
+        return len;
+    }
+
+    private CachedBlock decodeBlock(int startPc, int physStart) {
+        int[] buf = decodeBuf;
+        int len = 0;
+        boolean endsWithBranch = false;
+        int phys = physStart;
+        while (len < MAX_BLOCK_INSNS && phys + 4 <= GameCubeMemory.MEM1_SIZE) {
+            int insn = mem.read32(startPc + (len << 2));
+            buf[len++] = insn;
+            int op = insn >>> 26;
+            if (isBlockTerminator(op, insn)) {
+                endsWithBranch = (op == 16 || op == 18 || op == 19);
+                break;
+            }
+            phys += 4;
+        }
+        if (len < 2) return null;
+        int startPage = physStart >>> CodePageInvalidator.DEFAULT_PAGE_SHIFT;
+        int endPage = (physStart + ((len - 1) << 2)) >>> CodePageInvalidator.DEFAULT_PAGE_SHIFT;
+        int globalVer = codePages.globalVersion();
+        int startVer = codePages.markCodePage(startPage);
+        int endVer = endPage == startPage ? startVer : codePages.markCodePage(endPage);
+        int[] trimmed = java.util.Arrays.copyOf(buf, len);
+        return new CachedBlock(startPc, len, trimmed, startPage, endPage, startVer, endVer, globalVer, endsWithBranch);
+    }
+
+    private static boolean isBlockTerminator(int op, int insn) {
+        if (op == 16 || op == 17 || op == 18 || op == 19) return true; // bc, sc, b, bclr/rfi/bcctr
+        if (op == 31) {
+            int xo = (insn >>> 1) & 1023;
+            // mtmsr (146), mtspr (467 - may modify DEC/LR/CTR), stwcx. (150)
+            return xo == 146 || xo == 467 || xo == 150;
+        }
+        return false;
+    }
+
+    private static boolean mayWriteMemory(int op, int insn) {
+        if (op >= 36 && op <= 39) return true; // stw, stwu, stb, stbu
+        if (op == 44 || op == 45 || op == 47) return true; // sth, sthu, stmw
+        if (op >= 52 && op <= 55) return true; // stfs, stfsu, stfd, stfdu
+        if (op == 60 || op == 61) return true; // psq_st, psq_stu
+        if (op == 31) {
+            int xo = (insn >>> 1) & 1023;
+            return xo == 150 || xo == 151 || xo == 183 || xo == 215 || xo == 247
+                    || xo == 407 || xo == 439 || xo == 662 || xo == 663 || xo == 727
+                    || xo == 918 || xo == 1014; // stw*/stb*/sth*/stf*/dcbz
+        }
+        return false;
+    }
+
+    private static int toMem1Offset(int addr) {
+        int top = addr & 0xFE00_0000;
+        if (top == 0x8000_0000 || top == 0xC000_0000 || top == 0x0000_0000) {
+            int off = addr & GameCubeMemory.MEM1_MASK;
+            return off < GameCubeMemory.MEM1_SIZE ? off : -1;
+        }
+        return -1;
+    }
+
+    // ---- Tier 2: JVM Bytecode Compilation ----
+
+    private Block compile(CachedBlock block) {
+        try {
+            String className = "org/example/touemu/gamecube/GekkoBlk" + CLASS_SEQ.incrementAndGet();
+            JvmBytecodeEmitter e = new JvmBytecodeEmitter(className, IFACE_CLASS, "run", METHOD_DESC);
+            e.setMaxStack(12);
+            e.setMaxLocals(6);
+            e.setFrameLocals(
+                    new int[]{ITEM_OBJECT, ITEM_OBJECT, ITEM_OBJECT, ITEM_OBJECT, ITEM_INTEGER, ITEM_INTEGER},
+                    new String[]{className, CPU_CLASS, "[I", MEM_CLASS, null, null}
+            );
+            // Initialize scratch locals 4 and 5 so StackMapTable frames are uniform at every label
+            e.iconst(0); e.istore(4);
+            e.iconst(0); e.istore(5);
+
+            int len = block.length;
+            int startPc = block.startPc;
+            for (int i = 0; i < len; i++) {
+                int insn = block.insns[i];
+                int curPc = startPc + (i << 2);
+                boolean isLast = (i == len - 1);
+
+                if (isLast && (insn >>> 26) == 18) {
+                    // b / bl / ba / bla
+                    int li = ((insn & 0x03FF_FFFC) << 6) >> 6;
+                    int target = (insn & 2) != 0 ? li : (curPc + li);
+                    if ((insn & 1) != 0) {
+                        e.aload(1);
+                        e.iconst(curPc + 4);
+                        e.invokeVirtual(CPU_CLASS, "setLr", "(I)V");
+                    }
+                    e.aload(1);
+                    e.iconst(target);
+                    e.iconst(len);
+                    e.invokeVirtual(CPU_CLASS, "finishBlock", "(II)V");
+                    e.iconst(len);
+                    e.op(OP_IRETURN);
+                    return JvmBytecodeEmitter.defineAndInstantiate(MethodHandles.lookup(), e.toClassBytes(), Block.class);
+                }
+
+                if (!emitInstruction(e, insn, curPc)) {
+                    // Fallback to decoded interpreter helper for FPU / Paired Singles / rare ops
+                    e.aload(1);
+                    e.iconst(curPc + 4);
+                    e.invokeVirtual(CPU_CLASS, "setPc", "(I)V");
+                    e.aload(1);
+                    e.iconst(insn);
+                    e.iconst(curPc);
+                    e.invokeVirtual(CPU_CLASS, "execDecoded", "(II)V");
+                    if (isLast) {
+                        e.aload(1);
+                        e.iconst(len);
+                        e.invokeVirtual(CPU_CLASS, "accountBlockCycles", "(I)V");
+                        e.iconst(len);
+                        e.op(OP_IRETURN);
+                        return JvmBytecodeEmitter.defineAndInstantiate(MethodHandles.lookup(), e.toClassBytes(), Block.class);
+                    }
+                }
+
+                // Mid-block SMC guard after any memory-writing instruction
+                if (!isLast && mayWriteMemory(insn >>> 26, insn)) {
+                    Label cont = e.newLabel();
+                    e.aload(1);
+                    e.iconst(block.startPage);
+                    e.iconst(block.endPage);
+                    e.iconst(block.startVer);
+                    e.iconst(block.endVer);
+                    e.iconst(block.globalVer);
+                    e.invokeVirtual(CPU_CLASS, "isBlockValid", "(IIIII)Z");
+                    e.branch(OP_IFNE, cont);
+                    e.aload(1);
+                    e.iconst(curPc + 4);
+                    e.iconst(i + 1);
+                    e.invokeVirtual(CPU_CLASS, "finishBlock", "(II)V");
+                    e.iconst(i + 1);
+                    e.op(OP_IRETURN);
+                    e.bindLabel(cont);
+                }
+            }
+
+            // Straight-line block exit
+            e.aload(1);
+            e.iconst(startPc + (len << 2));
+            e.iconst(len);
+            e.invokeVirtual(CPU_CLASS, "finishBlock", "(II)V");
+            e.iconst(len);
+            e.op(OP_IRETURN);
+            return JvmBytecodeEmitter.defineAndInstantiate(MethodHandles.lookup(), e.toClassBytes(), Block.class);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static boolean emitInstruction(JvmBytecodeEmitter e, int insn, int curPc) {
+        int op = insn >>> 26;
+        int rD = (insn >>> 21) & 31;
+        int rA = (insn >>> 16) & 31;
+        int rB = (insn >>> 11) & 31;
+        int simm = (short) insn;
+        int uimm = insn & 0xFFFF;
+        switch (op) {
+            case 7 -> { // mulli
+                e.aload(2); e.iconst(rD);
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                e.iconst(simm); e.op(OP_IMUL);
+                e.op(OP_IASTORE);
+                return true;
+            }
+            case 10 -> { // cmpli
+                e.aload(1);
+                e.iconst((insn >>> 23) & 7);
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                e.iconst(uimm);
+                e.invokeVirtual(CPU_CLASS, "cmpUnsigned", "(III)V");
+                return true;
+            }
+            case 11 -> { // cmpi
+                e.aload(1);
+                e.iconst((insn >>> 23) & 7);
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                e.iconst(simm);
+                e.invokeVirtual(CPU_CLASS, "cmpSigned", "(III)V");
+                return true;
+            }
+            case 14 -> { // addi / li
+                e.aload(2); e.iconst(rD);
+                if (rA == 0) {
+                    e.iconst(simm);
+                } else {
+                    e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                    if (simm != 0) { e.iconst(simm); e.op(OP_IADD); }
+                }
+                e.op(OP_IASTORE);
+                return true;
+            }
+            case 15 -> { // addis / lis
+                int val = simm << 16;
+                e.aload(2); e.iconst(rD);
+                if (rA == 0) {
+                    e.iconst(val);
+                } else {
+                    e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                    if (val != 0) { e.iconst(val); e.op(OP_IADD); }
+                }
+                e.op(OP_IASTORE);
+                return true;
+            }
+            case 21 -> { // rlwinm
+                int sh = (insn >>> 11) & 31;
+                int mb = (insn >>> 6) & 31;
+                int me = (insn >>> 1) & 31;
+                int mask = GekkoCpu.ppcMask(mb, me);
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                if (sh != 0) {
+                    e.iconst(sh);
+                    e.invokeStatic("java/lang/Integer", "rotateLeft", "(II)I");
+                }
+                if (mask != -1) { e.iconst(mask); e.op(OP_IAND); }
+                e.istore(4);
+                e.aload(2); e.iconst(rA); e.iload(4); e.op(OP_IASTORE);
+                if ((insn & 1) != 0) {
+                    e.aload(1); e.iload(4); e.invokeVirtual(CPU_CLASS, "setCr0", "(I)V");
+                }
+                return true;
+            }
+            case 24, 25, 26, 27 -> { // ori, oris, xori, xoris
+                int imm = (op == 25 || op == 27) ? (uimm << 16) : uimm;
+                if (imm == 0 && rA == rD) return true; // PowerPC nop (ori r0, r0, 0)
+                e.aload(2); e.iconst(rA);
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                if (imm != 0) {
+                    e.iconst(imm);
+                    e.op((op == 24 || op == 25) ? OP_IOR : OP_IXOR);
+                }
+                e.op(OP_IASTORE);
+                return true;
+            }
+            case 28, 29 -> { // andi., andis.
+                int imm = op == 29 ? (uimm << 16) : uimm;
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                e.iconst(imm); e.op(OP_IAND);
+                e.istore(4);
+                e.aload(2); e.iconst(rA); e.iload(4); e.op(OP_IASTORE);
+                e.aload(1); e.iload(4); e.invokeVirtual(CPU_CLASS, "setCr0", "(I)V");
+                return true;
+            }
+            case 32, 34, 40, 42 -> { // lwz, lbz, lhz, lha
+                emitEaImm(e, rA, simm);
+                e.istore(4);
+                e.aload(2); e.iconst(rD);
+                e.aload(3); e.iload(4);
+                String m = op == 32 ? "read32" : op == 34 ? "read8" : "read16";
+                e.invokeVirtual(MEM_CLASS, m, "(I)I");
+                if (op == 42) e.op(OP_I2S);
+                e.op(OP_IASTORE);
+                return true;
+            }
+            case 33, 35, 41, 43 -> { // lwzu, lbzu, lhzu, lhau
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                if (simm != 0) { e.iconst(simm); e.op(OP_IADD); }
+                e.istore(4);
+                e.aload(2); e.iconst(rD);
+                e.aload(3); e.iload(4);
+                String m = op == 33 ? "read32" : op == 35 ? "read8" : "read16";
+                e.invokeVirtual(MEM_CLASS, m, "(I)I");
+                if (op == 43) e.op(OP_I2S);
+                e.op(OP_IASTORE);
+                e.aload(2); e.iconst(rA); e.iload(4); e.op(OP_IASTORE);
+                return true;
+            }
+            case 36, 38, 44 -> { // stw, stb, sth
+                emitEaImm(e, rA, simm);
+                e.istore(4);
+                e.aload(3); e.iload(4);
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                String m = op == 36 ? "write32" : op == 38 ? "write8" : "write16";
+                e.invokeVirtual(MEM_CLASS, m, "(II)V");
+                return true;
+            }
+            case 37, 39, 45 -> { // stwu, stbu, sthu
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                if (simm != 0) { e.iconst(simm); e.op(OP_IADD); }
+                e.istore(4);
+                e.aload(3); e.iload(4);
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                String m = op == 37 ? "write32" : op == 39 ? "write8" : "write16";
+                e.invokeVirtual(MEM_CLASS, m, "(II)V");
+                e.aload(2); e.iconst(rA); e.iload(4); e.op(OP_IASTORE);
+                return true;
+            }
+            case 31 -> {
+                return emitOp31(e, insn, rD, rA, rB);
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    private static boolean emitOp31(JvmBytecodeEmitter e, int insn, int rD, int rA, int rB) {
+        int xo = (insn >>> 1) & 1023;
+        boolean rc = (insn & 1) != 0;
+        switch (xo) {
+            case 0 -> { // cmp
+                e.aload(1); e.iconst((insn >>> 23) & 7);
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                e.invokeVirtual(CPU_CLASS, "cmpSigned", "(III)V");
+                return true;
+            }
+            case 32 -> { // cmpl
+                e.aload(1); e.iconst((insn >>> 23) & 7);
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                e.invokeVirtual(CPU_CLASS, "cmpUnsigned", "(III)V");
+                return true;
+            }
+            case 266, 778 -> { // add
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                e.op(OP_IADD);
+                return storeAndCr0(e, rD, rc);
+            }
+            case 40, 552 -> { // subf (rB - rA)
+                e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                e.op(OP_ISUB);
+                return storeAndCr0(e, rD, rc);
+            }
+            case 235, 747 -> { // mullw
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                e.op(OP_IMUL);
+                return storeAndCr0(e, rD, rc);
+            }
+            case 104, 616 -> { // neg
+                e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+                e.op(OP_INEG);
+                return storeAndCr0(e, rD, rc);
+            }
+            case 28 -> { // and
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                e.op(OP_IAND);
+                return storeAndCr0(e, rA, rc);
+            }
+            case 444 -> { // or / mr
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                if (rD != rB) {
+                    e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                    e.op(OP_IOR);
+                }
+                return storeAndCr0(e, rA, rc);
+            }
+            case 316 -> { // xor
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                e.op(OP_IXOR);
+                return storeAndCr0(e, rA, rc);
+            }
+            case 124 -> { // nor
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                e.op(OP_IOR); e.iconst(-1); e.op(OP_IXOR);
+                return storeAndCr0(e, rA, rc);
+            }
+            case 60 -> { // andc
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+                e.iconst(-1); e.op(OP_IXOR); e.op(OP_IAND);
+                return storeAndCr0(e, rA, rc);
+            }
+            case 954 -> { // extsb
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                e.op(OP_I2B);
+                return storeAndCr0(e, rA, rc);
+            }
+            case 922 -> { // extsh
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                e.op(OP_I2S);
+                return storeAndCr0(e, rA, rc);
+            }
+            case 23 -> { // lwzx
+                emitEaIdx(e, rA, rB);
+                e.istore(4);
+                e.aload(2); e.iconst(rD);
+                e.aload(3); e.iload(4);
+                e.invokeVirtual(MEM_CLASS, "read32", "(I)I");
+                e.op(OP_IASTORE);
+                return true;
+            }
+            case 151 -> { // stwx
+                emitEaIdx(e, rA, rB);
+                e.istore(4);
+                e.aload(3); e.iload(4);
+                e.aload(2); e.iconst(rD); e.op(OP_IALOAD);
+                e.invokeVirtual(MEM_CLASS, "write32", "(II)V");
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    private static boolean storeAndCr0(JvmBytecodeEmitter e, int dstReg, boolean rc) {
+        e.istore(4);
+        e.aload(2); e.iconst(dstReg); e.iload(4); e.op(OP_IASTORE);
+        if (rc) {
+            e.aload(1); e.iload(4); e.invokeVirtual(CPU_CLASS, "setCr0", "(I)V");
+        }
+        return true;
+    }
+
+    private static void emitEaImm(JvmBytecodeEmitter e, int rA, int simm) {
+        if (rA == 0) {
+            e.iconst(simm);
+        } else {
+            e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+            if (simm != 0) { e.iconst(simm); e.op(OP_IADD); }
+        }
+    }
+
+    private static void emitEaIdx(JvmBytecodeEmitter e, int rA, int rB) {
+        if (rA == 0) {
+            e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+        } else {
+            e.aload(2); e.iconst(rA); e.op(OP_IALOAD);
+            e.aload(2); e.iconst(rB); e.op(OP_IALOAD);
+            e.op(OP_IADD);
+        }
+    }
+}

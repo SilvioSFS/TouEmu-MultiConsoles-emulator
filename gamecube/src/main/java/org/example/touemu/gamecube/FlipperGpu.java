@@ -52,11 +52,29 @@ public final class FlipperGpu {
     private int drawCallCount;
     private int trianglesDrawn;
     private int efbCopies;
+    private boolean timingEnabled;
+    private long renderNanos;
+    private FlipperGlBackend glBackend;
+    private boolean glEfbDirty;
 
     public FlipperGpu(GameCubeMemory mem) {
         this.mem = mem;
         reset();
     }
+
+    public void attachGlBackend(FlipperGlBackend backend) {
+        if (this.glBackend != null && this.glBackend != backend) {
+            try { this.glBackend.close(); } catch (Throwable ignored) { }
+        }
+        this.glBackend = backend;
+        this.glEfbDirty = false;
+        if (backend != null) {
+            backend.reset();
+        }
+    }
+
+    public FlipperGlBackend glBackend() { return glBackend; }
+    public boolean isGlActive() { return glBackend != null; }
 
     public void reset() {
         Arrays.fill(efbColor, 0xFF000000);
@@ -94,11 +112,24 @@ public final class FlipperGpu {
         drawCallCount = 0;
         trianglesDrawn = 0;
         efbCopies = 0;
+        glEfbDirty = false;
+        if (glBackend != null) {
+            glBackend.reset();
+        }
     }
 
     public int drawCallCount() { return drawCallCount; }
     public int trianglesDrawn() { return trianglesDrawn; }
     public int efbCopies() { return efbCopies; }
+    public void setTimingEnabled(boolean enabled) {
+        this.timingEnabled = enabled;
+        this.renderNanos = 0;
+    }
+    public long takeRenderNanos() {
+        long nanos = renderNanos;
+        renderNanos = 0;
+        return nanos;
+    }
     public int fifoPendingBytes() { return fifoWrite - fifoRead; }
     public int fifoPeekCmd() { return fifoRead < fifoWrite ? (fifo[fifoRead] & 0xFF) : -1; }
     public int vcdLo() { return vcdLo; }
@@ -146,10 +177,12 @@ public final class FlipperGpu {
     }
 
     private void processFifo() {
+        long t0 = timingEnabled ? System.nanoTime() : 0L;
         fifoRead = parseCommandBuffer(fifo, fifoRead, fifoWrite, 0);
         if (fifoRead == fifoWrite) {
             fifoRead = fifoWrite = 0;
         }
+        if (timingEnabled) renderNanos += System.nanoTime() - t0;
     }
 
     /** Parses GX FIFO / Display List commands cleanly without desynchronizing on 0x20..0x48 opcodes. */
@@ -470,6 +503,17 @@ public final class FlipperGpu {
             vv[i] = v;
         }
 
+        if (glBackend != null) {
+            glBackend.drawPrimitive(primType, n, vx, vy, vz, vcol, vu, vv, bpRegs, tevRegArgb, this);
+            glEfbDirty = true;
+            trianglesDrawn += switch (primType) {
+                case 0x80 -> (n / 4) * 2;
+                case 0x90 -> n / 3;
+                case 0x98, 0xA0 -> Math.max(0, n - 2);
+                default -> 0;
+            };
+            return;
+        }
         switch (primType) {
             case 0x80 -> { // GX_QUADS
                 for (int i = 0; i + 3 < n; i += 4) {
@@ -628,6 +672,55 @@ public final class FlipperGpu {
         return clamp ? clamp255(val) : (val & 0xFF);
     }
 
+    /** Decodes a complete Flipper tiled texture into linear ARGB8888 for OpenGL texture upload. */
+    public int decodeTextureToArgb(int map, int[] outArgb) {
+        int m = map & 3;
+        int img0 = bpRegs[0x88 + m];
+        int img3 = bpRegs[0x94 + m];
+        if (img3 == 0) return 0;
+        int w = (img0 & 0x3FF) + 1;
+        int h = ((img0 >>> 10) & 0x3FF) + 1;
+        int fmt = (img0 >>> 20) & 0xF;
+        int baseAddr = 0x8000_0000 | ((img3 & 0x00FF_FFFF) << 5);
+        int count = w * h;
+        if (outArgb.length < count) return 0;
+        for (int ty = 0; ty < h; ty++) {
+            int row = ty * w;
+            for (int tx = 0; tx < w; tx++) {
+                outArgb[row + tx] = sampleFlipperTexel(baseAddr, w, fmt, tx, ty);
+            }
+        }
+        return count;
+    }
+
+    /** Computes a fast content hash over a Flipper texture's backing MEM1 region for GPU cache invalidation. */
+    public int textureContentHash(int map) {
+        int m = map & 3;
+        int img0 = bpRegs[0x88 + m];
+        int img3 = bpRegs[0x94 + m];
+        if (img3 == 0) return 0;
+        int w = (img0 & 0x3FF) + 1;
+        int h = ((img0 >>> 10) & 0x3FF) + 1;
+        int fmt = (img0 >>> 20) & 0xF;
+        int phys = (img3 & 0x00FF_FFFF) << 5;
+        byte[] mem1 = mem.mem1Raw();
+        if (phys < 0 || phys >= mem1.length) return 0;
+        int bytesPerPxShift = switch (fmt) {
+            case 0x0, 0xE -> 1; // 4 bpp -> /2
+            case 0x1, 0x2 -> 0; // 8 bpp
+            case 0x6 -> -2;     // 32 bpp -> *4
+            default -> -1;      // 16 bpp -> *2
+        };
+        int byteLen = bytesPerPxShift > 0 ? ((w * h) >>> bytesPerPxShift) : ((w * h) << (-bytesPerPxShift));
+        int end = Math.min(mem1.length, phys + Math.max(32, byteLen));
+        int step = Math.max(1, (end - phys) / 64);
+        int hash = 0x811c9dc5 ^ img0 ^ img3;
+        for (int p = phys; p < end; p += step) {
+            hash = (hash ^ (mem1[p] & 0xFF)) * 0x01000193;
+        }
+        return hash;
+    }
+
     /** Samples Flipper tiled textures (TX0..TX3: BP 0x88..0x8B image0, 0x94..0x97 image3). */
     private int sampleFlipperTexture(int map, float u, float v) {
         int m = map & 3;
@@ -640,6 +733,10 @@ public final class FlipperGpu {
         int baseAddr = 0x8000_0000 | ((img3 & 0x00FF_FFFF) << 5);
         int tx = Math.floorMod((int) (u * w), w);
         int ty = Math.floorMod((int) (v * h), h);
+        return sampleFlipperTexel(baseAddr, w, fmt, tx, ty);
+    }
+
+    private int sampleFlipperTexel(int baseAddr, int w, int fmt, int tx, int ty) {
         return switch (fmt) {
             case 0x0 -> { // I4 (8×8 tiles, 32 B/tile, 4-bit intensity)
                 int tile = (ty / 8) * ((w + 7) / 8) + (tx / 8);
@@ -744,6 +841,10 @@ public final class FlipperGpu {
         int dstPhys = (bpRegs[0x4B] & 0x00FF_FFFF) << 5;
 
         if (copyToXfb && dstPhys > 0 && dstPhys < GameCubeMemory.MEM1_SIZE && sw > 1 && sh > 0) {
+            if (glBackend != null && glEfbDirty) {
+                glBackend.readEfbArgb(efbColor, EFB_WIDTH, EFB_HEIGHT);
+                glEfbDirty = false;
+            }
             int strideBytes = Math.max(sw * 2, (bpRegs[0x4D] & 0x3FF) * 32);
             byte[] mem1 = mem.mem1Raw();
             for (int y = 0; y < sh; y++) {
@@ -776,8 +877,13 @@ public final class FlipperGpu {
             int clearZ = bpRegs[0x51] & 0x00FF_FFFF;
             int clearArgb = (((clearAr >>> 8) & 0xFF) << 24) | ((clearAr & 0xFF) << 16)
                     | (((clearGb >>> 8) & 0xFF) << 8) | (clearGb & 0xFF);
-            Arrays.fill(efbColor, clearArgb);
-            Arrays.fill(efbDepth, clearZ);
+            if (glBackend != null) {
+                glBackend.clearEfb(clearArgb, clearZ);
+                glEfbDirty = true;
+            } else {
+                Arrays.fill(efbColor, clearArgb);
+                Arrays.fill(efbDepth, clearZ);
+            }
         }
     }
 

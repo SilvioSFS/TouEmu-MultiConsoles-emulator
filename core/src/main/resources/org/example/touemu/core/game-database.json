@@ -1,0 +1,81 @@
+[
+  {
+    "console": "NDS",
+    "gameId": "AMHE",
+    "titleContains": "Metroid Prime - Hunters",
+    "name": "Metroid Prime Hunters (USA)",
+    "dsSaveCapacity": 262144,
+    "recommendedFrameSkip": 0,
+    "notes": "Cartucho usa FLASH de 256 KiB; acessos ao Slot-2 (Rumble Pak) e endereços não mapeados são tratados pelo barramento DS."
+  },
+  {
+    "console": "NDS",
+    "gameId": "AMHP",
+    "name": "Metroid Prime Hunters (EUR)",
+    "dsSaveCapacity": 262144,
+    "recommendedFrameSkip": 0,
+    "notes": "Cartucho usa FLASH de 256 KiB."
+  },
+  {
+    "console": "NDS",
+    "gameId": "AMHJ",
+    "name": "Metroid Prime Hunters (JPN)",
+    "dsSaveCapacity": 262144,
+    "recommendedFrameSkip": 0,
+    "notes": "Cartucho usa FLASH de 256 KiB."
+  },
+  {
+    "console": "NDS",
+    "gameId": "A2DE",
+    "titleContains": "New Super Mario Bros",
+    "name": "New Super Mario Bros. (USA)",
+    "dsSaveCapacity": 65536,
+    "recommendedFrameSkip": 0,
+    "notes": "Cartucho usa EEPROM de 64 KiB."
+  },
+  {
+    "console": "N64",
+    "gameId": "CZLE",
+    "titleContains": "Ocarina of Time",
+    "name": "The Legend of Zelda: Ocarina of Time",
+    "n64SaveType": "SRAM",
+    "preferNativeResolution": true,
+    "notes": "Usa SRAM de 32 KiB; 320x240 recomendado no renderizador por software."
+  },
+  {
+    "console": "N64",
+    "gameId": "NZSE",
+    "titleContains": "Majora's Mask",
+    "name": "The Legend of Zelda: Majora's Mask",
+    "n64SaveType": "FLASHRAM",
+    "preferNativeResolution": true,
+    "notes": "Usa FlashRAM de 128 KiB."
+  },
+  {
+    "console": "N64",
+    "gameId": "NSME",
+    "titleContains": "Super Mario 64",
+    "name": "Super Mario 64",
+    "n64SaveType": "EEPROM_4K",
+    "preferNativeResolution": true,
+    "notes": "Usa EEPROM de 4 Kbit."
+  },
+  {
+    "console": "GAMECUBE",
+    "gameId": "GLME01",
+    "titleContains": "Luigi's Mansion",
+    "name": "Luigi's Mansion (USA)",
+    "recommendedFrameSkip": 1,
+    "preferNativeResolution": true,
+    "notes": "EFB->XFB 640x480; gargalo no rasterizador software FlipperGpu até o Marco 4 (OpenGL)."
+  },
+  {
+    "console": "N3DS",
+    "gameId": "CTR-P-EKJA",
+    "titleContains": "Pokemon X",
+    "name": "Pokemon X (USA)",
+    "recommendedFrameSkip": 0,
+    "preferNativeResolution": true,
+    "notes": "Carrega módulos CRO via ldr:ro; renderização PICA200 por software até o Marco 4 (OpenGL)."
+  }
+]

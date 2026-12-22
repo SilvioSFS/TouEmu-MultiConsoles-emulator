@@ -46,9 +46,21 @@ final class DsGeometry {
     private float s, t, rawS, rawT;
     private boolean swapPending;
     private boolean backCleared;
+    private int lastGlTexParam = -1;
+    private int lastGlPalParam = -1;
+    private long lastGlTexHash;
     private boolean textureFiltering;
+    private DsGlBackend glBackend;
+    private final DsGlBackend.TextureDecoder glTexDecoder = this::decodeTextureToArgb;
 
     void setTextureFiltering(boolean enabled) { textureFiltering = enabled; }
+    void attachGlBackend(DsGlBackend backend) {
+        if (this.glBackend != null && this.glBackend != backend) {
+            this.glBackend.close();
+        }
+        this.glBackend = backend;
+    }
+    DsGlBackend glBackend() { return glBackend; }
 
     DsGeometry(DsVideo video) { this.video = video; }
 
@@ -80,9 +92,13 @@ final class DsGeometry {
         primitive = -1;
         swapPending = false;
         backCleared = false;
+        lastGlTexParam = -1;
+        lastGlPalParam = -1;
+        lastGlTexHash = 0L;
         viewport = 0xbfff0000;
         color = 0xffffffff;
         attributes = pendingAttributes = (31 << 16) | 0xc0; // alpha=31, front+back enabled
+        if (glBackend != null) glBackend.reset();
     }
 
     // Packed FIFO words contain up to four opcodes followed by their argument words.
@@ -524,19 +540,31 @@ final class DsGeometry {
         backCleared = true;
         int clearColor = video.register3d(0x350, 4);
         int clearAlpha = (clearColor >>> 16) & 31;
-        Arrays.fill(back, clearAlpha == 0 ? 0 : DsVideo.color(clearColor));
+        int clearArgb = clearAlpha == 0 ? 0 : DsVideo.color(clearColor);
         int clearDepth = video.register3d(0x354, 2) & 0x7fff;
         // Map 15-bit CLEAR_DEPTH (0..0x7fff) to NDC Z (-1..1); default 0 -> +Infinity if never written.
         float clearZ = clearDepth == 0 ? Float.POSITIVE_INFINITY : (clearDepth / 16383.5f) - 1f;
-        Arrays.fill(depth, clearZ);
+        if (glBackend != null) {
+            glBackend.clear(clearArgb, clearDepth == 0 ? 1.0f : clearZ);
+        } else {
+            Arrays.fill(back, clearArgb);
+            Arrays.fill(depth, clearZ);
+        }
     }
 
     private void performSwap() {
         ensureBackCleared();
-        int[] swap = front;
-        front = back;
-        back = swap;
+        if (glBackend != null) {
+            glBackend.finishFrame(front);
+        } else {
+            int[] swap = front;
+            front = back;
+            back = swap;
+        }
         backCleared = false;
+        lastGlTexParam = -1;
+        lastGlPalParam = -1;
+        lastGlTexHash = 0L;
     }
 
     private void triangle(Vertex a, Vertex b, Vertex c, boolean flipWinding) {
@@ -573,6 +601,27 @@ final class DsGeometry {
         int fogShift = fogEnabled ? ((disp3dcnt >>> 8) & 15) : 0;
 
         int format = (tex >>> 26) & 7;
+        if (glBackend != null) {
+            long texHash;
+            if (format == 0) {
+                texHash = 0L;
+            } else if (tex == lastGlTexParam && palette == lastGlPalParam) {
+                texHash = lastGlTexHash;
+            } else {
+                texHash = textureContentHash(format, 8 << ((tex >>> 20) & 7),
+                        8 << ((tex >>> 23) & 7), (tex & 65535) << 3, palette * (format == 2 ? 8 : 16));
+                lastGlTexParam = tex;
+                lastGlPalParam = palette;
+                lastGlTexHash = texHash;
+            }
+            glBackend.drawTriangle(
+                    a.x, a.y, a.z, a.w, a.s, a.t, a.color,
+                    b.x, b.y, b.z, b.w, b.s, b.t, b.color,
+                    c.x, c.y, c.z, c.w, c.s, c.t, c.color,
+                    attributes, tex, palette, disp3dcnt,
+                    alphaRef, fogColor, fogOffset, fogShift, texHash, glTexDecoder);
+            return;
+        }
         float duDx = (c.y - b.y) * inverse;
         float dvDx = (a.y - c.y) * inverse;
         float dwDx = -duDx - dvDx;
@@ -849,6 +898,40 @@ final class DsGeometry {
         }
         if (code == 0 && transparent0) return 0;
         return video.texturePalette(palBase + (code << 1));
+    }
+
+    private void decodeTextureToArgb(int format, int width, int height, int base, int palBase,
+                                     boolean transparent0, int[] outArgb) {
+        for (int ty = 0; ty < height; ty++) {
+            int row = ty * width;
+            for (int tx = 0; tx < width; tx++) {
+                int argb = sampleFast(format, tx, ty, width, height, base, 0, 0, transparent0, palBase);
+                if (format == 1 || format == 6) {
+                    int a5 = (argb >>> 27) & 31;
+                    int a8 = (a5 << 3) | (a5 >>> 2);
+                    argb = a5 == 0 ? 0 : ((a8 << 24) | (argb & 0x00ffffff));
+                }
+                outArgb[row + tx] = argb;
+            }
+        }
+    }
+
+    private long textureContentHash(int format, int width, int height, int base, int palBase) {
+        long h = 0xcbf29ce484222325L ^ ((long) format << 56) ^ ((long) base << 20) ^ ((long) palBase << 8)
+                ^ ((long) width << 4) ^ height;
+        int bytes = Math.max(16, (width * height * (format == 7 ? 16 : format == 2 ? 2 : format == 3 ? 4 : 8)) >>> 3);
+        int step = Math.max(4, bytes / 16);
+        for (int off = 0; off < bytes; off += step) {
+            h ^= video.textureByte(base + off);
+            h *= 0x100000001b3L;
+        }
+        if (format != 7) {
+            for (int i = 0; i < 8; i++) {
+                h ^= video.texturePalette(palBase + i * 4);
+                h *= 0x100000001b3L;
+            }
+        }
+        return h;
     }
 
     private int textureWord(int address) {

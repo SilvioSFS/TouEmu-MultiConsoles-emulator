@@ -97,6 +97,11 @@ public final class Pica200Gpu {
     private int cmdListsProcessed;
     private int memFillCount;
     private int displayTransferCount;
+    private boolean timingEnabled;
+    private long renderNanos;
+    // Reusable scratch buffer for GSP RequestDma / SetTextureCopy (zero per-frame GC allocations)
+    private byte[] dmaScratch = new byte[0];
+    private Pica200GlBackend glBackend;
 
     public Pica200Gpu(N3dsMemory mem) {
         this.mem = mem;
@@ -118,7 +123,19 @@ public final class Pica200Gpu {
         cmdListsProcessed = 0;
         memFillCount = 0;
         displayTransferCount = 0;
+        if (glBackend != null) {
+            glBackend.reset();
+        }
     }
+
+    public void attachGlBackend(Pica200GlBackend backend) {
+        if (this.glBackend != null && this.glBackend != backend) {
+            this.glBackend.close();
+        }
+        this.glBackend = backend;
+    }
+
+    public Pica200GlBackend glBackend() { return glBackend; }
 
     public Stereo3DMode stereoMode() { return stereoMode; }
     public void setStereoMode(Stereo3DMode mode) {
@@ -129,6 +146,15 @@ public final class Pica200Gpu {
     public int cmdListsProcessed() { return cmdListsProcessed; }
     public int memFillCount() { return memFillCount; }
     public int displayTransferCount() { return displayTransferCount; }
+    public void setTimingEnabled(boolean enabled) {
+        this.timingEnabled = enabled;
+        this.renderNanos = 0;
+    }
+    public long takeRenderNanos() {
+        long nanos = renderNanos;
+        renderNanos = 0;
+        return nanos;
+    }
 
     void saveState(StateCodec.Writer w) {
         w.writeInts(regs);
@@ -153,6 +179,7 @@ public final class Pica200Gpu {
      * Returns a bitmask of completed GSP interrupt IDs (0=PSC0, 1=PSC1, 4=P3D, 5=DMA, 6=PPF).
      */
     public int processGspCommandQueue(int sharedMemBase, int threadId) {
+        long t0 = timingEnabled ? System.nanoTime() : 0L;
         int queueBase = sharedMemBase + 0x800 + (threadId & 3) * 0x200;
         int header = mem.read32(queueBase);
         int index = header & 0xFF;
@@ -167,6 +194,7 @@ public final class Pica200Gpu {
         // Mark queue empty (advance index, set count=0)
         int nextIdx = (index + maxCmds) % 15;
         mem.write32(queueBase, nextIdx);
+        if (timingEnabled) renderNanos += System.nanoTime() - t0;
         return irqMask;
     }
 
@@ -177,8 +205,13 @@ public final class Pica200Gpu {
                 int src = picaPhysToVirtual(mem.read32(cmdAddr + 4));
                 int dst = picaPhysToVirtual(mem.read32(cmdAddr + 8));
                 int size = Math.min(4 * 1024 * 1024, Math.max(0, mem.read32(cmdAddr + 12)));
-                if (size > 0) {
-                    byte[] tmp = new byte[size];
+                if (glBackend != null && glBackend.hasSurface(src)) {
+                    int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
+                    int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
+                    glBackend.displayTransfer(src, dst, fbW, fbH, fbW, fbH, false);
+                } else if (size > 0) {
+                    if (glBackend != null) glBackend.invalidateSurface(dst);
+                    byte[] tmp = ensureDmaScratch(size);
                     mem.readBytes(src, tmp, 0, size);
                     mem.writeBytes(dst, tmp, 0, size);
                 }
@@ -234,8 +267,13 @@ public final class Pica200Gpu {
                 int inAddr = picaPhysToVirtual(mem.read32(cmdAddr + 4));
                 int outAddr = picaPhysToVirtual(mem.read32(cmdAddr + 8));
                 int size = Math.min(4 * 1024 * 1024, Math.max(0, mem.read32(cmdAddr + 12)));
-                if (size > 0) {
-                    byte[] tmp = new byte[size];
+                if (glBackend != null && glBackend.hasSurface(inAddr)) {
+                    int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
+                    int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
+                    glBackend.displayTransfer(inAddr, outAddr, fbW, fbH, fbW, fbH, false);
+                } else if (size > 0) {
+                    if (glBackend != null) glBackend.invalidateSurface(outAddr);
+                    byte[] tmp = ensureDmaScratch(size);
                     mem.readBytes(inAddr, tmp, 0, size);
                     mem.writeBytes(outAddr, tmp, 0, size);
                 }
@@ -243,6 +281,13 @@ public final class Pica200Gpu {
             }
             default -> 0;
         };
+    }
+
+    private byte[] ensureDmaScratch(int size) {
+        if (dmaScratch.length < size) {
+            dmaScratch = new byte[size];
+        }
+        return dmaScratch;
     }
 
     /** Executes a PICA200 GPU command list from ARM11 memory (including CMDBUF_JUMP0/1 chaining). */
@@ -331,6 +376,13 @@ public final class Pica200Gpu {
         if (startAddr == depthBufferAddress()) {
             Arrays.fill(depthBuf, fillVal & 0x00FF_FFFF);
         }
+        if (glBackend != null && (glBackend.hasSurface(startAddr) || startAddr == colorBufferAddress())) {
+            int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
+            int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
+            int clearArgb = decodeClearFillValue(fillVal, widthBits);
+            glBackend.clearSurface(startAddr, fbW, fbH, clearArgb, true);
+            return;
+        }
         if (widthBits == 0) {
             for (int off = 0; off + 2 <= len; off += 2) mem.write16(startAddr + off, fillVal);
         } else if (widthBits == 1) {
@@ -345,15 +397,43 @@ public final class Pica200Gpu {
         }
     }
 
+    private static int decodeClearFillValue(int fillVal, int widthBits) {
+        if (widthBits == 0) {
+            int p = fillVal & 0xFFFF;
+            int r = ((p >>> 11) & 31) * 255 / 31;
+            int g = ((p >>> 5) & 63) * 255 / 63;
+            int b = (p & 31) * 255 / 31;
+            return 0xFF00_0000 | (r << 16) | (g << 8) | b;
+        }
+        if (widthBits == 1) {
+            int b = fillVal & 0xFF;
+            int g = (fillVal >>> 8) & 0xFF;
+            int r = (fillVal >>> 16) & 0xFF;
+            return 0xFF00_0000 | (r << 16) | (g << 8) | b;
+        }
+        int a = fillVal & 0xFF;
+        int b = (fillVal >>> 8) & 0xFF;
+        int g = (fillVal >>> 16) & 0xFF;
+        int r = (fillVal >>> 24) & 0xFF;
+        return ((a == 0 ? 0xFF : a) << 24) | (r << 16) | (g << 8) | b;
+    }
+
     private void displayTransfer(int inAddr, int outAddr, int inDim, int outDim, int flags) {
         if (inAddr == 0 || outAddr == 0) return;
         int inW = Math.max(1, inDim & 0xFFFF);
         int inH = Math.max(1, (inDim >>> 16) & 0xFFFF);
         int outW = Math.max(1, outDim & 0xFFFF);
         int outH = Math.max(1, (outDim >>> 16) & 0xFFFF);
+        boolean flipY = (flags & 1) != 0;
+        if (glBackend != null && glBackend.hasSurface(inAddr)
+                && glBackend.displayTransfer(inAddr, outAddr, inW, inH, outW, outH, flipY)) {
+            return;
+        }
+        if (glBackend != null) {
+            glBackend.invalidateSurface(outAddr);
+        }
         int inFmt = (flags >>> 8) & 7;
         int outFmt = (flags >>> 12) & 7;
-        boolean flipY = (flags & 1) != 0;
         int inBpp = formatBpp(inFmt);
         int outBpp = formatBpp(outFmt);
         int copyW = Math.min(inW, outW);
@@ -551,6 +631,15 @@ public final class Pica200Gpu {
         }
 
         int primMode = (regs[REG_PRIM_CONFIG] >>> 8) & 3; // 0=Triangles, 1=Strip, 2=Fan
+        if (glBackend != null) {
+            glBackend.drawPrimitives(colorAddr, fbW, fbH, primMode, count,
+                    vx, vy, vz, vw, vr, vg, vb, va, vu, vv, regs, this);
+            trianglesDrawn += switch (primMode) {
+                case 1, 2 -> Math.max(0, count - 2);
+                default -> count / 3;
+            };
+            return;
+        }
         boolean tex0Enabled = (regs[REG_TEXUNIT_CFG] & 1) != 0 && regs[REG_TEX0_ADDR1] != 0;
         boolean depthTest = (regs[REG_DEPTH_TEST] & 1) != 0;
         boolean depthWrite = (regs[REG_DEPTH_TEST] & (1 << 12)) != 0;
@@ -682,6 +771,118 @@ public final class Pica200Gpu {
         };
     }
 
+    /** Decodes an 8×8 Morton-tiled PICA200 texture into a linear ARGB8888 buffer for OpenGL upload. */
+    public void decodeTextureMortonToArgb(int baseAddr, int w, int h, int fmt, int[] outArgb) {
+        int tilesPerRow = Math.max(1, w >>> 3);
+        for (int ty = 0; ty < h; ty++) {
+            int tileY = ty >>> 3;
+            int localY = (ty & 7) << 3;
+            int dstRow = ty * w;
+            for (int tx = 0; tx < w; tx++) {
+                int tileIdx = tileY * tilesPerRow + (tx >>> 3);
+                int pixelIdx = (tileIdx << 6) + MORTON_LUT[localY | (tx & 7)];
+                outArgb[dstRow + tx] = decodeMortonTexel(baseAddr, fmt, pixelIdx);
+            }
+        }
+    }
+
+    /** Fast sampled content hash of a PICA200 texture for GPU cache invalidation. */
+    public long textureContentHash(int baseAddr, int w, int h, int fmt) {
+        int pixels = Math.max(1, w * h);
+        int bpp = switch (fmt) {
+            case 0 -> 4;
+            case 1 -> 3;
+            case 2, 3, 4, 7 -> 2;
+            default -> 1;
+        };
+        int bytes = Math.min(512 * 1024, pixels * bpp);
+        int step = Math.max(4, bytes / 32);
+        long hash = 0xcbf29ce484222325L ^ ((long) baseAddr << 16) ^ ((long) w << 4) ^ h ^ (fmt * 31L);
+        for (int off = 0; off < bytes; off += step) {
+            hash ^= mem.read32(baseAddr + off);
+            hash *= 0x100000001b3L;
+        }
+        return hash;
+    }
+
+    public int tex0VirtualAddress() {
+        return picaPhysToVirtual(regs[REG_TEX0_ADDR1] << 3);
+    }
+
+    private int decodeMortonTexel(int baseAddr, int fmt, int pixelIdx) {
+        return switch (fmt) {
+            case 0 -> {
+                int off = baseAddr + pixelIdx * 4;
+                int a = mem.read8(off);
+                int b = mem.read8(off + 1);
+                int g = mem.read8(off + 2);
+                int r = mem.read8(off + 3);
+                yield (a << 24) | (r << 16) | (g << 8) | b;
+            }
+            case 1 -> {
+                int off = baseAddr + pixelIdx * 3;
+                int b = mem.read8(off);
+                int g = mem.read8(off + 1);
+                int r = mem.read8(off + 2);
+                yield 0xFF00_0000 | (r << 16) | (g << 8) | b;
+            }
+            case 2 -> {
+                int p = mem.read16(baseAddr + pixelIdx * 2);
+                int r = ((p >>> 11) & 31) * 255 / 31;
+                int g = ((p >>> 6) & 31) * 255 / 31;
+                int b = ((p >>> 1) & 31) * 255 / 31;
+                int a = (p & 1) != 0 ? 0xFF : 0x00;
+                yield (a << 24) | (r << 16) | (g << 8) | b;
+            }
+            case 3 -> {
+                int p = mem.read16(baseAddr + pixelIdx * 2);
+                int r = ((p >>> 12) & 15) * 17;
+                int g = ((p >>> 8) & 15) * 17;
+                int b = ((p >>> 4) & 15) * 17;
+                int a = (p & 15) * 17;
+                yield (a << 24) | (r << 16) | (g << 8) | b;
+            }
+            case 4 -> {
+                int p = mem.read16(baseAddr + pixelIdx * 2);
+                int r = ((p >>> 11) & 31) * 255 / 31;
+                int g = ((p >>> 5) & 63) * 255 / 63;
+                int b = (p & 31) * 255 / 31;
+                yield 0xFF00_0000 | (r << 16) | (g << 8) | b;
+            }
+            case 7 -> {
+                int off = baseAddr + pixelIdx * 2;
+                int a = mem.read8(off);
+                int lum = mem.read8(off + 1);
+                yield (a << 24) | (lum << 16) | (lum << 8) | lum;
+            }
+            case 8 -> {
+                int lum = mem.read8(baseAddr + pixelIdx);
+                yield 0xFF00_0000 | (lum << 16) | (lum << 8) | lum;
+            }
+            case 9 -> {
+                int a = mem.read8(baseAddr + pixelIdx);
+                yield (a << 24) | 0x00FF_FFFF;
+            }
+            case 10 -> {
+                int v8 = mem.read8(baseAddr + pixelIdx);
+                int lum = ((v8 >>> 4) & 15) * 17;
+                int a = (v8 & 15) * 17;
+                yield (a << 24) | (lum << 16) | (lum << 8) | lum;
+            }
+            case 11 -> {
+                int b8 = mem.read8(baseAddr + (pixelIdx >>> 1));
+                int lum = (((pixelIdx & 1) == 0 ? (b8 & 15) : ((b8 >>> 4) & 15)) * 17);
+                yield 0xFF00_0000 | (lum << 16) | (lum << 8) | lum;
+            }
+            case 12 -> {
+                int b8 = mem.read8(baseAddr + (pixelIdx >>> 1));
+                int a = (((pixelIdx & 1) == 0 ? (b8 & 15) : ((b8 >>> 4) & 15)) * 17);
+                yield (a << 24) | 0x00FF_FFFF;
+            }
+            default -> 0xFFFF_FFFF;
+        };
+    }
+
     /** Samples a PICA200 8×8 Morton Z-order tiled texture. */
     private int sampleTextureMorton(int baseAddr, int w, int h, int fmt, float u, float v) {
         int tx = Math.floorMod((int) (u * w), w);
@@ -776,14 +977,18 @@ public final class Pica200Gpu {
         int tl = picaPhysToVirtual(topLeftAddr);
         int tr = picaPhysToVirtual(topRightAddr);
         int bot = picaPhysToVirtual(botAddr);
-        if (tl != 0) {
+        int gpuMask = 0;
+        if (glBackend != null && (glBackend.hasSurface(tl) || glBackend.hasSurface(bot))) {
+            gpuMask = glBackend.presentScreens(outArgb, outWidth, tl, tr, bot, stereoMode.ordinal());
+        }
+        if (tl != 0 && (gpuMask & 1) == 0) {
             switch (stereoMode) {
                 case OFF -> blitGspScreen(outArgb, outWidth, tl, topStride, topFmt, 0, 0, 400, 240);
                 case ANAGLYPH -> blitAnaglyph(outArgb, outWidth, tl, tr, topStride, topFmt);
                 case SIDE_BY_SIDE -> blitSideBySide(outArgb, outWidth, tl, tr, topStride, topFmt);
             }
         }
-        if (bot != 0) {
+        if (bot != 0 && (gpuMask & 2) == 0) {
             blitGspScreen(outArgb, outWidth, bot, botStride, botFmt, 40, 240, 320, 240);
         }
     }

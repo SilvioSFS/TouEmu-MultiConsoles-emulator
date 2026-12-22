@@ -38,7 +38,23 @@ final class Eeprom {
     byte[] contents() { return data.clone(); }
 
     void restore(byte[] saved) {
+        restore(saved, false);
+    }
+
+    void restore(byte[] saved, boolean enforceMinimumCapacity) {
         if (!supported(saved.length)) throw new IllegalArgumentException("Tamanho inválido para o save do DS.");
+        if (enforceMinimumCapacity && saved.length < data.length) {
+            boolean savedIsFlash = saved.length > 65536;
+            boolean targetIsFlash = data.length > 65536;
+            Arrays.fill(data, (byte) 0xff);
+            // Incompatible EEPROM (2-byte addr) -> Flash (3-byte addr) save files from older versions
+            // must start clean so NitroSDK formats the 256+ KiB Flash chip instead of failing verification.
+            if (savedIsFlash == targetIsFlash) {
+                System.arraycopy(saved, 0, data, 0, saved.length);
+            }
+            reset();
+            return;
+        }
         data = saved.clone();
         reset();
     }
@@ -63,6 +79,9 @@ final class Eeprom {
             wroteData = true;
             return 255;
         }
+        if (flash && (command == 0xab || command == 0xb9)) {
+            return 255; // Release/Enter Deep Power-Down
+        }
         if (flash && command == 0x9f) {
             return switch (phase++) {
                 case 1 -> 0x20;
@@ -74,8 +93,9 @@ final class Eeprom {
         int addressBytes = flash ? 3 : data.length == 512 ? 1 : 2;
         if (phase <= addressBytes) {
             address = ((addressBytes == 1 ? address : address << 8) | value) & (data.length - 1);
-            if (phase++ == addressBytes && flash && writeEnabled && (command == 0xd8 || command == 0x20)) {
-                int size = command == 0xd8 ? 65536 : 4096;
+            if (phase++ == addressBytes && flash && writeEnabled
+                    && (command == 0xd8 || command == 0x20 || command == 0xdb)) {
+                int size = command == 0xd8 ? 65536 : command == 0x20 ? 4096 : 256;
                 int base = address & -size;
                 Arrays.fill(data, base, base + size, (byte) 255);
                 wroteData = true;
@@ -97,11 +117,13 @@ final class Eeprom {
                 default -> 0;
             };
             if (address < data.length - protectedSize) {
-                if (flash && command == 10 && !wroteData) {
-                    int base = address & -page;
-                    Arrays.fill(data, base, base + page, (byte) 255);
+                if (flash && command == 10) {
+                    // Page Write (0x0A) on ST M45PE/Sanyo Flash erases+programs the written bytes
+                    // without destroying unwritten bytes elsewhere in the 256-byte page.
+                    data[address] = (byte) value;
+                } else {
+                    data[address] = (byte) (flash ? data[address] & value : value);
                 }
-                data[address] = (byte) (flash ? data[address] & value : value);
             }
             address = (address & -page) | ((address + 1) & (page - 1));
             wroteData = true;

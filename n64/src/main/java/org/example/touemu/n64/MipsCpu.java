@@ -12,6 +12,10 @@ final class MipsCpu {
     private final N64Memory bus;
     private final byte[] rdram;
     private final int rdramLimit;
+    private final MipsJit jit;
+    private boolean blockCacheEnabled = true;
+    private int faultStepOffset;
+    private int faultPc;
     private final long[] r = new long[32];
     private final int[] cp0 = new int[32];
     private final TlbEntry[] tlb = new TlbEntry[32];
@@ -33,9 +37,17 @@ final class MipsCpu {
         this.bus = bus;
         this.rdram = bus.rdram();
         this.rdramLimit = rdram.length - 4;
+        this.jit = new MipsJit(bus);
         invalidateTlbCache();
         bus.setRspSync(this::syncRspMidSlice);
     }
+
+    boolean isJitEnabled() { return jit.isJitEnabled(); }
+    void setJitEnabled(boolean enabled) { jit.setJitEnabled(enabled); }
+    boolean isBlockCacheEnabled() { return blockCacheEnabled; }
+    void setBlockCacheEnabled(boolean enabled) { this.blockCacheEnabled = enabled; }
+    int jitCompiledBlocks() { return jit.compiledBlockCount(); }
+    long jitExecutions() { return jit.jitExecutions(); }
 
     private void syncRspMidSlice() {
         if (!inSlice) return;
@@ -49,6 +61,14 @@ final class MipsCpu {
     private void invalidateTlbCache() {
         Arrays.fill(tlbReadTag, -1);
         Arrays.fill(tlbWriteTag, -1);
+    }
+
+    long register(int index) {
+        return r[index & 31];
+    }
+
+    int pc() {
+        return pc;
     }
 
     long stateHash() {
@@ -80,6 +100,7 @@ final class MipsCpu {
         nextPc = pc + 4;
         r[11] = N64Memory.BOOTSTRAP;
         r[29] = 0xa4001ff0;
+        jit.clear();
     }
 
     int step() {
@@ -160,6 +181,40 @@ final class MipsCpu {
                     if (irqPossible && nextPc == pc + 4 && (cp0[12] & 7) == 1 && (cp0[12] & cp0[13] & 0xff00) != 0) {
                         exception(0);
                         irqPossible = false;
+                    }
+                    if (blockCacheEnabled && !irqPossible && nextPc == pc + 4 && (pc & 0xc0000003) == 0x80000000) {
+                        MipsJit.CachedBlock block = jit.lookupOrDecode(pc);
+                        if (block != null && ran + block.length <= slice) {
+                            int executed;
+                            try {
+                                executed = jit.executeBlock(block, this, r);
+                            } catch (Fault fault) {
+                                int done = faultStepOffset;
+                                ran += done;
+                                cp0[9] += done;
+                                handleFault(fault, faultPc, faultPc + 4);
+                                irqPossible = (cp0[12] & 7) == 1 && (cp0[12] & cp0[13] & 0xff00) != 0;
+                                ran++;
+                                if (++cp0[9] == cp0[11]) {
+                                    cp0[13] |= 0x8000;
+                                    irqPossible = true;
+                                }
+                                continue;
+                            }
+                            ran += executed;
+                            if (cp0[9] == cp0[11]) {
+                                cp0[13] |= 0x8000;
+                                irqPossible = true;
+                            }
+                            if (bus.interruptPending()) {
+                                cp0[13] |= 0x400;
+                                break;
+                            }
+                            if (!rspActive && !bus.rspHalted()) {
+                                break;
+                            }
+                            continue;
+                        }
                     }
                     int address = pc;
                     int following = nextPc;
@@ -260,12 +315,191 @@ final class MipsCpu {
             if (phys <= rdramLimit) {
                 N64Memory.BE_INT.set(rdram, phys, value);
                 if (bus.isDoubleResolution()) bus.copyRdpFromCpu(phys, 4);
+                bus.codePages().onWrite(phys);
                 return;
             }
             bus.write(phys, 4, value);
             return;
         }
         write(address, 4, value);
+    }
+
+    // ---- JIT block helpers (package-private for hidden bytecode classes) ----
+
+    void finishBlock(int targetPc, int count) {
+        pc = targetPc;
+        nextPc = targetPc + 4;
+        cp0[9] += count;
+    }
+
+    int runCachedBlockInterpreted(MipsJit.CachedBlock block) {
+        int curPc = block.startPc;
+        int len = block.length;
+        int[] insns = block.insns;
+        int executed = 0;
+        for (int i = 0; i < len; i++) {
+            int insn = insns[i];
+            if (i == 0) {
+                pc = curPc + 4;
+                nextPc = curPc + 8;
+            } else {
+                pc = nextPc;
+                nextPc += 4;
+            }
+            try {
+                execute(insn, curPc);
+            } catch (Fault fault) {
+                faultStepOffset = i;
+                faultPc = curPc;
+                throw fault;
+            }
+            executed++;
+            if (i + 1 < len && (!bus.codePages().isValid(block.startPage, block.endPage,
+                    block.startVer, block.endVer, block.globalVer) || bus.interruptPending())) {
+                if (!block.hasBranchDelay || i < len - 2) {
+                    cp0[9] += executed;
+                    return executed;
+                }
+            }
+            curPc += 4;
+        }
+        cp0[9] += executed;
+        return executed;
+    }
+
+    long jitRead8Signed(int address, int curPc, int stepIdx) {
+        if ((address & 0xc0000000) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            if (phys < rdram.length) return rdram[phys];
+        }
+        try { return (byte) read(address, 1); }
+        catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    long jitRead8Unsigned(int address, int curPc, int stepIdx) {
+        if ((address & 0xc0000000) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            if (phys < rdram.length) return rdram[phys] & 0xffL;
+        }
+        try { return read(address, 1); }
+        catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    long jitRead16Signed(int address, int curPc, int stepIdx) {
+        if ((address & 0xc0000001) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            if (phys <= rdram.length - 2) return (short) N64Memory.BE_SHORT.get(rdram, phys);
+        }
+        try { return (short) read(address, 2); }
+        catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    long jitRead16Unsigned(int address, int curPc, int stepIdx) {
+        if ((address & 0xc0000001) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            if (phys <= rdram.length - 2) return ((short) N64Memory.BE_SHORT.get(rdram, phys)) & 0xffffL;
+        }
+        try { return read(address, 2); }
+        catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    long jitRead32Signed(int address, int curPc, int stepIdx) {
+        if ((address & 0xc0000003) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            if (phys <= rdramLimit) return (int) N64Memory.BE_INT.get(rdram, phys);
+        }
+        try { return read32(address); }
+        catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    long jitRead32Unsigned(int address, int curPc, int stepIdx) {
+        if ((address & 0xc0000003) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            if (phys <= rdramLimit) return Integer.toUnsignedLong((int) N64Memory.BE_INT.get(rdram, phys));
+        }
+        try { return Integer.toUnsignedLong(read32(address)); }
+        catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    long jitRead64(int address, int curPc, int stepIdx) {
+        if ((address & 0xc0000007) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            if (phys <= rdram.length - 8) return (long) N64Memory.BE_LONG.get(rdram, phys);
+        }
+        try { return read(address, 8); }
+        catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    boolean jitWrite8(int address, long value, int curPc, int stepIdx) {
+        if ((address & 0xc0000000) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            reservation = -1;
+            if (phys < rdram.length) {
+                rdram[phys] = (byte) value;
+                if (bus.isDoubleResolution()) bus.copyRdpFromCpu(phys, 1);
+                long before = bus.codePages().invalidationCount();
+                bus.codePages().onWrite(phys);
+                return bus.codePages().invalidationCount() != before;
+            }
+        }
+        try {
+            write(address, 1, value);
+            return true; // MMIO or TLB write: exit block so IRQ/RSP/SMC changes take effect immediately
+        } catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    boolean jitWrite16(int address, long value, int curPc, int stepIdx) {
+        if ((address & 0xc0000001) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            reservation = -1;
+            if (phys <= rdram.length - 2) {
+                N64Memory.BE_SHORT.set(rdram, phys, (short) value);
+                if (bus.isDoubleResolution()) bus.copyRdpFromCpu(phys, 2);
+                long before = bus.codePages().invalidationCount();
+                bus.codePages().onWrite(phys);
+                return bus.codePages().invalidationCount() != before;
+            }
+        }
+        try {
+            write(address, 2, value);
+            return true;
+        } catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    boolean jitWrite32(int address, long value, int curPc, int stepIdx) {
+        if ((address & 0xc0000003) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            reservation = -1;
+            if (phys <= rdramLimit) {
+                N64Memory.BE_INT.set(rdram, phys, (int) value);
+                if (bus.isDoubleResolution()) bus.copyRdpFromCpu(phys, 4);
+                long before = bus.codePages().invalidationCount();
+                bus.codePages().onWrite(phys);
+                return bus.codePages().invalidationCount() != before;
+            }
+        }
+        try {
+            write32(address, (int) value);
+            return true;
+        } catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
+    }
+
+    boolean jitWrite64(int address, long value, int curPc, int stepIdx) {
+        if ((address & 0xc0000007) == 0x80000000) {
+            int phys = address & 0x1fffffff;
+            reservation = -1;
+            if (phys <= rdram.length - 8) {
+                N64Memory.BE_LONG.set(rdram, phys, value);
+                if (bus.isDoubleResolution()) bus.copyRdpFromCpu(phys, 8);
+                long before = bus.codePages().invalidationCount();
+                bus.codePages().onWrite(phys);
+                return bus.codePages().invalidationCount() != before;
+            }
+        }
+        try {
+            write(address, 8, value);
+            return true;
+        } catch (Fault f) { faultPc = curPc; faultStepOffset = stepIdx; throw f; }
     }
 
     long read(int address, int size) {
@@ -321,10 +555,10 @@ final class MipsCpu {
                 switch (instruction & 63) {
                     case 0 -> set(rd, (int) b << shift);
                     case 2 -> set(rd, (int) b >>> shift);
-                    case 3 -> set(rd, (int) b >> shift);
+                    case 3 -> set(rd, (int) (b >> shift));
                     case 4 -> set(rd, (int) b << (int) a);
                     case 6 -> set(rd, (int) b >>> (int) a);
-                    case 7 -> set(rd, (int) b >> (int) a);
+                    case 7 -> set(rd, (int) (b >> (a & 31)));
                     case 8 -> nextPc = (int) a;
                     case 9 -> { set(rd, address + 8); nextPc = (int) a; }
                     case 12, 13 -> throw new Fault((instruction & 1) + 8, address, false);
@@ -734,5 +968,6 @@ final class MipsCpu {
         idleCountdown = 0;
         rspSyncedCount = cp0[9];
         invalidateTlbCache();
+        jit.clear();
     }
 }

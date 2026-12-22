@@ -195,6 +195,10 @@ public final class NesConsole implements Console, Video, Audio {
         Arrays.fill(pixels, 0xFF000000);
     }
 
+    public int peekByte(int address) {
+        return peekCoreByte(openHandle(), address);
+    }
+
     @Override
     public void close() {
         if (handle != 0) {
@@ -234,6 +238,8 @@ public final class NesConsole implements Console, Video, Audio {
     private static native void enableTrack(long handle, int id, boolean enabled);
 
     private static native int drainCoreSamples(long handle, short[] destination);
+
+    private static native int peekCoreByte(long handle, int address);
 
     private static native void closeCore(long handle);
 }

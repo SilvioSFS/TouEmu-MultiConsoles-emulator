@@ -1,35 +1,173 @@
 package org.example.touemu.ui;
 
 import org.example.touemu.core.Console;
+import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.DynamicRateControl;
+import org.example.touemu.core.Input;
 import org.example.touemu.core.RomImage;
 import org.example.touemu.core.RomLoader;
+import org.example.touemu.gamecube.GameCubeConsole;
 import org.example.touemu.gba.GbaConsole;
 import org.example.touemu.gbc.GbcConsole;
-import org.example.touemu.gamecube.GameCubeConsole;
 import org.example.touemu.n3ds.N3dsConsole;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.nds.NdsConsole;
 import org.example.touemu.nes.NesConsole;
+import org.example.touemu.ui.gl.OpenGlBackendFactory;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.CRC32;
 
 /**
- * Benchmark de quadros sem interface, para comparar uma rodada antes e depois de uma otimização.
- * Reproduz o método das rodadas anteriores: aquecimento, depois a emulação sem limite de
- * velocidade, copiando a imagem e drenando o PCM a cada quadro.
+ * Benchmark sem interface (linha de comando) para todos os 7 consoles do TouEmu.
+ * Mede FPS médio, 1% mais lento, tempo por componente (CPU, vídeo, áudio),
+ * travamentos de áudio (underruns), latência de entrada, memória/GC, checksum visual
+ * e hash de estado da CPU, registrando também o ambiente de hardware e versão do Java.
  */
 final class Benchmark {
     static final int DEFAULT_WARMUP_FRAMES = 120;
     static final int DEFAULT_MEASURED_FRAMES = 1200;
     private static final int BLOCK_FRAMES = 120;
     private static final int PCM_SAMPLES = 8192;
+
+    record EnvironmentInfo(String cpu, int logicalCores, String gpu, double ramGiB,
+                           String os, String javaVersion, String javaVm) {
+        static EnvironmentInfo detect() {
+            int cores = Runtime.getRuntime().availableProcessors();
+            String cpu = detectCpuModel(cores);
+            String gpu = detectGpuModel();
+            double ramGiB = detectRamGiB();
+            String os = System.getProperty("os.name", "?") + " "
+                    + System.getProperty("os.version", "") + " ("
+                    + System.getProperty("os.arch", "?") + ")";
+            String javaVer = System.getProperty("java.version", "?");
+            String javaVm = System.getProperty("java.vm.name", "?");
+            return new EnvironmentInfo(cpu, cores, gpu, ramGiB, os.trim(), javaVer, javaVm);
+        }
+
+        private static String detectCpuModel(int cores) {
+            Path cpuInfo = Path.of("/proc/cpuinfo");
+            if (Files.isReadable(cpuInfo)) {
+                try {
+                    for (String line : Files.readAllLines(cpuInfo, StandardCharsets.UTF_8)) {
+                        if (line.startsWith("model name") || line.startsWith("Hardware")) {
+                            int colon = line.indexOf(':');
+                            if (colon >= 0) {
+                                String model = line.substring(colon + 1).trim();
+                                if (!model.isEmpty()) return model + " (" + cores + " threads)";
+                            }
+                        }
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+            return System.getProperty("os.arch", "CPU") + " (" + cores + " threads)";
+        }
+
+        private static String detectGpuModel() {
+            if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux")) {
+                return "não detectada (CLI)";
+            }
+            try {
+                Process p = new ProcessBuilder("lspci").redirectErrorStream(true).start();
+                if (!p.waitFor(1500, TimeUnit.MILLISECONDS)) {
+                    p.destroyForcibly();
+                    return "não detectada (timeout)";
+                }
+                try (BufferedReader rd = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = rd.readLine()) != null) {
+                        String low = line.toLowerCase(Locale.ROOT);
+                        if (low.contains("vga compatible controller") || low.contains("3d controller")
+                                || low.contains("display controller")) {
+                            int idx = line.indexOf(": ");
+                            return idx >= 0 ? line.substring(idx + 2).trim() : line.trim();
+                        }
+                    }
+                }
+            } catch (IOException | InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            return "não detectada";
+        }
+
+        private static double detectRamGiB() {
+            try {
+                var osBean = ManagementFactory.getOperatingSystemMXBean();
+                if (osBean instanceof com.sun.management.OperatingSystemMXBean sunBean) {
+                    long bytes = sunBean.getTotalMemorySize();
+                    if (bytes > 0) return bytes / (1024.0 * 1024.0 * 1024.0);
+                }
+            } catch (Throwable ignored) {
+            }
+            Path memInfo = Path.of("/proc/meminfo");
+            if (Files.isReadable(memInfo)) {
+                try {
+                    for (String line : Files.readAllLines(memInfo, StandardCharsets.UTF_8)) {
+                        if (line.startsWith("MemTotal:")) {
+                            String[] parts = line.trim().split("\\s+");
+                            if (parts.length >= 2) {
+                                return Long.parseLong(parts[1]) / (1024.0 * 1024.0);
+                            }
+                        }
+                    }
+                } catch (IOException | NumberFormatException ignored) {
+                }
+            }
+            return -1.0;
+        }
+    }
+
+    record Result(
+            ConsoleType consoleType,
+            String romName,
+            int width,
+            int height,
+            double nativeFrameRate,
+            int warmupFrames,
+            int measuredFrames,
+            double totalSeconds,
+            double avgFps,
+            double onePercentLowFps,
+            double p99FrameMs,
+            double maxFrameMs,
+            double cpuMsPerFrame,
+            double videoMsPerFrame,
+            double audioMsPerFrame,
+            boolean nativeBundledTiming,
+            int audioUnderruns,
+            double audioSamplesPerFrame,
+            double expectedAudioSamplesPerFrame,
+            double inputLatencyAvgMs,
+            double inputLatencyP99Ms,
+            double pipelineLatencyMs,
+            double heapBeforeMiB,
+            double heapAfterMiB,
+            double heapPeakMiB,
+            long gcCount,
+            long gcTimeMs,
+            long frameChecksum,
+            int checksumSamples,
+            long cpuStateHash,
+            boolean hasCpuStateHash,
+            long processCpuNanos,
+            EnvironmentInfo env
+    ) {
+    }
 
     private Benchmark() {
     }
@@ -44,14 +182,16 @@ final class Benchmark {
             return 1;
         }
         try (Console console = open(rom, biosDirectory)) {
-            return measure(rom, console, warmupFrames, measuredFrames);
+            Result res = measure(rom, console, warmupFrames, measuredFrames, true);
+            printSummary(rom, res);
+            return 0;
         } catch (IOException | RuntimeException e) {
             System.err.println("Falha ao executar o benchmark: " + e.getMessage());
             return 1;
         }
     }
 
-    private static RomImage loadRom(Path path) throws IOException {
+    static RomImage loadRom(Path path) throws IOException {
         if (!RomLoader.isZip(path)) {
             return RomLoader.load(path);
         }
@@ -63,9 +203,9 @@ final class Benchmark {
         return RomLoader.loadZipEntry(path, entries.get(0));
     }
 
-    private static Console open(RomImage rom, String biosDirectory) throws IOException {
+    static Console open(RomImage rom, String biosDirectory) throws IOException {
         BiosSettings bios = new BiosSettings(biosDirectory);
-        return switch (rom.type()) {
+        Console opened = switch (rom.type()) {
             case GBA -> new GbaConsole(rom, bios.pathFor(rom.type()));
             case GBC -> new GbcConsole(rom, bios.pathFor(rom.type()));
             case NES -> new NesConsole(rom);
@@ -79,32 +219,61 @@ final class Benchmark {
             case GAMECUBE -> new GameCubeConsole(rom, bios.firmwareDirectoryFor(rom.type()));
             case N3DS -> new N3dsConsole(rom, bios.firmwareDirectoryFor(rom.type()));
         };
+        OpenGlBackendFactory.attachIfEnabled(opened);
+        return opened;
     }
 
-    private static int measure(RomImage rom, Console console, int warmupFrames, int measuredFrames) {
+    static Result measure(RomImage rom, Console console, int warmupFrames, int measuredFrames, boolean printBlocks) {
         int width = console.video().width();
         int height = console.video().height();
         int[] pixels = new int[width * height];
         short[] pcm = new short[PCM_SAMPLES];
         ByteBuffer frame = ByteBuffer.allocate(pixels.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+        EnvironmentInfo env = EnvironmentInfo.detect();
 
-        System.out.println("TouEmu benchmark");
-        System.out.println("  ROM             : " + rom.fileName() + "  [" + rom.type() + "]");
-        System.out.println("  Arquivo         : " + rom.path());
-        System.out.println("  Vídeo           : " + width + " x " + height);
-        System.out.printf(Locale.ROOT, "  Cadência nativa : %.2f Hz%n", console.frameRate());
-        System.out.println("  Aquecimento     : " + warmupFrames + " quadros");
-        System.out.println("  Medição         : " + measuredFrames + " quadros em blocos de " + BLOCK_FRAMES);
-        System.out.println();
+        if (printBlocks) {
+            System.out.println("TouEmu benchmark (Marco 1)");
+            System.out.println("  Ambiente        : " + env.cpu() + " | GPU: " + env.gpu()
+                    + (env.ramGiB() > 0 ? String.format(Locale.ROOT, " | RAM: %.1f GiB", env.ramGiB()) : ""));
+            System.out.println("  Sistema / Java  : " + env.os() + " | Java " + env.javaVersion() + " (" + env.javaVm() + ")");
+            System.out.println("  ROM             : " + rom.fileName() + "  [" + rom.type() + "]");
+            System.out.println("  Arquivo         : " + rom.path());
+            System.out.println("  Vídeo           : " + width + " x " + height);
+            System.out.println("  Renderizador    : " + OpenGlBackendFactory.activeBackendLabel(console));
+            System.out.printf(Locale.ROOT, "  Cadência nativa : %.2f Hz | Áudio: %d Hz (%d ch)%n",
+                    console.frameRate(), console.audio().sampleRate(), console.audio().channels());
+            System.out.println("  Aquecimento     : " + warmupFrames + " quadros");
+            System.out.println("  Medição         : " + measuredFrames + " quadros em blocos de " + BLOCK_FRAMES);
+            System.out.println();
+        }
 
         long heapBefore = usedHeap();
+        long heapPeak = heapBefore;
         for (int frameNumber = 0; frameNumber < warmupFrames; frameNumber++) {
             render(console, pixels, pcm);
         }
 
-        if (console instanceof NdsConsole ds) ds.setComponentTiming(true);
-        else if (console instanceof N64Console n64) n64.setComponentTiming(true);
+        setComponentTiming(console, true);
 
+        long[] frameDurations = new long[measuredFrames];
+        long[] inputLatencies = new long[measuredFrames];
+        double nativeRate = console.frameRate() > 0 ? console.frameRate() : 60.0;
+        double targetFrameSeconds = 1.0 / nativeRate;
+        double expectedSamplesPerFrame = (console.audio().sampleRate() * console.audio().channels()) / nativeRate;
+        // Real-time audio buffer model matching desktop AudioOutput (~50 ms cushion + +/-0.5% DRC).
+        int ch = Math.max(1, console.audio().channels());
+        int targetFrames = (int) Math.round((expectedSamplesPerFrame / ch) * 3.0);
+        int maxFrames = Math.max(targetFrames * 3, console.audio().sampleRate() / 6);
+        DynamicRateControl drc = new DynamicRateControl(maxFrames, targetFrames);
+        double audioBufferLevel = targetFrames * (double) ch;
+        double audioBufferMax = maxFrames * (double) ch;
+        double simRealTimeSec = 0.0;
+        double simDeadlineSec = 0.0;
+        int audioUnderruns = 0;
+        long totalAudioSamples = 0;
+
+        long gcCountBefore = totalGcCount();
+        long gcTimeBefore = totalGcTimeMs();
         CRC32 checksum = new CRC32();
         int samples = 0;
         long cpuComponentNanos = 0;
@@ -115,28 +284,69 @@ final class Benchmark {
         long blockStartedAt = startedAt;
         int inBlock = 0;
         int block = 0;
-        for (int frameNumber = 1; frameNumber <= measuredFrames; frameNumber++) {
+        Input input = console.input();
+
+        for (int i = 0; i < measuredFrames; i++) {
+            long tInput = System.nanoTime();
+            // Probe input delivery overhead right before frame execution (neutral read/write, does not alter gameplay)
+            if (input != null) {
+                input.setPressed(Input.Button.SELECT, input.isPressed(Input.Button.SELECT));
+            }
             long t0 = System.nanoTime();
             console.runFrame();
             long t1 = System.nanoTime();
             console.video().copyArgbTo(pixels);
             long t2 = System.nanoTime();
-            while (console.audio().drainSamples(pcm) > 0) {
-                // Drain every sample produced in this frame.
+            int producedThisFrame = 0;
+            int drained;
+            while ((drained = console.audio().drainSamples(pcm)) > 0) {
+                producedThisFrame += drained;
             }
             long t3 = System.nanoTime();
+
+            long frameElapsed = t3 - tInput;
+            frameDurations[i] = frameElapsed;
+            inputLatencies[i] = t2 - tInput;
+            totalAudioSamples += producedThisFrame;
+
+            // Accurate 1x real-time audio model matching EmulationLoop deadline pacing + +/-0.5% DRC:
+            // When frames finish ahead of deadline, the emulator sleeps until deadline; after a brief
+            // spike, subsequent fast frames catch up to the deadline instead of permanently draining.
+            double elapsedSec = frameElapsed / 1e9;
+            double prevSimTime = simRealTimeSec;
+            simDeadlineSec += targetFrameSeconds;
+            simRealTimeSec = Math.max(simRealTimeSec + elapsedSec, simDeadlineSec);
+            // Cap catch-up lag at 4 frames (matching EmulationLoop resync after severe stalls)
+            if (simRealTimeSec - simDeadlineSec > targetFrameSeconds * 4.0) {
+                simDeadlineSec = simRealTimeSec;
+            }
+            double wallDeltaSec = simRealTimeSec - prevSimTime;
+            double drcRatio = drc.update((int) Math.round(audioBufferLevel / ch));
+            double consumed = (console.audio().sampleRate() * (double) ch) * wallDeltaSec * drcRatio;
+            audioBufferLevel = Math.min(audioBufferMax, audioBufferLevel + producedThisFrame) - consumed;
+            if (audioBufferLevel < 0.0) {
+                audioUnderruns++;
+                drc.recordUnderrun();
+                audioBufferLevel = 0.0;
+            }
+
             long internalAudio = takeInternalAudioNanos(console);
             long internalVideo = takeInternalVideoNanos(console);
             long runNanos = t1 - t0;
             cpuComponentNanos += Math.max(0L, runNanos - internalAudio - internalVideo);
             videoComponentNanos += internalVideo + (t2 - t1);
             audioComponentNanos += internalAudio + (t3 - t2);
+
             inBlock++;
-            if (inBlock == BLOCK_FRAMES || frameNumber == measuredFrames) {
+            if (inBlock == BLOCK_FRAMES || i + 1 == measuredFrames) {
                 long now = System.nanoTime();
                 block++;
-                System.out.printf(Locale.ROOT, "  Bloco %2d: %8.2f FPS%n", block, inBlock * 1e9 / (now - blockStartedAt));
-                // Amostra a imagem no fim de cada bloco para detectar regressão visual.
+                long curHeap = usedHeap();
+                if (curHeap > heapPeak) heapPeak = curHeap;
+                if (printBlocks) {
+                    System.out.printf(Locale.ROOT, "  Bloco %2d: %8.2f FPS%n",
+                            block, inBlock * 1e9 / Math.max(1L, now - blockStartedAt));
+                }
                 frame.clear();
                 frame.asIntBuffer().put(pixels);
                 checksum.update(frame.array(), 0, frame.capacity());
@@ -147,45 +357,136 @@ final class Benchmark {
         }
         long finishedAt = System.nanoTime();
         long cpuAfter = processCpuNanos();
+        long gcCountDelta = Math.max(0L, totalGcCount() - gcCountBefore);
+        long gcTimeDelta = Math.max(0L, totalGcTimeMs() - gcTimeBefore);
+        long heapAfter = usedHeap();
+        if (heapAfter > heapPeak) heapPeak = heapAfter;
 
-        if (console instanceof NdsConsole ds) ds.setComponentTiming(false);
-        else if (console instanceof N64Console n64) n64.setComponentTiming(false);
+        setComponentTiming(console, false);
 
-        double seconds = (finishedAt - startedAt) / 1e9;
-        double totalComponent = Math.max(1.0, (double) (cpuComponentNanos + videoComponentNanos + audioComponentNanos));
-        System.out.println();
-        System.out.printf(Locale.ROOT, "  Média           : %.2f FPS  (%d quadros em %.3f s)%n",
-                measuredFrames / seconds, measuredFrames, seconds);
-        System.out.printf(Locale.ROOT, "  Tempo por comp. : CPU %.2f ms/q (%.1f%%) | Vídeo %.2f ms/q (%.1f%%) | Áudio %.2f ms/q (%.1f%%)%n",
-                cpuComponentNanos / 1e6 / measuredFrames, 100.0 * cpuComponentNanos / totalComponent,
-                videoComponentNanos / 1e6 / measuredFrames, 100.0 * videoComponentNanos / totalComponent,
-                audioComponentNanos / 1e6 / measuredFrames, 100.0 * audioComponentNanos / totalComponent);
+        double seconds = Math.max(1e-9, (finishedAt - startedAt) / 1e9);
+        double avgFps = measuredFrames / seconds;
+
+        // Compute 1% low FPS, p99 and max frame time from sorted per-frame durations
+        Arrays.sort(frameDurations);
+        int slowCount = Math.max(1, measuredFrames / 100);
+        long slowSum = 0;
+        for (int k = measuredFrames - slowCount; k < measuredFrames; k++) {
+            slowSum += frameDurations[k];
+        }
+        double slowAvgSec = (slowSum / (double) slowCount) / 1e9;
+        double onePercentLowFps = slowAvgSec > 0.0 ? (1.0 / slowAvgSec) : avgFps;
+        double p99FrameMs = frameDurations[Math.min(measuredFrames - 1, (int) Math.ceil(measuredFrames * 0.99) - 1)] / 1e6;
+        double maxFrameMs = frameDurations[measuredFrames - 1] / 1e6;
+
+        // Compute input-to-frame processing latency (average and p99)
+        long latSum = 0;
+        for (long l : inputLatencies) latSum += l;
+        Arrays.sort(inputLatencies);
+        double inputLatAvgMs = (latSum / (double) measuredFrames) / 1e6;
+        double inputLatP99Ms = inputLatencies[Math.min(measuredFrames - 1, (int) Math.ceil(measuredFrames * 0.99) - 1)] / 1e6;
+        double pipelineLatencyMs = inputLatAvgMs + (1000.0 / nativeRate);
+
+        boolean nativeBundled = console instanceof GbaConsole || console instanceof GbcConsole || console instanceof NesConsole;
+        long cpuHash = cpuStateHash(console);
+        boolean hasCpuHash = console instanceof NdsConsole || console instanceof N64Console
+                || console instanceof GameCubeConsole || console instanceof N3dsConsole;
         long cpuNanos = cpuAfter < 0 || cpuBefore < 0 ? -1 : cpuAfter - cpuBefore;
-        if (cpuNanos < 0) {
+
+        return new Result(
+                rom.type(),
+                rom.fileName(),
+                width,
+                height,
+                nativeRate,
+                warmupFrames,
+                measuredFrames,
+                seconds,
+                avgFps,
+                onePercentLowFps,
+                p99FrameMs,
+                maxFrameMs,
+                cpuComponentNanos / 1e6 / measuredFrames,
+                videoComponentNanos / 1e6 / measuredFrames,
+                audioComponentNanos / 1e6 / measuredFrames,
+                nativeBundled,
+                audioUnderruns,
+                totalAudioSamples / (double) measuredFrames,
+                expectedSamplesPerFrame,
+                inputLatAvgMs,
+                inputLatP99Ms,
+                pipelineLatencyMs,
+                heapBefore / 1048576.0,
+                heapAfter / 1048576.0,
+                heapPeak / 1048576.0,
+                gcCountDelta,
+                gcTimeDelta,
+                checksum.getValue(),
+                samples,
+                cpuHash,
+                hasCpuHash,
+                cpuNanos,
+                env
+        );
+    }
+
+    private static void printSummary(RomImage rom, Result r) {
+        double totalComp = Math.max(1e-6, r.cpuMsPerFrame() + r.videoMsPerFrame() + r.audioMsPerFrame());
+        System.out.println();
+        System.out.printf(Locale.ROOT, "  FPS médio       : %.2f FPS  (%.1f%% do nativo; %d quadros em %.3f s)%n",
+                r.avgFps(), 100.0 * r.avgFps() / r.nativeFrameRate(), r.measuredFrames(), r.totalSeconds());
+        System.out.printf(Locale.ROOT, "  1%% mais lento   : %.2f FPS  (p99: %.2f ms | máx: %.2f ms)%n",
+                r.onePercentLowFps(), r.p99FrameMs(), r.maxFrameMs());
+        System.out.printf(Locale.ROOT, "  Tempo por comp. : CPU %.2f ms/q (%.1f%%) | Vídeo %.2f ms/q (%.1f%%) | Áudio %.2f ms/q (%.1f%%)%s%n",
+                r.cpuMsPerFrame(), 100.0 * r.cpuMsPerFrame() / totalComp,
+                r.videoMsPerFrame(), 100.0 * r.videoMsPerFrame() / totalComp,
+                r.audioMsPerFrame(), 100.0 * r.audioMsPerFrame() / totalComp,
+                r.nativeBundledTiming() ? "  [núcleo nativo C inclui CPU+PPU+APU em CPU]" : "");
+        System.out.printf(Locale.ROOT, "  Áudio (underrun): %d travamentos simulados em 1x  (%.1f amostras/q vs %.1f esperadas)%n",
+                r.audioUnderruns(), r.audioSamplesPerFrame(), r.expectedAudioSamplesPerFrame());
+        System.out.printf(Locale.ROOT, "  Latência entrada: %.2f ms proc (p99: %.2f ms) | %.2f ms pipeline 1x%n",
+                r.inputLatencyAvgMs(), r.inputLatencyP99Ms(), r.pipelineLatencyMs());
+        if (r.processCpuNanos() < 0) {
             System.out.println("  CPU do processo : indisponível nesta plataforma");
         } else {
             System.out.printf(Locale.ROOT, "  CPU do processo : %.3f s  (%.1f%% de um núcleo)%n",
-                    cpuNanos / 1e9, 100.0 * cpuNanos / (finishedAt - startedAt));
+                    r.processCpuNanos() / 1e9, 100.0 * (r.processCpuNanos() / 1e9) / r.totalSeconds());
         }
-        System.out.printf(Locale.ROOT, "  Memória (heap)  : %.1f MiB antes, %.1f MiB depois%n",
-                heapBefore / 1048576.0, usedHeap() / 1048576.0);
-        System.out.printf(Locale.ROOT, "  Checksum quadro : 0x%08x  (%d amostras)%n", checksum.getValue(), samples);
-        if (console instanceof NdsConsole ds) {
-            System.out.printf(Locale.ROOT, "  Estado CPU      : 0x%016x%n", ds.cpuStateHash());
-        } else if (console instanceof N64Console n64) {
-            System.out.printf(Locale.ROOT, "  Estado CPU      : 0x%016x%n", n64.cpuStateHash());
+        System.out.printf(Locale.ROOT, "  Memória (heap)  : %.1f MiB antes, %.1f MiB depois, %.1f MiB pico | GC: %d coletas (%d ms)%n",
+                r.heapBeforeMiB(), r.heapAfterMiB(), r.heapPeakMiB(), r.gcCount(), r.gcTimeMs());
+        System.out.printf(Locale.ROOT, "  Checksum quadro : 0x%08x  (%d amostras)%n", r.frameChecksum(), r.checksumSamples());
+        if (r.hasCpuStateHash()) {
+            System.out.printf(Locale.ROOT, "  Estado CPU      : 0x%016x%n", r.cpuStateHash());
         }
-        return 0;
+    }
+
+    private static void setComponentTiming(Console console, boolean enabled) {
+        if (console instanceof NdsConsole ds) ds.setComponentTiming(enabled);
+        else if (console instanceof N64Console n64) n64.setComponentTiming(enabled);
+        else if (console instanceof GameCubeConsole gc) gc.setComponentTiming(enabled);
+        else if (console instanceof N3dsConsole n3ds) n3ds.setComponentTiming(enabled);
     }
 
     private static long takeInternalAudioNanos(Console console) {
         if (console instanceof NdsConsole ds) return ds.takeAudioAdvanceNanos();
         if (console instanceof N64Console n64) return n64.takeAudioAdvanceNanos();
+        if (console instanceof GameCubeConsole gc) return gc.takeAudioAdvanceNanos();
+        if (console instanceof N3dsConsole n3ds) return n3ds.takeAudioAdvanceNanos();
         return 0L;
     }
 
     private static long takeInternalVideoNanos(Console console) {
         if (console instanceof NdsConsole ds) return ds.takeVideoRenderNanos();
+        if (console instanceof GameCubeConsole gc) return gc.takeVideoRenderNanos();
+        if (console instanceof N3dsConsole n3ds) return n3ds.takeVideoRenderNanos();
+        return 0L;
+    }
+
+    private static long cpuStateHash(Console console) {
+        if (console instanceof NdsConsole ds) return ds.cpuStateHash();
+        if (console instanceof N64Console n64) return n64.cpuStateHash();
+        if (console instanceof GameCubeConsole gc) return gc.cpuStateHash();
+        if (console instanceof N3dsConsole n3ds) return n3ds.cpuStateHash();
         return 0L;
     }
 
@@ -200,6 +501,24 @@ final class Benchmark {
     private static long usedHeap() {
         Runtime runtime = Runtime.getRuntime();
         return runtime.totalMemory() - runtime.freeMemory();
+    }
+
+    private static long totalGcCount() {
+        long sum = 0;
+        for (GarbageCollectorMXBean bean : ManagementFactory.getGarbageCollectorMXBeans()) {
+            long c = bean.getCollectionCount();
+            if (c > 0) sum += c;
+        }
+        return sum;
+    }
+
+    private static long totalGcTimeMs() {
+        long sum = 0;
+        for (GarbageCollectorMXBean bean : ManagementFactory.getGarbageCollectorMXBeans()) {
+            long t = bean.getCollectionTime();
+            if (t > 0) sum += t;
+        }
+        return sum;
     }
 
     private static long processCpuNanos() {

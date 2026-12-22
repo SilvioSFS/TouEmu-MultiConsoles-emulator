@@ -93,6 +93,16 @@
     </dependency>
     <dependency>
       <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-opengl</artifactId>
+      <version>${lwjgl.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-egl</artifactId>
+      <version>${lwjgl.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
       <artifactId>lwjgl</artifactId>
       <version>${lwjgl.version}</version>
       <classifier>natives-linux</classifier>
@@ -101,6 +111,13 @@
     <dependency>
       <groupId>org.lwjgl</groupId>
       <artifactId>lwjgl-sdl</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-linux</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-opengl</artifactId>
       <version>${lwjgl.version}</version>
       <classifier>natives-linux</classifier>
       <scope>runtime</scope>
@@ -115,6 +132,13 @@
     <dependency>
       <groupId>org.lwjgl</groupId>
       <artifactId>lwjgl-sdl</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-linux-arm64</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-opengl</artifactId>
       <version>${lwjgl.version}</version>
       <classifier>natives-linux-arm64</classifier>
       <scope>runtime</scope>
@@ -129,6 +153,13 @@
     <dependency>
       <groupId>org.lwjgl</groupId>
       <artifactId>lwjgl-sdl</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-windows</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-opengl</artifactId>
       <version>${lwjgl.version}</version>
       <classifier>natives-windows</classifier>
       <scope>runtime</scope>
@@ -143,6 +174,13 @@
     <dependency>
       <groupId>org.lwjgl</groupId>
       <artifactId>lwjgl-sdl</artifactId>
+      <version>${lwjgl.version}</version>
+      <classifier>natives-windows-arm64</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.lwjgl</groupId>
+      <artifactId>lwjgl-opengl</artifactId>
       <version>${lwjgl.version}</version>
       <classifier>natives-windows-arm64</classifier>
       <scope>runtime</scope>
@@ -201,6 +239,7 @@
         <jpackage.platform>linux</jpackage.platform>
         <jpackage.executable>jpackage</jpackage.executable>
         <jpackage.iconExtension>png</jpackage.iconExtension>
+        <touemu.gpuJvmFlag>-Dsun.java2d.opengl=true</touemu.gpuJvmFlag>
       </properties>
     </profile>
     <profile>
@@ -210,6 +249,7 @@
         <jpackage.platform>windows</jpackage.platform>
         <jpackage.executable>jpackage.exe</jpackage.executable>
         <jpackage.iconExtension>ico</jpackage.iconExtension>
+        <touemu.gpuJvmFlag>-Dsun.java2d.d3d=true</touemu.gpuJvmFlag>
       </properties>
     </profile>
     <profile>
@@ -262,6 +302,7 @@
                     <argument>--java-options</argument><argument>-XX:+UseG1GC</argument>
                     <argument>--java-options</argument><argument>-XX:MaxGCPauseMillis=10</argument>
                     <argument>--java-options</argument><argument>-XX:+TieredCompilation</argument>
+                    <argument>--java-options</argument><argument>${touemu.gpuJvmFlag}</argument>
                     <argument>--icon</argument><argument>${touemu.art}/touemu-icon.${jpackage.iconExtension}</argument>
                     <argument>--license-file</argument><argument>${project.basedir}/../LICENSE</argument>
                   </arguments>

@@ -35,12 +35,22 @@ public final class Arm11Cpu {
     private boolean halted;
     private boolean sleeping;
     private long executedInstructions;
+    private final Arm11Jit jit;
+    private boolean blockCacheEnabled = true;
 
     public Arm11Cpu(int coreId, N3dsMemory mem, SvcHandler svcHandler) {
         this.coreId = coreId;
         this.mem = mem;
         this.svcHandler = svcHandler;
+        this.jit = new Arm11Jit(mem);
     }
+
+    public boolean isJitEnabled() { return jit.isJitEnabled(); }
+    public void setJitEnabled(boolean enabled) { jit.setJitEnabled(enabled); }
+    public boolean isBlockCacheEnabled() { return blockCacheEnabled; }
+    public void setBlockCacheEnabled(boolean enabled) { this.blockCacheEnabled = enabled; }
+    public int jitCompiledBlocks() { return jit.compiledBlockCount(); }
+    public long jitExecutions() { return jit.jitExecutions(); }
 
     public void reset(int entryPc, int stackTop, int tlsAddress, boolean startHalted) {
         Arrays.fill(r, 0);
@@ -55,6 +65,7 @@ public final class Arm11Cpu {
         halted = startHalted;
         sleeping = false;
         executedInstructions = 0;
+        jit.clear();
     }
 
     public int coreId() { return coreId; }
@@ -84,6 +95,14 @@ public final class Arm11Cpu {
     public void setSleeping(boolean sleeping) { this.sleeping = sleeping; }
     public long executedInstructions() { return executedInstructions; }
 
+    public long stateHash() {
+        long h = 0xcbf29ce484222325L;
+        for (int reg : r) h = (h ^ reg) * 0x100000001b3L;
+        h = (h ^ cpsr) * 0x100000001b3L;
+        h = (h ^ fpscr) * 0x100000001b3L;
+        return h;
+    }
+
     void saveState(StateCodec.Writer w) {
         w.writeInts(r);
         w.writeInts(sBits);
@@ -110,6 +129,22 @@ public final class Arm11Cpu {
         halted = rd.readBoolean();
         sleeping = rd.readBoolean();
         executedInstructions = rd.readLong();
+        jit.clear();
+    }
+
+    void accountBlockInstructions(int count) {
+        this.executedInstructions += count;
+    }
+
+    boolean isBlockValid(int startPage, int endPage, int startVer, int endVer, int globalVer) {
+        return mem.codePages().isValid(startPage, endPage, startVer, endVer, globalVer);
+    }
+
+    void cmpHelper(int op1, int op2) {
+        int res = op1 - op2;
+        setNZ(res);
+        if (Integer.compareUnsigned(op1, op2) >= 0) cpsr |= FLAG_C; else cpsr &= ~FLAG_C;
+        if (((op1 ^ op2) & (op1 ^ res)) < 0) cpsr |= FLAG_V; else cpsr &= ~FLAG_V;
     }
 
     public int runSlice(int maxInstructions) {
@@ -118,8 +153,23 @@ public final class Arm11Cpu {
             sleeping = false;
             return 1;
         }
+        if (!blockCacheEnabled) {
+            int executed = 0;
+            while (executed < maxInstructions && !halted && !sleeping) {
+                step();
+                executed++;
+            }
+            return executed;
+        }
         int executed = 0;
         while (executed < maxInstructions && !halted && !sleeping) {
+            if ((cpsr & FLAG_T) == 0) {
+                Arm11Jit.CachedBlock block = jit.lookupOrDecode(r[15]);
+                if (block != null && executed + block.length <= maxInstructions) {
+                    executed += jit.executeBlock(block, this, r);
+                    continue;
+                }
+            }
             step();
             executed++;
         }
@@ -147,6 +197,10 @@ public final class Arm11Cpu {
         int pc = r[15];
         int insn = mem.read32(pc);
         r[15] = pc + 4;
+        return execDecodedArm(insn, pc);
+    }
+
+    int execDecodedArm(int insn, int pc) {
 
         int cond = insn >>> 28;
         if (cond == 0xF) {

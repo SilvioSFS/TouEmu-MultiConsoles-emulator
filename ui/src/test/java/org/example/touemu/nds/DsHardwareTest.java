@@ -381,4 +381,39 @@ class DsHardwareTest {
         bus.video.copyArgbTo(pixels);
         assertEquals(0xff0000ff, pixels[96 * 256 + 128]);
     }
+
+    @Test
+    void flash256KiBPageErasePageWriteAndStaleEepromMigrationWork() {
+        Eeprom flash = new Eeprom(262144);
+        // Simulate stale 64 KiB EEPROM save file on disk for a known 256 KiB Flash game (e.g. Metroid Prime Hunters)
+        byte[] staleEeprom = new byte[65536];
+        staleEeprom[0] = 0x12;
+        flash.restore(staleEeprom, true);
+        assertEquals(262144, flash.contents().length, "Flash chip must not shrink back to 64 KiB EEPROM");
+        assertEquals((byte) 0xff, flash.contents()[0], "Incompatible EEPROM->Flash migration must start clean 0xFF");
+
+        // Verify JEDEC ID 0x9F returns 0x20 0x40 0x12 for 256 KiB ST M45PE20
+        flash.transfer(0x9f);
+        assertEquals(0x20, flash.transfer(0));
+        assertEquals(0x40, flash.transfer(0));
+        assertEquals(0x12, flash.transfer(0));
+        flash.endTransfer();
+
+        // Write 0x5A at offset 0x000100 with Page Program (0x02), then partial Page Write (0x0A) at 0x000110 -> must NOT wipe 0x000100!
+        flash.transfer(0x06); flash.endTransfer(); // WREN
+        flash.transfer(0x02); flash.transfer(0x00); flash.transfer(0x01); flash.transfer(0x00); flash.transfer(0x5a); flash.endTransfer();
+        flash.transfer(0x06); flash.endTransfer(); // WREN
+        flash.transfer(0x0a); flash.transfer(0x00); flash.transfer(0x01); flash.transfer(0x10); flash.transfer(0xa5); flash.endTransfer();
+        assertEquals(0x5a, flash.contents()[0x100] & 0xff, "Partial Page Write 0x0A must preserve earlier bytes in page");
+        assertEquals(0xa5, flash.contents()[0x110] & 0xff, "Page Write 0x0A must write target byte");
+
+        // Page Erase (0xDB) erases the 256-byte page back to 0xFF without affecting the next page
+        flash.transfer(0x06); flash.endTransfer(); // WREN
+        flash.transfer(0x02); flash.transfer(0x00); flash.transfer(0x02); flash.transfer(0x00); flash.transfer(0x33); flash.endTransfer();
+        flash.transfer(0x06); flash.endTransfer(); // WREN
+        flash.transfer(0xdb); flash.transfer(0x00); flash.transfer(0x01); flash.transfer(0x00); flash.endTransfer();
+        assertEquals(0xff, flash.contents()[0x100] & 0xff, "Page Erase 0xDB must erase page 0x100");
+        assertEquals(0xff, flash.contents()[0x110] & 0xff, "Page Erase 0xDB must erase full 256-byte page");
+        assertEquals(0x33, flash.contents()[0x200] & 0xff, "Page Erase 0xDB must not touch adjacent page 0x200");
+    }
 }

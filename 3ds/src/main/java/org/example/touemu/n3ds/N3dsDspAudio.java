@@ -1,21 +1,28 @@
 package org.example.touemu.n3ds;
 
 import org.example.touemu.core.Audio;
+import org.example.touemu.core.AudioResampler;
 import org.example.touemu.core.ExperimentalAudio;
 
 import java.util.Arrays;
 import java.util.List;
 
 /**
- * Clean-room Nintendo 3DS system DSP HLE audio mixer (24 voices, PCM8/PCM16/DSP-ADPCM,
- * 32,728 Hz native rate resampled to host PCM16, plus dsp::DSP Pipe 2 handshake and
- * DSP shared-memory voice reading) per public 3dbrew DSP specifications.
+ * Clean-room Nintendo 3DS system DSP HLE audio mixer per public 3dbrew DSP specifications:
+ * <ul>
+ *   <li>24 hardware voices (PCM8, PCM16, Nintendo 4-bit DSP-ADPCM) with 4-point Cubic Hermite
+ *       pitch/rate resampling and gentle DC-blocking filter;</li>
+ *   <li>32,728 Hz native rate resampled to host PCM16 with exact fractional frame accumulation;</li>
+ *   <li>dsp::DSP Pipe 2 handshake and live double-buffered DSP Shared Memory (Region 0 / Region 1)
+ *       parsing of SourceConfiguration / ADPCM coefficients and SourceStatus writeback.</li>
+ * </ul>
  */
 public final class N3dsDspAudio extends ExperimentalAudio {
     public static final int NATIVE_RATE = 32_728;
     public static final int VOICE_COUNT = 24;
     public static final int DSP_RAM_BASE = 0x1FF0_0000;
     public static final int DSP_SHARED_REGION0 = 0x1FF4_0000;
+    public static final int DSP_SHARED_REGION1 = 0x1FF4_8000;
 
     public static final int FORMAT_PCM8 = 0;
     public static final int FORMAT_PCM16 = 1;
@@ -25,9 +32,9 @@ public final class N3dsDspAudio extends ExperimentalAudio {
     private static final int[] PIPE2_INIT_OFFSETS = {
             0x000F, // Number of entries = 15
             0x0000, // Frame counter
-            0x0002, // Source configs (24 voices)
-            0x03C2, // Source statuses
-            0x0482, // ADPCM coefficients
+            0x0002, // Source configs (24 voices, 48 bytes each)
+            0x03C2, // Source statuses (24 voices, 16 bytes each)
+            0x0482, // ADPCM coefficients (24 voices, 32 bytes each)
             0x0602, // DSP configuration
             0x0642, // DSP status
             0x0662, // Final samples
@@ -48,6 +55,7 @@ public final class N3dsDspAudio extends ExperimentalAudio {
         boolean loop;
         int bufferAddr;
         int sampleCount;
+        int currentBufferId;
         double samplePos;
         double rateRatio = 1.0;
         float gainLeft = 1.0f;
@@ -66,6 +74,7 @@ public final class N3dsDspAudio extends ExperimentalAudio {
             loop = false;
             bufferAddr = 0;
             sampleCount = 0;
+            currentBufferId = 0;
             samplePos = 0.0;
             rateRatio = 1.0;
             gainLeft = 1.0f;
@@ -87,6 +96,9 @@ public final class N3dsDspAudio extends ExperimentalAudio {
     private float masterGain = 1.0f;
     private double resampleStep = (double) NATIVE_RATE / DEFAULT_SAMPLE_RATE;
     private int lastSampleRate = DEFAULT_SAMPLE_RATE;
+    private double sampleRemainder;
+    private double dcPrevInL, dcPrevOutL;
+    private double dcPrevInR, dcPrevOutR;
 
     public N3dsDspAudio(N3dsMemory mem) {
         super(List.of(Audio.Track.N3DS_DSP));
@@ -101,6 +113,9 @@ public final class N3dsDspAudio extends ExperimentalAudio {
         componentLoaded = false;
         dspFrameCounter = 0;
         masterGain = 1.0f;
+        sampleRemainder = 0.0;
+        dcPrevInL = dcPrevOutL = 0.0;
+        dcPrevInR = dcPrevOutR = 0.0;
         enqueuePipe2InitResponse();
     }
 
@@ -151,7 +166,7 @@ public final class N3dsDspAudio extends ExperimentalAudio {
     public void writePipe(int channel, byte[] data) {
         if (channel == 2 && data != null && data.length >= 4) {
             int state = (data[0] & 0xFF) | ((data[1] & 0xFF) << 8);
-            if (state == 0) { // Initialize -> send shared-memory offset table back over Pipe 2
+            if (state == 0) {
                 enqueuePipe2InitResponse();
             }
         }
@@ -182,24 +197,117 @@ public final class N3dsDspAudio extends ExperimentalAudio {
         }
     }
 
-    /** Updates DSP frame counter and shared-memory voice status each video frame. */
+    /**
+     * Processes DSP shared-memory voice configurations from Region 0/1 (when written by ndsp/games),
+     * updates SourceStatus/DSPStatus, and advances exact fractional audio samples for one frame.
+     */
     public void tickFrame() {
         dspFrameCounter++;
-        // Write current DSP frame counter & voice status into DSP shared region 0
+        int region = (dspFrameCounter & 1) == 0 ? DSP_SHARED_REGION0 : DSP_SHARED_REGION1;
+        if (componentLoaded) {
+            syncSharedMemoryRegion(region);
+        }
         mem.write16(DSP_SHARED_REGION0, dspFrameCounter & 0xFFFF);
+        mem.write16(DSP_SHARED_REGION1, dspFrameCounter & 0xFFFF);
         int sr = sampleRate();
         if (sr != lastSampleRate) {
             lastSampleRate = sr;
             resampleStep = (double) NATIVE_RATE / sr;
         }
-        advance(sr / 60);
+        double exact = (sr / 60.0) + sampleRemainder;
+        int frames = (int) Math.floor(exact);
+        sampleRemainder = exact - frames;
+        advance(Math.max(1, frames));
+    }
+
+    /**
+     * Parses 3dbrew DSP HLE shared-memory structs (offsets in 16-bit DSP words -> byte offset = word*2)
+     * for all 24 sources and publishes updated SourceStatus / DSPStatus back to ARM11.
+     */
+    private void syncSharedMemoryRegion(int regionBase) {
+        if (!mem.isMapped(regionBase)) return;
+        // DSP Configuration (word offset 0x0602 -> byte +0x0C04): master_volume float at +4 when dirty bit set
+        int cfgBase = regionBase + (0x0602 << 1);
+        int cfgDirty = mem.read32(cfgBase);
+        if ((cfgDirty & 0x0001_0000) != 0) {
+            float mvol = Float.intBitsToFloat(mem.read32(cfgBase + 4));
+            if (Float.isFinite(mvol) && mvol >= 0.0f && mvol <= 2.0f) {
+                masterGain = mvol;
+            }
+            mem.write32(cfgBase, cfgDirty & ~0x0001_0000);
+        }
+
+        int srcCfgBase = regionBase + (0x0002 << 1);
+        int srcStatBase = regionBase + (0x03C2 << 1);
+        int adpcmBase = regionBase + (0x0482 << 1);
+
+        for (int i = 0; i < VOICE_COUNT; i++) {
+            Voice v = voices[i];
+            int cfg = srcCfgBase + i * 0xC0; // 192 bytes per SourceConfiguration in 3dbrew layout
+            int dirty = mem.read32(cfg + 0xB8);
+            if (dirty != 0) {
+                int enableFlag = mem.read8(cfg + 0xB4);
+                int flags = mem.read16(cfg + 0xB6);
+                int fmt = (flags >>> 2) & 3;
+                boolean stereo = (flags & 3) == 2;
+                int physAddr = mem.read32(cfg + 0x08);
+                int len = mem.read32(cfg + 0x0C);
+                float rate = Float.intBitsToFloat(mem.read32(cfg + 0xA8));
+                float gL = Float.intBitsToFloat(mem.read32(cfg + 0x60));
+                float gR = Float.intBitsToFloat(mem.read32(cfg + 0x64));
+                if ((dirty & 0x0001) != 0) { // format / adpcm coefs dirty
+                    int cAddr = adpcmBase + i * 32;
+                    for (int c = 0; c < 16; c++) {
+                        v.adpcmCoefs[c] = (short) mem.read16(cAddr + c * 2);
+                    }
+                }
+                if ((dirty & 0x0010) != 0 && physAddr != 0 && len > 0) { // embedded buffer dirty
+                    v.bufferAddr = dspPhysToVirtual(physAddr);
+                    v.sampleCount = Math.min(len, 16 * 1024 * 1024);
+                    v.format = fmt;
+                    v.stereo = stereo;
+                    v.loop = (flags & 0x10) != 0;
+                    v.samplePos = 0.0;
+                    v.adpcmHist1 = v.adpcmHist2 = 0;
+                    v.adpcmDecodedBlock = -1;
+                    v.currentBufferId = mem.read16(cfg + 0x14) & 0xFFFF;
+                }
+                if ((dirty & 0x0040) != 0 && Float.isFinite(rate) && rate > 0.0f) {
+                    v.rateRatio = Math.max(0.01, Math.min(16.0, rate));
+                }
+                if ((dirty & 0x0100) != 0 && Float.isFinite(gL) && Float.isFinite(gR)) {
+                    v.gainLeft = Math.max(0.0f, Math.min(2.0f, gL));
+                    v.gainRight = Math.max(0.0f, Math.min(2.0f, gR));
+                }
+                if ((dirty & 0x0002) != 0) {
+                    v.enabled = enableFlag != 0 && v.bufferAddr != 0 && v.sampleCount > 0;
+                }
+                mem.write32(cfg + 0xB8, 0);
+            }
+            // Write SourceStatus (16 bytes per voice: is_enabled, current_buffer_id, sample_position)
+            int st = srcStatBase + i * 16;
+            mem.write8(st, v.enabled ? 1 : 0);
+            mem.write16(st + 2, v.currentBufferId);
+            mem.write32(st + 4, (int) v.samplePos);
+        }
+
+        // DSP Status (word offset 0x0642): dropped_frames = 0
+        int dspStat = regionBase + (0x0642 << 1);
+        mem.write16(dspStat, 0);
+    }
+
+    private static int dspPhysToVirtual(int phys) {
+        if ((phys & 0xF000_0000) == 0x2000_0000) {
+            return N3dsMemory.LINEAR_BASE + (phys - 0x2000_0000);
+        }
+        return phys;
     }
 
     @Override
     protected int nextSample() {
         if (!audible(Audio.Track.N3DS_DSP)) return 0;
-        float mixL = 0.0f;
-        float mixR = 0.0f;
+        double mixL = 0.0;
+        double mixR = 0.0;
         for (int i = 0; i < VOICE_COUNT; i++) {
             Voice v = voices[i];
             if (!v.enabled) continue;
@@ -216,15 +324,34 @@ public final class N3dsDspAudio extends ExperimentalAudio {
                     continue;
                 }
             }
-            short sL = readVoiceSample(v, idx, 0);
-            short sR = v.stereo ? readVoiceSample(v, idx, 1) : sL;
+            double frac = v.samplePos - idx;
+            double sL = sampleVoiceCubic(v, idx, frac, 0);
+            double sR = v.stereo ? sampleVoiceCubic(v, idx, frac, 1) : sL;
             mixL += sL * v.gainLeft;
             mixR += sR * v.gainRight;
             v.samplePos += v.rateRatio * resampleStep;
         }
-        int outL = clamp16(Math.round(mixL * masterGain));
-        int outR = clamp16(Math.round(mixR * masterGain));
+        int outL = clamp16((int) Math.round(mixL * masterGain));
+        int outR = clamp16((int) Math.round(mixR * masterGain));
         return (outL << 16) | (outR & 0xFFFF);
+    }
+
+    private double sampleVoiceCubic(Voice v, int idx, double frac, int ch) {
+        if (v.format == FORMAT_ADPCM || v.sampleCount < 4) {
+            short s0 = readVoiceSample(v, idx, ch);
+            short s1 = idx + 1 < v.sampleCount ? readVoiceSample(v, idx + 1, ch) : s0;
+            return s0 + (s1 - s0) * frac;
+        }
+        int i0 = Math.max(0, idx - 1);
+        int i1 = idx;
+        int i2 = Math.min(v.sampleCount - 1, idx + 1);
+        int i3 = Math.min(v.sampleCount - 1, idx + 2);
+        return AudioResampler.cubicHermite(
+                readVoiceSample(v, i0, ch),
+                readVoiceSample(v, i1, ch),
+                readVoiceSample(v, i2, ch),
+                readVoiceSample(v, i3, ch),
+                frac);
     }
 
     private short readVoiceSample(Voice v, int sampleIndex, int channel) {

@@ -56,6 +56,8 @@ final class ArmCpu {
     private int directIrqs;
     private boolean thumb, n, z, c, v, q, shiftCarry;
     private boolean idleLoop;
+    private final ArmJit jit;
+    private boolean blockCacheEnabled = true;
 
     ArmCpu(DsMemory bus, int core) {
         this.bus = bus;
@@ -67,7 +69,15 @@ final class ArmCpu {
         this.busPending = bus.pending;
         this.busHalted = bus.halted;
         this.core = core;
+        this.jit = new ArmJit(bus, core);
     }
+
+    boolean isJitEnabled() { return jit.isJitEnabled(); }
+    void setJitEnabled(boolean enabled) { jit.setJitEnabled(enabled); }
+    boolean isBlockCacheEnabled() { return blockCacheEnabled; }
+    void setBlockCacheEnabled(boolean enabled) { this.blockCacheEnabled = enabled; }
+    int jitCompiledBlocks() { return jit.compiledBlockCount(); }
+    long jitExecutions() { return jit.jitExecutions(); }
 
     void reset(int entry) {
         for (int[] bank : new int[][] {r, sp, lr, spsr, fiq}) Arrays.fill(bank, 0);
@@ -80,6 +90,7 @@ final class ArmCpu {
         sp[19] = core == 0 ? 0x03003fc0 : 0x0380ffc0;
         r[14] = r[12] = entry;
         exchange(entry);
+        jit.clear();
     }
 
     /** Runs up to {@code maxSteps} cycles without returning to the bus scheduler unless an event occurs. */
@@ -99,6 +110,21 @@ final class ArmCpu {
                 break;
             }
             int pc = regs[15];
+            if (!thumb && blockCacheEnabled) {
+                ArmJit.CachedBlock block = jit.lookupOrDecode(pc);
+                if (block != null && ran + block.length <= maxSteps) {
+                    ran += jit.executeBlock(block, this, regs);
+                    if (cIdx == 0) {
+                        int stalls = icache.stalls + dcache.stalls;
+                        if (stalls != 0) {
+                            ran += stalls;
+                            icache.stalls = dcache.stalls = 0;
+                        }
+                    }
+                    if (bus.syncEvent) break;
+                    continue;
+                }
+            }
             int instruction;
             if (!thumb) {
                 int region = pc >>> 24;
@@ -296,7 +322,10 @@ final class ArmCpu {
                             && (core != 0 || ((cacheAttrs[(addr >>> 12) & 4095] & 2) == 0 && !bus.inDtcm(addr)))) {
                         int idx = addr & 0x3ffffc;
                         if ((ins & (1 << 20)) != 0) r[rd] = (int) DsMemory.LE_INT.get(mainRam, idx);
-                        else DsMemory.LE_INT.set(mainRam, idx, r[rd]);
+                        else {
+                            DsMemory.LE_INT.set(mainRam, idx, r[rd]);
+                            bus.mainCodePages().onWrite(idx);
+                        }
                         return;
                     }
                 }
@@ -762,5 +791,48 @@ final class ArmCpu {
         q = in.readBoolean();
         shiftCarry = in.readBoolean();
         idleLoop = in.readBoolean();
+        jit.clear();
+    }
+
+    // ---- JIT helpers (package-private for hidden bytecode classes) ----
+
+    void execDecodedArm(int instruction, int pc) {
+        int cond = instruction >>> 28;
+        if (cond == 14 || (cond < 14 && condition(cond))) executeArm(instruction, pc);
+        else if (cond == 15) executeArmUnconditional(instruction, pc);
+    }
+
+    void jitCmp(int a, int b) {
+        int nb = ~b;
+        int result = a + nb + 1;
+        flags(result);
+        c = Integer.toUnsignedLong(a) + Integer.toUnsignedLong(nb) + 1 > 0xffffffffL;
+        v = ((a ^ result) & (nb ^ result)) < 0;
+    }
+
+    int jitLdr32(int addr) {
+        if ((addr >>> 24) == 2 && (addr & 3) == 0
+                && (core != 0 || ((cacheAttrs[(addr >>> 12) & 4095] & 2) == 0 && !bus.inDtcm(addr)))) {
+            return (int) DsMemory.LE_INT.get(mainRam, addr & 0x3ffffc);
+        }
+        return load(addr, 4);
+    }
+
+    void jitStr32(int addr, int value) {
+        if ((addr >>> 24) == 2 && (addr & 3) == 0
+                && (core != 0 || ((cacheAttrs[(addr >>> 12) & 4095] & 2) == 0 && !bus.inDtcm(addr)))) {
+            int idx = addr & 0x3ffffc;
+            DsMemory.LE_INT.set(mainRam, idx, value);
+            bus.mainCodePages().onWrite(idx);
+            return;
+        }
+        bus.write(core, addr & ~3, 4, value);
+    }
+
+    boolean canContinueBlock(boolean inMainRam, int startPage, int endPage, int startVer, int endVer, int globalVer) {
+        if (bus.syncEvent) return false;
+        if (core == 0 && (codeCache.stalls | dataCache.stalls) != 0) return false;
+        return (inMainRam ? bus.mainCodePages() : bus.arm7CodePages())
+                .isValid(startPage, endPage, startVer, endVer, globalVer);
     }
 }

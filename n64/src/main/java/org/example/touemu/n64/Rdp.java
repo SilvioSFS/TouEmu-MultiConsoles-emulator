@@ -26,6 +26,26 @@ final class Rdp {
     private final RdpTextures textures = new RdpTextures();
     private int modes, render, blend, depthAddress;
     private int fog, primitiveDepth;
+    private RdpGlBackend glBackend;
+    private final float[] glVx = new float[12];
+    private final float[] glVy = new float[12];
+    private final float[] glVz = new float[12];
+    private final float[] glVr = new float[12];
+    private final float[] glVg = new float[12];
+    private final float[] glVb = new float[12];
+    private final float[] glVa = new float[12];
+    private final float[] glVs = new float[12];
+    private final float[] glVt = new float[12];
+    private final float[] glVw = new float[12];
+
+    void attachGlBackend(RdpGlBackend backend) {
+        if (this.glBackend != null && this.glBackend != backend) {
+            this.glBackend.close();
+        }
+        this.glBackend = backend;
+    }
+
+    RdpGlBackend glBackend() { return glBackend; }
 
     Rdp(byte[] ram) {
         this(ram, null);
@@ -68,6 +88,7 @@ final class Rdp {
         firstCycle.configure(0, 0, false);
         lastCycle.configure(0, 0, true);
         textures.reset();
+        if (glBackend != null) glBackend.reset();
     }
 
     int read(int offset) {
@@ -116,12 +137,21 @@ final class Rdp {
             switch (op) {
                 case 0, 0x26, 0x27, 0x28, 0x2a, 0x2b, 0x2c -> { }
                 case 8, 9, 10, 11, 12, 13, 14, 15, 0x24, 0x25, 0x36 -> {
-                    for (int i = 0; i < samples.length; i++) {
-                        target = samples[i];
-                        if (op == 0x36) fill(first, second);
-                        else if (op >= 0x24) textureRectangle(first, second, op == 0x25);
-                        else if (samples.length == 1) triangle(op, first, second, 0.5, 0.5);
-                        else triangle(op, first, second, 0.25 + (i & 1) * 0.5, 0.25 + (i >> 1) * 0.5);
+                    if (glBackend != null && colorAddress == depthAddress && op == 0x36) {
+                        glBackend.clearDepth();
+                    }
+                    if (useGlForCurrentTarget()) {
+                        if (op == 0x36) glFill(first, second);
+                        else if (op >= 0x24) glTextureRectangle(first, second, op == 0x25);
+                        else glTriangle(op, first, second);
+                    } else {
+                        for (int i = 0; i < samples.length; i++) {
+                            target = samples[i];
+                            if (op == 0x36) fill(first, second);
+                            else if (op >= 0x24) textureRectangle(first, second, op == 0x25);
+                            else if (samples.length == 1) triangle(op, first, second, 0.5, 0.5);
+                            else triangle(op, first, second, 0.25 + (i & 1) * 0.5, 0.25 + (i >> 1) * 0.5);
+                        }
                     }
                 }
                 case 0x29 -> sync = true;
@@ -130,6 +160,7 @@ final class Rdp {
                     minY = (first >>> 2) & 1023;
                     maxX = (second >>> 14) & 1023;
                     maxY = (second >>> 2) & 1023;
+                    if (glBackend != null) glBackend.setScissor(minX, minY, maxX, maxY);
                 }
                 case 0x2e -> primitiveDepth = second >>> 16;
                 case 0x2f -> {
@@ -137,7 +168,17 @@ final class Rdp {
                     render = second;
                     cycleType = (first >>> 20) & 3;
                 }
-                case 0x30, 0x32, 0x33, 0x34, 0x35, 0x3d -> textures.command(op, first, second, ram);
+                case 0x30, 0x32, 0x33, 0x34, 0x35, 0x3d -> {
+                    if (op == 0x3d && glBackend != null) {
+                        int texImgAddr = second & 0x00ffffff;
+                        if (glBackend.hasColorSurface(texImgAddr)) {
+                            int imgW = (first & 1023) + 1;
+                            int imgBytes = ((first >>> 19) & 3) == 3 ? 4 : 2;
+                            glBackend.syncSurfaceToRdram(texImgAddr, ram, imgW, imgBytes, Math.max(240, imgW * 3 / 4));
+                        }
+                    }
+                    textures.command(op, first, second, ram);
+                }
                 case 0x37 -> color = second;
                 case 0x38 -> fog = second;
                 case 0x39 -> blend = second;
@@ -149,6 +190,7 @@ final class Rdp {
                 case 0x3c -> {
                     firstCycle.configure(first, second, false);
                     lastCycle.configure(first, second, true);
+                    if (glBackend != null) glBackend.setCombineMode(first, second);
                 }
                 case 0x3e -> depthAddress = second & 0x00fffff8;
                 case 0x3f -> setColorImage(first, second);
@@ -174,6 +216,133 @@ final class Rdp {
         colorFormat = format;
         stride = (first & 1023) + 1;
         bytes = size == 1 ? 1 : size == 2 ? 2 : 4;
+        if (useGlForCurrentTarget()) {
+            glBackend.setColorImage(colorAddress, stride, bytes);
+        }
+    }
+
+    private boolean useGlForCurrentTarget() {
+        return glBackend != null && colorFormat == 0 && bytes >= 2 && stride >= 160 && colorAddress != depthAddress;
+    }
+
+    private void glFill(int first, int second) {
+        if (bytes == 0 || cycleType == 2) return;
+        int inclusive = cycleType == 3 ? 1 : 0;
+        int right = Math.min(Math.min(maxX, stride), ((first >>> 14) & 1023) + inclusive);
+        int bottom = Math.min(maxY, ((first >>> 2) & 1023) + inclusive);
+        int left = Math.max(minX, (second >>> 14) & 1023);
+        int top = Math.max(minY, (second >>> 2) & 1023);
+        if (left < right && top < bottom) {
+            glBackend.fillRect(left, top, right, bottom, cycleType, color, bytes, render, blend, fog, colors);
+        }
+    }
+
+    private void glTextureRectangle(int first, int second, boolean flip) {
+        int s = word(current + 8), delta = word(current + 12);
+        int ds = (short) (delta >>> 16), dt = (short) delta;
+        int left = (second >>> 14) & 1023, top = (second >>> 2) & 1023;
+        int right = ((first >>> 14) & 1023) + (cycleType == 2 ? 1 : 0);
+        int bottom = ((first >>> 2) & 1023) + (cycleType == 2 ? 1 : 0);
+        if (cycleType == 2) ds >>= 2;
+        if (left >= right || top >= bottom) return;
+        int tile = (second >>> 24) & 7;
+        float s0 = (short) (s >>> 16) / 32.0f;
+        float t0 = (short) s / 32.0f;
+        float dsf = ds / 1024.0f;
+        float dtf = dt / 1024.0f;
+        glBackend.textureRect(left, top, right, bottom, tile, flip, s0, t0, dsf, dtf,
+                cycleType, modes, render, blend, fog, colors, textures);
+    }
+
+    private void glTriangle(int op, int first, int second) {
+        boolean shaded = (op & 4) != 0, textured = (op & 2) != 0;
+        int rgba = current + 32, stw = rgba + (shaded ? 64 : 0), zOff = stw + (textured ? 64 : 0);
+        if (shaded) coefficients(rgba, 0, 4);
+        if (textured) coefficients(stw, 4, 3);
+        boolean zBuffer = (op & 1) != 0;
+        int z0 = zBuffer ? word(zOff) : 0, dzdx = zBuffer ? word(zOff + 4) : 0, dzde = zBuffer ? word(zOff + 8) : 0;
+        int tile = (first >>> 16) & 7;
+        boolean perspective = (modes & 0x80000) != 0;
+        double top = yCoordinate(second), mid = yCoordinate(second >>> 16), bottom = yCoordinate(first);
+        double floorTop = Math.floor(top);
+        int vCount = 0;
+
+        if (mid > top) {
+            double dy0 = top - floorTop;
+            double dy1 = mid - floorTop;
+            double xm0 = edge(16, dy0), xn0 = edge(24, dy0);
+            double xm1 = edge(16, dy1), xn1 = edge(24, dy1);
+            vCount = emitGlTrapezoid(vCount, top, mid, dy0, dy1, xm0, xn0, xm1, xn1,
+                    shaded, textured, zBuffer, perspective, z0, dzdx, dzde);
+        }
+        if (bottom > mid) {
+            double dy1 = mid - floorTop;
+            double dy2 = bottom - floorTop;
+            double xm1 = edge(16, dy1), xn1 = edge(8, 0.0);
+            double xm2 = edge(16, dy2), xn2 = edge(8, bottom - mid);
+            vCount = emitGlTrapezoid(vCount, mid, bottom, dy1, dy2, xm1, xn1, xm2, xn2,
+                    shaded, textured, zBuffer, perspective, z0, dzdx, dzde);
+        }
+        if (vCount >= 3) {
+            glBackend.drawTriangle(vCount, glVx, glVy, glVz, glVr, glVg, glVb, glVa, glVs, glVt, glVw,
+                    shaded, textured, zBuffer, perspective, tile, cycleType, modes, render, blend, fog, colors, textures);
+        }
+    }
+
+    private int emitGlTrapezoid(int idx, double y0, double y1, double dy0, double dy1,
+                                double xm0, double xn0, double xm1, double xn1,
+                                boolean shaded, boolean textured, boolean zBuffer, boolean perspective,
+                                int z0, int dzdx, int dzde) {
+        if (idx + 6 > glVx.length) return idx;
+        boolean topDeg = Math.abs(xn0 - xm0) < 1e-4;
+        boolean botDeg = Math.abs(xn1 - xm1) < 1e-4;
+        if (topDeg && botDeg) return idx;
+        if (!topDeg) {
+            putGlVertex(idx++, xm0, y0, 0.0, dy0, shaded, textured, zBuffer, perspective, z0, dzdx, dzde);
+            putGlVertex(idx++, xn0, y0, xn0 - xm0, dy0, shaded, textured, zBuffer, perspective, z0, dzdx, dzde);
+            putGlVertex(idx++, xm1, y1, 0.0, dy1, shaded, textured, zBuffer, perspective, z0, dzdx, dzde);
+        }
+        if (!botDeg) {
+            putGlVertex(idx++, xn0, y0, xn0 - xm0, dy0, shaded, textured, zBuffer, perspective, z0, dzdx, dzde);
+            putGlVertex(idx++, xn1, y1, xn1 - xm1, dy1, shaded, textured, zBuffer, perspective, z0, dzdx, dzde);
+            putGlVertex(idx++, xm1, y1, 0.0, dy1, shaded, textured, zBuffer, perspective, z0, dzdx, dzde);
+        }
+        return idx;
+    }
+
+    private void putGlVertex(int idx, double x, double y, double dx, double dy,
+                             boolean shaded, boolean textured, boolean zBuffer, boolean perspective,
+                             int z0, int dzdx, int dzde) {
+        glVx[idx] = (float) x;
+        glVy[idx] = (float) y;
+        if ((render & 4) != 0) {
+            glVz[idx] = (primitiveDepth & 0xFFFF) / 65535.0f;
+        } else if (zBuffer) {
+            double cz = z0 + dx * dzdx + dy * dzde;
+            glVz[idx] = (float) Math.max(0.0, Math.min(1.0, (cz / 32768.0) / 65535.0));
+        } else {
+            glVz[idx] = 0.0f;
+        }
+        if (shaded) {
+            glVr[idx] = clamp((int) interpolate(0, dx, dy)) / 255.0f;
+            glVg[idx] = clamp((int) interpolate(1, dx, dy)) / 255.0f;
+            glVb[idx] = clamp((int) interpolate(2, dx, dy)) / 255.0f;
+            glVa[idx] = clamp((int) interpolate(3, dx, dy)) / 255.0f;
+        } else {
+            glVr[idx] = glVg[idx] = glVb[idx] = glVa[idx] = 1.0f;
+        }
+        if (textured) {
+            double cs = interpolate(4, dx, dy);
+            double ct = interpolate(5, dx, dy);
+            double cw = interpolate(6, dx, dy);
+            double scale = perspective && cw > 0 ? 1024.0 / cw : 1.0 / 32.0;
+            glVs[idx] = (float) (cs * scale);
+            glVt[idx] = (float) (ct * scale);
+            glVw[idx] = (float) cw;
+        } else {
+            glVs[idx] = glVt[idx] = 0.0f;
+            glVw[idx] = 1.0f;
+        }
     }
 
     private void fill(int first, int second) {

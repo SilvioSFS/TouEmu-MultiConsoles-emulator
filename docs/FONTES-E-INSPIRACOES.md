@@ -231,6 +231,73 @@ Esta política vale para **toda nova integração de console** e para **toda gra
 
 ---
 
+## Arquitetura de compilação dinâmica em bytecode JVM (Marco 3 — implementação limpa MIT)
+
+- **Escopo:** `JvmBytecodeEmitter` e `CodePageInvalidator` em `core/`, integrados aos quatro núcleos Java prioritários em ordem de necessidade: **PowerPC Gekko** (`GekkoJit`), **ARM11** (`Arm11Jit`), **MIPS R4300i** (`MipsJit`) e **DS ARM9/ARM7** (`ArmJit`). NES, GB/GBC e GBA seguem em núcleos nativos C (`binjnes`/`mGBA`), já operando entre 604 e 3.202 FPS sem necessidade de JIT.
+- **Documentação pública consultada:**
+  - [Java Virtual Machine Specification (JVMS §4 — The `class` File Format e §4.7.4 `StackMapTable`)](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html) e `java.lang.invoke.MethodHandles.Lookup#defineHiddenClass` (JDK 17+).
+  - [GBATEK — NDS DMA Control Register (`DMACNT_H` disparo em borda de subida `0 → 1` do bit 31)](https://mgba-emu.github.io/gbatek/#dsdmatransfers) e `CP15 c7, c7, 0` (invalidação conjunta de ICache e DCache).
+  - [n64brew wiki / NEC VR4300 User's Manual](https://n64brew.dev/wiki/VR4300): deslocamento aritmético de 64 bits com extensão de sinal em `SRA` e `SRAV` (`(int)(b >> shift)` / `(int)(b >> (a & 31))`).
+- **Emuladores / técnicas usadas como inspiração (apenas ideias públicas, zero cópia de código):**
+  - **Dolphin** (blocos básicos PowerPC e invalidação por páginas de 4 KiB), **Citra/Azahar** (blocos básicos ARMv6K), **Mupen64Plus/ares** (pares desvio + delay-slot seguro no VR4300), **melonDS** (coerência ICache/DCache ARM9 e borda de subida do DMA) e arquitetura de **JIT de dois níveis com profiling quente e cache negativa** (HotSpot/LuaJIT).
+- **Técnicas adotadas:**
+  - **Emissor `.class` v61 (Java 17) sem dependências externas (`JvmBytecodeEmitter`):** gera bytecode JVM válido com `StackMapTable` (`FULL_FRAME`) e carrega classes ocultas no próprio pacote da CPU via `MethodHandles.Lookup.defineHiddenClass`, permitindo ao HotSpot C2 baixar blocos quentes para código nativo x86-64/ARM64.
+  - **Invalidação de código automodificável (`CodePageInvalidator`):** rastreia versões de páginas de 4 KiB com barreira leve (leitura de `boolean[] hasCode`) em escritas da CPU, DMAs (DVD/EXI/PI/SI/SP/DS), evicção de DCache ARM9 e flush de ICache CP15, inclusive com checagem no meio do bloco após instruções de escrita.
+  - **Profiling quente e cache negativa (`COMPILE_THRESHOLD = 256`, `MAX_COMPILED_CLASSES = 128`):** evita compilação de blocos frios/curtos e impede re-decodificação repetida de instruções FPU/CP0/curtas, eliminando pausas de compilação e despacho megamórfico excessivo.
+  - **Fallback Android (ART/Dalvik):** `JvmBytecodeEmitter.isJitSupported()` detecta automaticamente `Dalvik`/`Android` (ou `-Dtouemu.jit=false`) e mantém execução estável via interpretador / blocos em cache sem tentar gerar classes `.class`.
+
+---
+
+## Arquitetura de vídeo por GPU OpenGL 3.3 Core (Marco 4 — implementação limpa MIT)
+
+- **Escopo:** motor OpenGL 3.3+ Core em `ui/gl/` (`GlContext`, `GlShaderLibrary`, `GlFramebuffer`, `GlTextureCache`, `OpenGlBackendFactory`) + configuração/cache compartilhados em `core/` (`GpuRendererConfig`, `ShaderDiskCache`, sem dependências LWJGL) + contratos e geradores GLSL limpos para **Nintendo 64** (`RdpGlBackend`, `RdpShaderGen`, `N64GlBackend`), **GameCube** (`FlipperGlBackend`, `FlipperShaderGen`, `GameCubeGlBackend`), **Nintendo 3DS** (`Pica200GlBackend`, `PicaShaderGen`, `N3dsGlBackend`) e **Nintendo DS** (`DsGlBackend`, `DsShaderGen`, `NdsGlBackend` + cache de paleta 2D `paletteArgb[1024]` em `DsVideo`).
+- **Documentação pública consultada:**
+  - [OpenGL 3.3 Core Profile Specification & GLSL 330](https://registry.khronos.org/OpenGL/specs/gl/) (`ARB_get_program_binary` / GL 4.1, `ARB_framebuffer_object`, `GL_BGRA` / `GL_UNSIGNED_INT_8_8_8_8_REV` para leitura zero-swizzle) e [EGL 1.5 / `EGL_EXT_device_enumeration` / `EGL_PLATFORM_SURFACELESS_MESA`](https://registry.khronos.org/EGL/).
+  - [n64brew wiki — RDP Commands & Color Combiner](https://n64brew.dev/wiki/Reality_Display_Processor) (equações 1-cycle/2-cycle `(A-B)*C+D`, TMEM, `VI_ORIGIN` overscan e modos de mistura/neblina).
+  - [YAGCD — Flipper GX / BP / TEV](https://www.gc-forever.com/yagcd/) (16 estágios TEV `d ± mix(a, b, c)`, shift/clamp e cópia EFB→XFB).
+  - [3dbrew — GPU / PICA200 Internal Registers](https://www.3dbrew.org/wiki/GPU/Internal_Registers) (6 estágios TEV `0x0C0..0x0FF`, texturas 8×8 Morton Z-order, GSP `SetDisplayTransfer` e telas estereoscópicas).
+  - [GBATEK — DS 3D Video & 2D Palette RAM](https://mgba-emu.github.io/gbatek/#ds3dvideo) (modos Modulation/Decal/Toon, 7 formatos de textura DS, `ALPHA_TEST_REF`, neblina 3D e Palette RAM BGR555).
+- **Emuladores / técnicas usadas como inspiração (apenas ideias públicas, zero cópia de código):**
+  - **Dolphin** (estratégia **uber-shader imediato + geração assíncrona de shaders especializados + cache binário em disco** para eliminar travadinhas na primeira compilação de combinações TEV).
+  - **Citra / Azahar** (cache de superfícies/FBOs por endereço físico/virtual de framebuffer, `DisplayTransfer` GPU→GPU e composição estereoscópica em shader).
+  - **GLideN64 / Mupen64Plus / ParaLLEl** (tradução do Color Combiner 1/2 ciclos para GLSL, cache de texturas TMEM por hash de conteúdo e opção de manter rasterizador software para precisão).
+  - **melonDS** (motor 3D opcional em OpenGL com resolução interna escalável preservando composição 2D/3D e captura de quadro, combinado a cache de paleta 2D por escrita).
+- **Técnicas adotadas e compromisso precisão vs. desempenho:**
+  - **Isolamento Android:** nenhum módulo fora de `ui/` importa `org.lwjgl.*`; os módulos de console expõem apenas interfaces Java puras e geradores de strings GLSL, mantendo o Android compilando em `--release 17` sem dependências nativas extras.
+  - **Precisão primeiro:** todos os 4 renderizadores por software permanecem intactos e selecionáveis a qualquer momento (**Emulação → Desempenho → Renderizador 3D → Software (Precisão)** ou `-Dtouemu.gpu=software`). No N64, alvos offscreen não-RGBA (`I8`/`CI8`/`IA`) seguem automaticamente no caminho software para não quebrar efeitos especiais (como o menu de pausa de *Zelda OoT*).
+  - **Validação:** shaders de todos os 4 consoles compilados e testados ao vivo em **AMD Radeon RX 580 (Mesa 25.2.8 OpenGL 4.6 Core)**; resultados completos em [DESEMPENHO.md](DESEMPENHO.md#03-resultados-medidos--marco-4-vídeo-por-gpu-opengl-33-core--cache-2d-do-ds) e [ESTADO-DO-PROJETO.md](ESTADO-DO-PROJETO.md).
+
+---
+
+## Arquitetura de áudio, DSP HLE e Controle Dinâmico da Taxa (Marco 5 — implementação limpa MIT)
+
+- **Escopo:** `AudioResampler` e `DynamicRateControl` em `core/` (compartilhados entre desktop `AudioOutput` e Android `GameSession`), além de melhorias HLE/reamostragem em `GameCubeAudio`/`GameCubeDsp`, `N3dsDspAudio` e `DsAudio`.
+- **Documentação pública consultada:**
+  - Artigo técnico público *Dynamic Rate Control for Retro Game Emulators* (Hans-Kristian Arntzen / RetroArch) — fórmula de controle proporcional suavizado (±0,5% máximo, abaixo do JND auditivo humano) para sincronização contínua sem estalos nem underruns.
+  - Interpolação polinomial **Cubic Hermite (Catmull-Rom) de 4 pontos** e filtro bloqueador de DC de 1ª ordem (`y[n] = x[n] - x[n-1] + R·y[n-1]`, `R = 0,995`).
+  - [YAGCD — GameCube DSP/AI & AX HLE](https://www.gc-forever.com/yagcd/) (ADPCM 4 bits de 8 bytes → 14 amostras, caixas de correio `0xBABE_xxxx`, listas de blocos de parâmetros de voz `AXPB`).
+  - [3dbrew — DSP Shared Memory](https://www.3dbrew.org/wiki/DSP_Services#DSP_Shared_Memory) (regiões duplas `0x1FF40000`/`0x1FF48000`, `SourceConfiguration`, `SourceStatus`, `ADPCM Coefficients`, `DSPConfiguration`, `DSPStatus`).
+  - [GBATEK — DS Sound Channels](https://mgba-emu.github.io/gbatek/#dssound) (16 canais ARM7 PCM8/PCM16/IMA-ADPCM/PSG).
+- **Emuladores usados como inspiração (apenas ideias públicas, zero cópia de código):**
+  - **Dolphin** (DSP HLE AX em alto nível sobre 64 vozes + acumulador fracionário de AI DMA), **Citra / Azahar** (processamento HLE das 24 fontes na memória compartilhada dupla do DSP), **melonDS** (interpolação por canal no mixer ARM7) e **RetroArch** (Dynamic Rate Control).
+- **Validação:** 192 testes unitários (`Marco5AudioTest`), Android `--release 17` (`PreviewTest 9/9`) e benchmarks RX 580 com **0 underruns** em GameCube (*Luigi's Mansion*), 3DS (*Pokémon X*) e DS (*Metroid Prime Hunters*); resultados completos em [DESEMPENHO.md](DESEMPENHO.md#04-resultados-medidos--marco-5-áudio-dsp-hle-reamostragem-e-controle-dinâmico-da-taxa).
+
+---
+
+## Suítes públicas de precisão usadas na validação (Marco 1)
+
+Nenhuma ROM de teste é armazenada no repositório; todas são executadas externamente via `TouEmu --accuracy`:
+
+- **NES:** `nestest` (Kevin Horton) e suítes do Blargg (`instr_test-v5`, `apu_test`, `blargg_ppu_tests_2005.09.15b` via [christopherpow/nes-test-roms](https://github.com/christopherpow/nes-test-roms)).
+- **GB / GBC:** [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) agregando Blargg (`cpu_instrs`), [Mooneye Test Suite](https://github.com/Gekkio/mooneye-test-suite) (`acceptance/bits`, `acceptance/timer`) e [dmg-acid2 / cgb-acid2](https://github.com/mattcurrie/cgb-acid2).
+- **GBA:** [jsmolka/gba-tests](https://github.com/jsmolka/gba-tests) e [destoer/armwrestler-gba-fixed](https://github.com/destoer/armwrestler-gba-fixed).
+- **Nintendo DS:** [RockPolish/rockwrestler](https://github.com/RockPolish/rockwrestler) (`rockwrestler.nds`).
+- **Nintendo 64:** [Dillonb/n64-tests](https://github.com/Dillonb/n64-tests) (26 ROMs de instruções VR4300) e [PeterLemon/N64](https://github.com/PeterLemon/N64) (`CPUADD`, `CPUMULT`, `CP1ADD`).
+- **Nintendo GameCube:** [migsantiago/sl_gc_tester](https://github.com/migsantiago/sl_gc_tester) (`gctester_v0.4.dol`).
+- **Nintendo 3DS:** [joel16/3DSident](https://github.com/joel16/3DSident) (`3DSident.3dsx`).
+
+---
+
 ## Modelo para novos consoles e grandes otimizações
 
 Ao iniciar uma nova integração de console ou uma otimização estrutural, adicione uma seção acima

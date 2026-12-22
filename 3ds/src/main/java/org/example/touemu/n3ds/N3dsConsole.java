@@ -41,6 +41,9 @@ public final class N3dsConsole extends ExperimentalConsole {
     private final int[] framebuffer = new int[WIDTH * HEIGHT];
     private N3dsLoader.LoadResult loadResult = new N3dsLoader.LoadResult(false, 0, 0, "");
     private int frameCounter;
+    private boolean componentTiming;
+    private long audioAdvanceNanos;
+    private long videoPresentNanos;
 
     public N3dsConsole(RomImage rom, Path firmwareDirectory) throws IOException {
         super(rom, ConsoleType.N3DS, WIDTH, HEIGHT);
@@ -63,6 +66,18 @@ public final class N3dsConsole extends ExperimentalConsole {
     public Arm11Cpu arm11(int core) { return arm11Cores[core]; }
     public Arm9Cpu arm9() { return arm9; }
     public N3dsLoader.LoadResult loadResult() { return loadResult; }
+
+    public void setGraphicsQuality(int internalScale, boolean textureFiltering, boolean antiAliasing) {
+        Pica200GlBackend gl = gpu.glBackend();
+        if (gl != null) {
+            gl.setQuality(internalScale, textureFiltering, antiAliasing);
+        }
+    }
+
+    @Override
+    public void close() {
+        gpu.attachGlBackend(null);
+    }
 
     public Pica200Gpu.Stereo3DMode stereo3DMode() { return gpu.stereoMode(); }
     public void setStereo3DMode(Pica200Gpu.Stereo3DMode mode) {
@@ -154,6 +169,32 @@ public final class N3dsConsole extends ExperimentalConsole {
         return cycles;
     }
 
+    public void setComponentTiming(boolean enabled) {
+        componentTiming = enabled;
+        audioAdvanceNanos = 0;
+        videoPresentNanos = 0;
+        gpu.setTimingEnabled(enabled);
+    }
+
+    public long takeAudioAdvanceNanos() {
+        long nanos = audioAdvanceNanos;
+        audioAdvanceNanos = 0;
+        return nanos;
+    }
+
+    public long takeVideoRenderNanos() {
+        long nanos = videoPresentNanos + gpu.takeRenderNanos();
+        videoPresentNanos = 0;
+        return nanos;
+    }
+
+    public long cpuStateHash() {
+        long h = 0xcbf29ce484222325L;
+        h = (h ^ arm11Cores[0].stateHash()) * 0x100000001b3L;
+        h = (h ^ arm11Cores[1].stateHash()) * 0x100000001b3L;
+        return h;
+    }
+
     @Override
     public void runFrame() {
         frameCounter++;
@@ -177,9 +218,21 @@ public final class N3dsConsole extends ExperimentalConsole {
         }
         kernel.advanceTicks(TICKS_PER_FRAME);
         kernel.signalVBlank(input());
-        audio.tickFrame();
+        if (componentTiming) {
+            long ta = System.nanoTime();
+            audio.tickFrame();
+            audioAdvanceNanos += System.nanoTime() - ta;
+        } else {
+            audio.tickFrame();
+        }
         if (kernel.hasGspFramebuffer()) {
-            presentGspFramebuffers();
+            if (componentTiming) {
+                long tv = System.nanoTime();
+                presentGspFramebuffers();
+                videoPresentNanos += System.nanoTime() - tv;
+            } else {
+                presentGspFramebuffers();
+            }
         } else if (frameCounter == 1) {
             renderDiagnosticScreen();
         }

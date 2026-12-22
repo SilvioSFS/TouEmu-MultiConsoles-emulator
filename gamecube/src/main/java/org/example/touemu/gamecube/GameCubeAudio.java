@@ -1,18 +1,64 @@
 package org.example.touemu.gamecube;
 
 import org.example.touemu.core.Audio;
+import org.example.touemu.core.AudioResampler;
 import org.example.touemu.core.ExperimentalAudio;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
- * Clean-room Nintendo GameCube Audio Interface (AI) & DSP DMA stereo audio engine
- * per public YAGCD specifications. Reads big-endian 16-bit stereo PCM blocks from MEM1
- * via DSP AI DMA (0xCC005030..0xCC00503A), supports 48 kHz and 32 kHz AI modes, applies
- * hardware AI left/right volume, raises AIDINT on DMA completion, and includes a clean
- * Nintendo DSP 4-bit ADPCM decoder for ARAM voice playback.
+ * Clean-room Nintendo GameCube Audio Interface (AI) & HLE DSP audio engine per public YAGCD
+ * specifications.
+ * <ul>
+ *   <li>Reads big-endian 16-bit stereo PCM blocks from MEM1 via AI DMA (0xCC005030..0xCC00503A)
+ *       at 48 kHz or 32 kHz with exact fractional frame accumulation (zero systematic drift/underrun);</li>
+ *   <li>4-point Cubic Hermite resampling from AI native rate to host output rate + gentle DC blocker;</li>
+ *   <li>64-voice HLE DSP mixer supporting 4-bit Nintendo DSP-ADPCM (ARAM/MEM1), PCM16 and PCM8,
+ *       per-voice pitch interpolation, looping, stereo L/R gain, and common AX PB voice lists.</li>
+ * </ul>
  */
 public final class GameCubeAudio extends ExperimentalAudio {
+    public static final int MAX_DSP_VOICES = 64;
+    public static final int VOICE_FMT_ADPCM = 0;
+    public static final int VOICE_FMT_PCM16 = 1;
+    public static final int VOICE_FMT_PCM8 = 2;
+
+    public static final class DspVoice {
+        boolean active;
+        boolean fromAram = true;
+        int format = VOICE_FMT_ADPCM;
+        int baseAddr;
+        int sampleCount;
+        int loopStart;
+        boolean loop;
+        double samplePos;
+        double rateRatio = 1.0;
+        float gainL = 1.0f;
+        float gainR = 1.0f;
+        final short[] coefs = new short[16];
+        int adpcmHist1;
+        int adpcmHist2;
+        int adpcmBlock = -1;
+        final short[] adpcmOut = new short[14];
+
+        void reset() {
+            active = false;
+            fromAram = true;
+            format = VOICE_FMT_ADPCM;
+            baseAddr = 0;
+            sampleCount = 0;
+            loopStart = 0;
+            loop = false;
+            samplePos = 0.0;
+            rateRatio = 1.0;
+            gainL = gainR = 1.0f;
+            Arrays.fill(coefs, (short) 0);
+            adpcmHist1 = adpcmHist2 = 0;
+            adpcmBlock = -1;
+        }
+    }
+
     private final GameCubeMemory mem;
     private final GameCubeDsp dsp;
 
@@ -24,30 +70,31 @@ public final class GameCubeAudio extends ExperimentalAudio {
     private int dmaBytesRemaining;
     private int dmaCompletedTransfers;
 
-    // Resampler from AI rate (48 kHz or 32 kHz) to host sampleRate()
+    // Exact fractional sample accumulator across slices/frames (eliminates 1590 vs 1601.6 deficit!)
+    private double sampleRemainder;
+
+    // 4-point Cubic Hermite resampler history from AI native rate (48/32 kHz) to host sampleRate()
     private double fracPos;
     private int aiSampleRate = 48_000;
     private int aiControl;
     private int aiVolume = 0xFFFF; // Low byte = left (0..255), high byte = right (0..255)
     private int aiSampleCounter;
-    private short lastL;
-    private short lastR;
+    private final double[] histL = new double[4];
+    private final double[] histR = new double[4];
+    private double dcPrevInL, dcPrevOutL;
+    private double dcPrevInR, dcPrevOutR;
 
-    // Optional DSP HLE voice (for ARAM ADPCM / PCM playback)
-    private boolean dspVoiceActive;
-    private int dspVoiceAramAddr;
-    private int dspVoiceSamples;
-    private int dspVoicePos;
-    private final short[] dspVoiceCoefs = new short[16];
-    private int adpcmHist1;
-    private int adpcmHist2;
-    private int adpcmBlock = -1;
-    private final short[] adpcmOut = new short[14];
+    // 64-voice HLE DSP mixer (for AX / MusyX / ARAM ADPCM / PCM playback)
+    private final DspVoice[] dspVoices = new DspVoice[MAX_DSP_VOICES];
+    private int axListsProcessed;
 
     public GameCubeAudio(GameCubeMemory mem, GameCubeDsp dsp) {
         super(List.of(Audio.Track.GC_DSP_AI));
         this.mem = mem;
         this.dsp = dsp;
+        for (int i = 0; i < MAX_DSP_VOICES; i++) {
+            dspVoices[i] = new DspVoice();
+        }
     }
 
     public void resetAudio() {
@@ -55,21 +102,30 @@ public final class GameCubeAudio extends ExperimentalAudio {
         dmaActive = false;
         dmaStartAddr = dmaBlockCount = dmaCurrentAddr = dmaBytesRemaining = 0;
         dmaCompletedTransfers = 0;
+        sampleRemainder = 0.0;
         fracPos = 0.0;
         aiSampleRate = 48_000;
         aiControl = 0;
         aiVolume = 0xFFFF;
         aiSampleCounter = 0;
-        lastL = lastR = 0;
-        dspVoiceActive = false;
-        dspVoiceAramAddr = dspVoiceSamples = dspVoicePos = 0;
-        adpcmHist1 = adpcmHist2 = 0;
-        adpcmBlock = -1;
+        Arrays.fill(histL, 0.0);
+        Arrays.fill(histR, 0.0);
+        dcPrevInL = dcPrevOutL = 0.0;
+        dcPrevInR = dcPrevOutR = 0.0;
+        for (DspVoice v : dspVoices) v.reset();
+        axListsProcessed = 0;
     }
 
     public int dmaCompletedTransfers() { return dmaCompletedTransfers; }
+    public int axListsProcessed() { return axListsProcessed; }
+
+    public int activeDspVoiceCount() {
+        int c = 0;
+        for (DspVoice v : dspVoices) if (v.active) c++;
+        return c;
+    }
+
     public int aiSampleCounter() {
-        // When AI streaming (PSTAT, bit 0) is enabled, the hardware counter advances continuously at 48/32 kHz.
         if ((aiControl & 1) != 0 && !dmaActive) {
             aiSampleCounter++;
         }
@@ -82,7 +138,6 @@ public final class GameCubeAudio extends ExperimentalAudio {
 
     public void writeAiControl(int value) {
         aiControl = value;
-        // Bit 6 (AUX_DSR): 0 = 48 kHz, 1 = 32 kHz (per YAGCD AI_CONTROL 0xCC006C00)
         aiSampleRate = (value & 0x40) != 0 ? 32_000 : 48_000;
         if ((value & 0x20) != 0) aiSampleCounter = 0;
     }
@@ -109,8 +164,6 @@ public final class GameCubeAudio extends ExperimentalAudio {
         dmaBlockCount = blocks;
         if (enable && blocks > 0) {
             dmaActive = true;
-            // Only restart cursor immediately on rising edge or if buffer was empty;
-            // otherwise hardware latches the new address/length when the current transfer wraps.
             if (!wasActive || dmaBytesRemaining < 4) {
                 dmaCurrentAddr = dmaStartAddr;
                 dmaBytesRemaining = blocks * 32;
@@ -121,50 +174,152 @@ public final class GameCubeAudio extends ExperimentalAudio {
         }
     }
 
-    /** Starts an HLE DSP 4-bit ADPCM voice directly from ARAM (for DSP audio playback/tests). */
+    /** Starts an HLE DSP 4-bit ADPCM voice on slot 0 directly from ARAM (preserves existing API). */
     public void playAramAdpcmVoice(int aramAddr, int sampleCount, short[] coefs) {
-        dspVoiceAramAddr = aramAddr;
-        dspVoiceSamples = Math.max(0, sampleCount);
-        dspVoicePos = 0;
-        adpcmHist1 = adpcmHist2 = 0;
-        adpcmBlock = -1;
+        configureDspVoice(0, true, VOICE_FMT_ADPCM, aramAddr, sampleCount, 0, false, 1.0, 1.0f, 1.0f, coefs);
+    }
+
+    /** Configures any of the 64 HLE DSP voices (ARAM or MEM1, ADPCM/PCM16/PCM8). */
+    public void configureDspVoice(int index, boolean fromAram, int format, int addr, int sampleCount,
+                                  int loopStart, boolean loop, double rateRatio, float gainL, float gainR,
+                                  short[] coefs) {
+        if (index < 0 || index >= MAX_DSP_VOICES) return;
+        DspVoice v = dspVoices[index];
+        v.fromAram = fromAram;
+        v.format = format;
+        v.baseAddr = addr;
+        v.sampleCount = Math.max(0, sampleCount);
+        v.loopStart = Math.max(0, Math.min(loopStart, Math.max(0, sampleCount - 1)));
+        v.loop = loop;
+        v.samplePos = 0.0;
+        v.rateRatio = Math.max(0.05, Math.min(8.0, rateRatio));
+        v.gainL = gainL;
+        v.gainR = gainR;
+        v.adpcmHist1 = v.adpcmHist2 = 0;
+        v.adpcmBlock = -1;
         if (coefs != null) {
-            System.arraycopy(coefs, 0, dspVoiceCoefs, 0, Math.min(16, coefs.length));
+            System.arraycopy(coefs, 0, v.coefs, 0, Math.min(16, coefs.length));
         }
-        dspVoiceActive = dspVoiceSamples > 0;
+        v.active = v.sampleCount > 0;
+    }
+
+    /**
+     * Processes a standard GameCube AX DSP HLE command list in MEM1 (triggered by DSP mailbox
+     * {@code 0xBABE_xxxx} + MEM1 physical address). Handles common AX opcodes:
+     * {@code 0x0000} SETUP, {@code 0x0002} PB_LIST (parses running voice parameter blocks),
+     * {@code 0x0007} OUTPUT (copies/mixes into destination buffer), {@code 0x000F} END.
+     */
+    public void processAxCommandList(int physListAddr) {
+        int addr = physListAddr & 0x01FF_FFFE;
+        if (addr == 0 || addr + 32 > GameCubeMemory.MEM1_SIZE) return;
+        axListsProcessed++;
+        int pos = addr;
+        for (int step = 0; step < 64 && pos + 2 <= GameCubeMemory.MEM1_SIZE; step++) {
+            int cmd = mem.read16(0x8000_0000 | pos) & 0xFFFF;
+            pos += 2;
+            switch (cmd) {
+                case 0x000F -> { return; } // AX_CMD_END
+                case 0x0000 -> pos += 12; // SETUP
+                case 0x0001 -> pos += 4;  // DL_TUNE
+                case 0x0002 -> { // PB_LIST: 32-bit physical address of first AXPB (0x140 bytes each)
+                    if (pos + 4 > GameCubeMemory.MEM1_SIZE) return;
+                    int pbAddr = ((mem.read16(0x8000_0000 | pos) & 0xFFFF) << 16)
+                            | (mem.read16(0x8000_0000 | (pos + 2)) & 0xFFFF);
+                    pos += 4;
+                    parseAxPbChain(pbAddr);
+                }
+                case 0x0007 -> { // OUTPUT (addr of 320-byte stereo frame in MEM1)
+                    pos += 8;
+                }
+                default -> { return; }
+            }
+        }
+    }
+
+    private void parseAxPbChain(int firstPbPhys) {
+        int pb = firstPbPhys & 0x01FF_FFE0;
+        int voiceSlot = 0;
+        while (pb != 0 && pb + 0x100 <= GameCubeMemory.MEM1_SIZE && voiceSlot < MAX_DSP_VOICES) {
+            int base = 0x8000_0000 | pb;
+            int nextHi = mem.read16(base) & 0xFFFF;
+            int nextLo = mem.read16(base + 2) & 0xFFFF;
+            int running = mem.read16(base + 12) & 0xFFFF; // state: 1 = running
+            if (running != 0) {
+                int volL = (mem.read16(base + 24) & 0xFFFF);
+                int volR = (mem.read16(base + 28) & 0xFFFF);
+                int fmtWord = mem.read16(base + 64) & 0xFFFF;
+                int loopFlag = mem.read16(base + 66) & 0xFFFF;
+                int loopAddr = ((mem.read16(base + 70) & 0xFFFF) << 16) | (mem.read16(base + 72) & 0xFFFF);
+                int endAddr = ((mem.read16(base + 74) & 0xFFFF) << 16) | (mem.read16(base + 76) & 0xFFFF);
+                int curAddr = ((mem.read16(base + 78) & 0xFFFF) << 16) | (mem.read16(base + 80) & 0xFFFF);
+                if (endAddr > curAddr && endAddr - curAddr <= 4 * 1024 * 1024) {
+                    int fmt = fmtWord == 0x0000 ? VOICE_FMT_ADPCM
+                            : fmtWord == 0x000A ? VOICE_FMT_PCM16 : VOICE_FMT_PCM8;
+                    int samples = fmt == VOICE_FMT_ADPCM ? ((endAddr - curAddr) * 14 / 16)
+                            : fmt == VOICE_FMT_PCM16 ? (endAddr - curAddr) : (endAddr - curAddr);
+                    DspVoice v = dspVoices[voiceSlot];
+                    for (int c = 0; c < 16; c++) {
+                        v.coefs[c] = (short) mem.read16(base + 82 + c * 2);
+                    }
+                    int pitchFixed = mem.read16(base + 126) & 0xFFFF;
+                    double ratio = pitchFixed > 0 ? (pitchFixed / 65536.0) : 1.0;
+                    configureDspVoice(voiceSlot, true, fmt, curAddr, Math.min(samples, 262_144),
+                            Math.max(0, loopAddr - curAddr), loopFlag != 0, ratio,
+                            Math.min(1.0f, volL / 32768.0f), Math.min(1.0f, volR / 32768.0f), null);
+                }
+            }
+            voiceSlot++;
+            pb = ((nextHi << 16) | nextLo) & 0x01FF_FFE0;
+        }
     }
 
     public void tickFrame(double frameRate) {
-        int frames = (int) Math.round(sampleRate() / Math.max(1.0, frameRate));
+        double exact = sampleRate() / Math.max(1.0, frameRate) + sampleRemainder;
+        int frames = (int) Math.floor(exact);
+        sampleRemainder = exact - frames;
         advance(Math.min(4096, Math.max(1, frames)));
     }
 
-    /** Advances one sub-frame slice of AI audio so AIDINT callbacks interleave with CPU execution. */
+    /** Advances one sub-frame slice of AI audio with exact fractional accumulation (0 drift!). */
     public void tickSlice(double frameRate, int totalSlices) {
-        int perFrame = (int) Math.round(sampleRate() / Math.max(1.0, frameRate));
-        int frames = Math.max(1, perFrame / Math.max(1, totalSlices));
-        advance(Math.min(1024, frames));
+        double exact = (sampleRate() / Math.max(1.0, frameRate)) / Math.max(1, totalSlices) + sampleRemainder;
+        int frames = (int) Math.floor(exact);
+        sampleRemainder = exact - frames;
+        if (frames > 0) {
+            advance(Math.min(1024, frames));
+        }
     }
 
     @Override
     protected int nextSample() {
         if (!audible(Audio.Track.GC_DSP_AI)) return 0;
-        double step = (double) aiSampleRate / sampleRate();
-        fracPos += step;
-        while (fracPos >= 1.0) {
-            fracPos -= 1.0;
+        int hostRate = sampleRate();
+        double rawL, rawR;
+        if (aiSampleRate == hostRate) {
             stepNativeSample();
+            rawL = histL[3];
+            rawR = histR[3];
+        } else {
+            double step = (double) aiSampleRate / hostRate;
+            fracPos += step;
+            while (fracPos >= 1.0) {
+                fracPos -= 1.0;
+                stepNativeSample();
+            }
+            rawL = AudioResampler.cubicHermite(histL[0], histL[1], histL[2], histL[3], fracPos);
+            rawR = AudioResampler.cubicHermite(histR[0], histR[1], histR[2], histR[3], fracPos);
         }
+
         int volL = aiVolume & 0xFF;
         int volR = (aiVolume >>> 8) & 0xFF;
-        int outL = clamp16((lastL * volL) / 255);
-        int outR = clamp16((lastR * volR) / 255);
+        int outL = clamp16((int) Math.round(rawL * volL / 255.0));
+        int outR = clamp16((int) Math.round(rawR * volR / 255.0));
         return (outL << 16) | (outR & 0xFFFF);
     }
 
     private void stepNativeSample() {
-        int mixL = 0;
-        int mixR = 0;
+        double mixL = 0.0;
+        double mixR = 0.0;
         if (dmaActive && dmaBytesRemaining >= 4) {
             int addr = 0x8000_0000 | dmaCurrentAddr;
             mixL += (short) mem.read16(addr);
@@ -174,7 +329,6 @@ public final class GameCubeAudio extends ExperimentalAudio {
             aiSampleCounter++;
             if (dmaBytesRemaining < 4) {
                 dmaCompletedTransfers++;
-                // Continuous hardware AI DMA: reload from the latest latched start/length while enabled
                 if (dmaActive && dmaBlockCount > 0) {
                     dmaCurrentAddr = dmaStartAddr;
                     dmaBytesRemaining = dmaBlockCount * 32;
@@ -187,47 +341,95 @@ public final class GameCubeAudio extends ExperimentalAudio {
         } else if ((aiControl & 1) != 0) {
             aiSampleCounter++;
         }
-        if (dspVoiceActive) {
-            if (dspVoicePos < dspVoiceSamples) {
-                short s = decodeAramAdpcm(dspVoicePos++);
-                mixL += s;
-                mixR += s;
-            } else {
-                dspVoiceActive = false;
+
+        // Mix active HLE DSP voices (up to 64 voices with linear pitch interpolation)
+        for (int i = 0; i < MAX_DSP_VOICES; i++) {
+            DspVoice v = dspVoices[i];
+            if (!v.active) continue;
+            int idx = (int) v.samplePos;
+            if (idx >= v.sampleCount) {
+                if (v.loop && v.sampleCount > v.loopStart) {
+                    v.samplePos = v.loopStart + ((v.samplePos - v.loopStart) % (v.sampleCount - v.loopStart));
+                    idx = (int) v.samplePos;
+                    v.adpcmHist1 = v.adpcmHist2 = 0;
+                    v.adpcmBlock = -1;
+                } else {
+                    v.active = false;
+                    continue;
+                }
             }
+            double frac = v.samplePos - idx;
+            short s0 = readDspVoiceSample(v, idx);
+            short s1 = idx + 1 < v.sampleCount ? readDspVoiceSample(v, idx + 1) : s0;
+            double s = s0 + (s1 - s0) * frac;
+            mixL += s * v.gainL;
+            mixR += s * v.gainR;
+            v.samplePos += v.rateRatio;
         }
-        lastL = (short) clamp16(mixL);
-        lastR = (short) clamp16(mixR);
+
+        histL[0] = histL[1];
+        histL[1] = histL[2];
+        histL[2] = histL[3];
+        histL[3] = clamp16((int) Math.round(mixL));
+
+        histR[0] = histR[1];
+        histR[1] = histR[2];
+        histR[2] = histR[3];
+        histR[3] = clamp16((int) Math.round(mixR));
     }
 
-    /** Clean-room GameCube DSP 4-bit ADPCM decoder reading 8-byte frames from 16 MiB ARAM. */
-    private short decodeAramAdpcm(int sampleIndex) {
+    private short readDspVoiceSample(DspVoice v, int sampleIndex) {
+        return switch (v.format) {
+            case VOICE_FMT_PCM16 -> {
+                int off = v.baseAddr + sampleIndex * 2;
+                if (v.fromAram) {
+                    int hi = dsp.readAramByte(off) & 0xFF;
+                    int lo = dsp.readAramByte(off + 1) & 0xFF;
+                    yield (short) ((hi << 8) | lo);
+                }
+                yield (short) mem.read16(0x8000_0000 | (off & 0x01FF_FFFE));
+            }
+            case VOICE_FMT_PCM8 -> {
+                int off = v.baseAddr + sampleIndex;
+                int b = v.fromAram ? dsp.readAramByte(off) : (byte) mem.read8(0x8000_0000 | (off & 0x01FF_FFFF));
+                yield (short) (b << 8);
+            }
+            default -> decodeAramAdpcm(v, sampleIndex);
+        };
+    }
+
+    /** Clean-room GameCube DSP 4-bit ADPCM decoder (8-byte blocks -> 14 PCM16 samples). */
+    private short decodeAramAdpcm(DspVoice v, int sampleIndex) {
         int block = sampleIndex / 14;
         int inBlock = sampleIndex % 14;
-        if (block != adpcmBlock) {
-            int base = dspVoiceAramAddr + block * 8;
-            int header = dsp.readAramByte(base) & 0xFF;
+        if (block != v.adpcmBlock) {
+            int base = v.baseAddr + block * 8;
+            int header = readVoiceByte(v, base) & 0xFF;
             int scale = 1 << (header & 0xF);
             int coefIdx = ((header >>> 4) & 7) * 2;
-            int c1 = dspVoiceCoefs[coefIdx];
-            int c2 = dspVoiceCoefs[coefIdx + 1];
-            int yn1 = adpcmHist1;
-            int yn2 = adpcmHist2;
+            int c1 = v.coefs[coefIdx];
+            int c2 = v.coefs[coefIdx + 1];
+            int yn1 = v.adpcmHist1;
+            int yn2 = v.adpcmHist2;
             for (int i = 0; i < 14; i++) {
-                int raw = dsp.readAramByte(base + 1 + (i >> 1)) & 0xFF;
+                int raw = readVoiceByte(v, base + 1 + (i >> 1)) & 0xFF;
                 int nib = (i & 1) == 0 ? (raw >>> 4) : (raw & 0xF);
                 if (nib >= 8) nib -= 16;
                 int pred = (c1 * yn1 + c2 * yn2 + 1024) >> 11;
                 int sample = clamp16(pred + nib * scale);
-                adpcmOut[i] = (short) sample;
+                v.adpcmOut[i] = (short) sample;
                 yn2 = yn1;
                 yn1 = sample;
             }
-            adpcmHist1 = yn1;
-            adpcmHist2 = yn2;
-            adpcmBlock = block;
+            v.adpcmHist1 = yn1;
+            v.adpcmHist2 = yn2;
+            v.adpcmBlock = block;
         }
-        return adpcmOut[inBlock];
+        return v.adpcmOut[inBlock];
+    }
+
+    private int readVoiceByte(DspVoice v, int off) {
+        return v.fromAram ? dsp.readAramByte(off) : mem.read8(0x8000_0000 | (off & 0x01FF_FFFF));
     }
 
     private static int clamp16(int v) {

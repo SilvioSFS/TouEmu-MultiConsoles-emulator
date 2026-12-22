@@ -9,6 +9,7 @@ final class RewindHistory {
     static final int DEFAULT_MIB = 64;
     static final int FRAME_INTERVAL = 4;
     static final int LARGE_FRAME_INTERVAL = 12;
+    static final int NEXTGEN_FRAME_INTERVAL = 30;
 
     private final ArrayDeque<byte[]> snapshots = new ArrayDeque<>();
     private long byteLimit;
@@ -31,6 +32,9 @@ final class RewindHistory {
 
     static int intervalFor(Console console) {
         ConsoleType type = console.type();
+        if (type == ConsoleType.GAMECUBE || type == ConsoleType.N3DS) {
+            return NEXTGEN_FRAME_INTERVAL;
+        }
         return type != null && type.experimental() ? LARGE_FRAME_INTERVAL : FRAME_INTERVAL;
     }
 

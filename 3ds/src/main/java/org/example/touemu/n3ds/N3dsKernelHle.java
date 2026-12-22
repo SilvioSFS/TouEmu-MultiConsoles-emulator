@@ -38,6 +38,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
 
     private final N3dsMemory mem;
     private final N3dsFileSystem fs;
+    private final byte[] romFsScratch = new byte[65536];
     private final N3dsCroLoader croLoader;
     private Pica200Gpu gpu;
     private N3dsDspAudio dspAudio;
@@ -833,10 +834,20 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 int dstPtr = mem.read32(cmdBuf + 20);
                 int avail;
                 if (file.streamedRomFs) {
-                    byte[] tmp = new byte[size];
-                    avail = fs.readRomFsRange(offset, tmp, 0, size);
-                    if (avail > 0 && dstPtr != 0) {
-                        mem.writeBytes(dstPtr, tmp, 0, avail);
+                    avail = 0;
+                    int remaining = size;
+                    long curOff = offset;
+                    int curDst = dstPtr;
+                    while (remaining > 0) {
+                        int chunk = Math.min(remaining, romFsScratch.length);
+                        int got = fs.readRomFsRange(curOff, romFsScratch, 0, chunk);
+                        if (got <= 0) break;
+                        if (dstPtr != 0) mem.writeBytes(curDst, romFsScratch, 0, got);
+                        avail += got;
+                        remaining -= got;
+                        curOff += got;
+                        curDst += got;
+                        if (got < chunk) break;
                     }
                 } else {
                     byte[] src = file.fileData == null ? new byte[0] : file.fileData;

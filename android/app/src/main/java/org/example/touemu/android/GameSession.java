@@ -11,8 +11,10 @@ import android.provider.OpenableColumns;
 import android.util.Log;
 
 import org.example.touemu.core.Audio;
+import org.example.touemu.core.AudioResampler;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.DynamicRateControl;
 import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.GraphicsQuality;
 import org.example.touemu.core.Input;
@@ -117,6 +119,9 @@ final class GameSession {
     private int[] pixels;
     private AudioTrack audio;
     private boolean audioFailed;
+    private final AudioResampler audioResampler = new AudioResampler();
+    private final DynamicRateControl audioDrc = new DynamicRateControl(8192, 2048);
+    private final short[] resampledPcm = new short[8192];
     private boolean lastRumble;
     private AndroidMediaCapture capture;
     private long deadline;
@@ -1288,10 +1293,23 @@ final class GameSession {
                 queuedSamples += count;
             }
             if (audio != null && queuedSamples > 0) {
-                int written = audio.write(queuedPcm, 0, queuedSamples, AudioTrack.WRITE_NON_BLOCKING);
-                if (written < 0) throw new IllegalStateException("Falha no AudioTrack");
-                queuedSamples -= written;
-                System.arraycopy(queuedPcm, written, queuedPcm, 0, queuedSamples);
+                int ch = console.audio().channels();
+                int inFrames = queuedSamples / ch;
+                double ratio = audioDrc.update(inFrames);
+                int outFrames = audioResampler.resample(queuedPcm, 0, inFrames, ch, ratio, resampledPcm, 0, resampledPcm.length / 2);
+                int consumedSamples = audioResampler.lastInputConsumed() * ch;
+                if (outFrames > 0) {
+                    int outSamples = outFrames * 2;
+                    int written = audio.write(resampledPcm, 0, outSamples, AudioTrack.WRITE_NON_BLOCKING);
+                    if (written < 0) throw new IllegalStateException("Falha no AudioTrack");
+                    if (written > 0 && consumedSamples > 0) {
+                        int scaledConsumed = Math.min(queuedSamples, (int) Math.round((double) consumedSamples * written / outSamples));
+                        queuedSamples -= scaledConsumed;
+                        if (queuedSamples > 0) {
+                            System.arraycopy(queuedPcm, scaledConsumed, queuedPcm, 0, queuedSamples);
+                        }
+                    }
+                }
             }
         } catch (RuntimeException e) {
             releaseAudio();
@@ -1306,6 +1324,8 @@ final class GameSession {
             audio.pause();
             audio.flush();
             queuedSamples = 0;
+            audioResampler.reset();
+            audioDrc.reset();
         }
     }
 

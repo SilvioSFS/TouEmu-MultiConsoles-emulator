@@ -1,5 +1,8 @@
 package org.example.touemu.ui;
 
+import org.example.touemu.core.AudioResampler;
+import org.example.touemu.core.DynamicRateControl;
+
 import javax.sound.sampled.AudioFormat;
 import javax.swing.SwingUtilities;
 import javax.sound.sampled.AudioSystem;
@@ -82,10 +85,17 @@ final class AudioOutput implements AutoCloseable {
             line.open(format, rate / 32 * STEREO_FRAME_BYTES);
             int capacityFrames = line.getBufferSize() / STEREO_FRAME_BYTES;
             int blockFrames = Math.min(rate / 200, Math.max(1, capacityFrames / 2));
-            int queueLimit = Math.min(capacityFrames, rate / 40) * STEREO_FRAME_BYTES;
-            short[] pcm = new short[blockFrames * playback.channels];
+            int queueLimit = Math.min(capacityFrames, rate / 32) * STEREO_FRAME_BYTES;
+            int inCapFrames = blockFrames * 2 + 8;
+            short[] stageIn = new short[inCapFrames * playback.channels];
+            short[] pull = new short[inCapFrames * playback.channels];
+            int stagedFrames = 0;
+            short[] resampled = new short[blockFrames * 2];
             byte[] bytes = new byte[blockFrames * STEREO_FRAME_BYTES];
-            PcmMixer mixer = new PcmMixer(playback.channels, blockFrames);
+            PcmMixer mixer = new PcmMixer(2, blockFrames);
+            AudioResampler resampler = new AudioResampler();
+            DynamicRateControl drc = playback.drc;
+            drc.reset();
             PcmRingBuffer ring = playback.ring;
             long dropped = ring.droppedSamples();
             boolean priming = true;
@@ -93,7 +103,7 @@ final class AudioOutput implements AutoCloseable {
             playback.deviceActive = true;
 
             while (requested == playback) {
-                int availableFrames = ring.availableFrames();
+                int availableFrames = ring.availableFrames() + stagedFrames;
                 if (priming && availableFrames < playback.startFrames) {
                     Thread.sleep(1);
                     continue;
@@ -105,9 +115,38 @@ final class AudioOutput implements AutoCloseable {
                     continue;
                 }
 
-                int frames = ring.read(pcm) / playback.channels;
+                // Top up staging buffer from ring (zero allocations)
+                int freeFrames = inCapFrames - stagedFrames;
+                if (freeFrames > 0) {
+                    int readSamples = ring.readFrames(pull, freeFrames);
+                    int readFrames = readSamples / playback.channels;
+                    if (readFrames > 0) {
+                        System.arraycopy(pull, 0, stageIn, stagedFrames * playback.channels, readSamples);
+                        stagedFrames += readFrames;
+                    }
+                }
+
                 long droppedNow = ring.droppedSamples();
-                mixer.render(pcm, frames, gain, droppedNow != dropped, bytes);
+                if (droppedNow != dropped) {
+                    drc.recordOverrun();
+                    resampler.reset();
+                }
+
+                double ratio = drc.update(ring.availableFrames() + stagedFrames);
+                int frames = resampler.resample(stageIn, 0, stagedFrames, playback.channels, ratio, resampled, 0, blockFrames);
+                int consumed = resampler.lastInputConsumed();
+                if (consumed > 0 && consumed < stagedFrames) {
+                    int rem = stagedFrames - consumed;
+                    System.arraycopy(stageIn, consumed * playback.channels, stageIn, 0, rem * playback.channels);
+                    stagedFrames = rem;
+                } else if (consumed >= stagedFrames) {
+                    stagedFrames = 0;
+                }
+
+                if (frames < blockFrames) {
+                    drc.recordUnderrun();
+                }
+                mixer.render(resampled, frames, gain, droppedNow != dropped, bytes);
                 line.write(bytes, 0, bytes.length);
                 dropped = droppedNow;
                 priming = frames < blockFrames;
@@ -137,14 +176,25 @@ final class AudioOutput implements AutoCloseable {
         private final int channels;
         private final int startFrames;
         private final PcmRingBuffer ring;
+        private final DynamicRateControl drc;
         private volatile boolean deviceActive;
         private volatile boolean deviceFailed;
 
         private Playback(int sampleRate, int channels) {
             this.sampleRate = sampleRate;
             this.channels = channels;
-            startFrames = sampleRate / 40;
-            ring = new PcmRingBuffer(sampleRate / 12, channels);
+            startFrames = sampleRate / 30; // ~33 ms low-latency cushion absorbing 1% frame spikes
+            int ringCap = sampleRate / 6;  // ~166 ms ring capacity for smooth Dynamic Rate Control
+            ring = new PcmRingBuffer(ringCap, channels);
+            drc = new DynamicRateControl(ringCap, startFrames);
+        }
+
+        long underrunCount() {
+            return drc.underrunCount();
+        }
+
+        double currentRateRatio() {
+            return drc.currentRatio();
         }
 
         void write(short[] samples, int count) {

@@ -52,10 +52,20 @@ public final class GekkoCpu {
     private int reserveAddr;
     private boolean halted;
     private long executedInstructions;
+    private final GekkoJit jit;
+    private boolean blockCacheEnabled = true;
 
     public GekkoCpu(GameCubeMemory mem) {
         this.mem = mem;
+        this.jit = new GekkoJit(mem);
     }
+
+    public boolean isJitEnabled() { return jit.isJitEnabled(); }
+    public void setJitEnabled(boolean enabled) { jit.setJitEnabled(enabled); }
+    public boolean isBlockCacheEnabled() { return blockCacheEnabled; }
+    public void setBlockCacheEnabled(boolean enabled) { this.blockCacheEnabled = enabled; }
+    public int jitCompiledBlocks() { return jit.compiledBlockCount(); }
+    public long jitExecutions() { return jit.jitExecutions(); }
 
     public void reset(int entryPc, boolean startHalted) {
         Arrays.fill(gpr, 0);
@@ -80,6 +90,7 @@ public final class GekkoCpu {
         reserveValid = false;
         halted = startHalted;
         executedInstructions = 0;
+        jit.clear();
     }
 
     public int gpr(int i) { return gpr[i & 31]; }
@@ -100,6 +111,18 @@ public final class GekkoCpu {
     public boolean isHalted() { return halted; }
     public void setHalted(boolean halted) { this.halted = halted; }
     public long executedInstructions() { return executedInstructions; }
+
+    public long stateHash() {
+        long h = 0xcbf29ce484222325L;
+        for (int reg : gpr) h = (h ^ reg) * 0x100000001b3L;
+        h = (h ^ pc) * 0x100000001b3L;
+        h = (h ^ cr) * 0x100000001b3L;
+        h = (h ^ lr) * 0x100000001b3L;
+        h = (h ^ ctr) * 0x100000001b3L;
+        h = (h ^ xer) * 0x100000001b3L;
+        h = (h ^ msr) * 0x100000001b3L;
+        return h;
+    }
 
     void saveState(StateCodec.Writer w) {
         w.writeInts(gpr);
@@ -155,14 +178,56 @@ public final class GekkoCpu {
         reserveAddr = rd.readInt();
         halted = rd.readBoolean();
         executedInstructions = rd.readLong();
+        jit.clear();
+    }
+
+    void setLr(int lr) { this.lr = lr; }
+
+    void finishBlock(int nextPc, int count) {
+        this.pc = nextPc;
+        this.timeBase += count;
+        this.dec -= count;
+        this.executedInstructions += count;
+    }
+
+    void accountBlockCycles(int count) {
+        this.timeBase += count;
+        this.dec -= count;
+        this.executedInstructions += count;
+    }
+
+    boolean isBlockValid(int startPage, int endPage, int startVer, int endVer, int globalVer) {
+        if ((msr & MSR_EE) != 0 && mem.hasPendingExternalInterrupt()) return false;
+        return mem.codePages().isValid(startPage, endPage, startVer, endVer, globalVer);
     }
 
     public int runSlice(int maxInstructions) {
         if (halted) return 0;
+        if (!blockCacheEnabled) {
+            int n = 0;
+            while (n < maxInstructions && !halted) {
+                step();
+                n++;
+            }
+            return n;
+        }
         int n = 0;
         while (n < maxInstructions && !halted) {
-            step();
-            n++;
+            boolean ee = (msr & MSR_EE) != 0;
+            if (ee && mem.hasPendingExternalInterrupt()) {
+                step();
+                n++;
+                continue;
+            }
+            GekkoJit.CachedBlock block = jit.lookupOrDecode(pc);
+            int remaining = maxInstructions - n;
+            if (block != null && block.length <= remaining
+                    && (!ee || dec >= block.length || mem.read32(0x8000_0900) == 0)) {
+                n += jit.executeBlock(block, this, gpr);
+            } else {
+                step();
+                n++;
+            }
         }
         return n;
     }
@@ -182,7 +247,11 @@ public final class GekkoCpu {
         int insn = mem.read32(curPc);
         pc = curPc + 4;
         executedInstructions++;
+        execDecoded(insn, curPc);
+        return 1;
+    }
 
+    void execDecoded(int insn, int curPc) {
         int op = insn >>> 26;
         switch (op) {
             case 4 -> execPairedSingles(insn);
@@ -298,7 +367,6 @@ public final class GekkoCpu {
             case 63 -> execFpuDouble(insn);
             default -> { }
         }
-        return 1;
     }
 
     // ---- Branches & CR ops (op 16, 19) ----
@@ -791,17 +859,17 @@ public final class GekkoCpu {
         return gpr[rA] + gpr[rB];
     }
 
-    private void setCr0(int val) {
+    void setCr0(int val) {
         int bits = (val < 0 ? 8 : (val > 0 ? 4 : 2)) | ((xer >>> 31) & 1);
         setCrField(0, bits);
     }
 
-    private void cmpSigned(int field, int a, int b) {
+    void cmpSigned(int field, int a, int b) {
         int bits = (a < b ? 8 : (a > b ? 4 : 2)) | ((xer >>> 31) & 1);
         setCrField(field, bits);
     }
 
-    private void cmpUnsigned(int field, int a, int b) {
+    void cmpUnsigned(int field, int a, int b) {
         int cmp = Integer.compareUnsigned(a, b);
         int bits = (cmp < 0 ? 8 : (cmp > 0 ? 4 : 2)) | ((xer >>> 31) & 1);
         setCrField(field, bits);
@@ -830,7 +898,7 @@ public final class GekkoCpu {
         return ((raw & 0x1F) << 5) | ((raw >>> 5) & 0x1F);
     }
 
-    private static int ppcMask(int mb, int me) {
+    static int ppcMask(int mb, int me) {
         int m = (0xFFFF_FFFF >>> mb) ^ ((me == 31) ? 0 : (0xFFFF_FFFF >>> (me + 1)));
         return mb <= me ? m : ~m;
     }

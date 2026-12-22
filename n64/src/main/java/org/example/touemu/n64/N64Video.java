@@ -18,8 +18,16 @@ final class N64Video implements Video {
 
     void setDoubleResolution(boolean enabled) { rdp.setDoubleResolution(enabled); }
 
-    @Override public int width() { return rdp.samples().length == 1 ? 320 : 640; }
-    @Override public int height() { return rdp.samples().length == 1 ? 240 : 480; }
+    @Override public int width() {
+        RdpGlBackend gl = rdp.glBackend();
+        if (gl != null && gl.internalScale() > 1) return 640;
+        return rdp.samples().length == 1 ? 320 : 640;
+    }
+    @Override public int height() {
+        RdpGlBackend gl = rdp.glBackend();
+        if (gl != null && gl.internalScale() > 1) return 480;
+        return rdp.samples().length == 1 ? 240 : 480;
+    }
 
     @Override
     public void copyArgbTo(int[] destination) {
@@ -40,6 +48,11 @@ final class N64Video implements Video {
         int yOffset = (vi[13] >>> 16) & 4095;
         int sourceWidth = hSpan > 0 && xScale > 0 ? (hSpan * xScale + 1023) / 1024 : stride;
         int sourceHeight = vSpan > 0 && yScale > 0 ? (vSpan * yScale + 2047) / 2048 : Math.max(1, stride * 3 / 4);
+        RdpGlBackend gl = rdp.glBackend();
+        if (gl != null && gl.hasColorSurface(origin)
+                && gl.presentVi(destination, width, height, origin, stride, sourceWidth, sourceHeight)) {
+            return;
+        }
         int bytes = type == 2 ? 2 : 4;
         if (samples.length == 1 && sourceWidth == width && sourceHeight == height
                 && xOffset == 0 && yOffset == 0) {

@@ -1,5 +1,6 @@
 package org.example.touemu.n64;
 
+import org.example.touemu.core.CodePageInvalidator;
 import org.example.touemu.core.StateCodec;
 
 import java.lang.invoke.MethodHandles;
@@ -25,6 +26,7 @@ final class N64Memory {
     final int tv;
     private final int ticksPerLine;
     private final byte[] rdram = new byte[4 << 20];
+    private final CodePageInvalidator codePages = new CodePageInvalidator(rdram.length);
     private final byte[] sp = new byte[8192];
     private final byte[] pifRam = new byte[64];
     final Pif pif;
@@ -45,6 +47,8 @@ final class N64Memory {
 
     void setRspSync(Runnable rspSync) { this.rspSync = rspSync; }
     void setTextureFiltering(boolean enabled) { rdp.setForceTextureFiltering(enabled); }
+    void attachGlBackend(RdpGlBackend backend) { rdp.attachGlBackend(backend); }
+    RdpGlBackend glBackend() { return rdp.glBackend(); }
 
     N64Memory(byte[] rom, N64Console.SaveType type) {
         N64Console.SaveType resolved = type == null || type == N64Console.SaveType.AUTO
@@ -64,6 +68,7 @@ final class N64Memory {
 
     int reset() {
         for (byte[] bytes : new byte[][] {rdram, sp, pifRam}) Arrays.fill(bytes, (byte) 0);
+        codePages.invalidateAll();
         for (int[] registers : new int[][] {pi, vi}) Arrays.fill(registers, 0);
         siAddress = siStatus = interrupts = interruptMask = 0;
         lineTicks = 0;
@@ -134,6 +139,7 @@ final class N64Memory {
     }
 
     byte[] rdram() { return rdram; }
+    CodePageInvalidator codePages() { return codePages; }
     boolean rspHalted() { return rsp.halted(); }
     boolean isDoubleResolution() { return rdp.isDoubleResolution(); }
     void copyRdpFromCpu(int address, int count) { rdp.copyFromCpu(address, count); }
@@ -179,6 +185,7 @@ final class N64Memory {
                 throw new IllegalArgumentException();
             }
             if (rdp.isDoubleResolution()) rdp.copyFromCpu(address, size);
+            codePages.onWrite(address);
             return;
         }
         if (size == 4 && address == SRAM + 0x10000 && save.flash()) {
@@ -206,7 +213,10 @@ final class N64Memory {
     }
 
     private void writeByte(int address, int value) {
-        if (address >= 0 && address < rdram.length) rdram[address] = (byte) value;
+        if (address >= 0 && address < rdram.length) {
+            rdram[address] = (byte) value;
+            codePages.onWrite(address);
+        }
         else if (address >= rdram.length && address < 0x00800000) return;
         else if (address >= SP && address < SP + sp.length) {
             flushRsp();
@@ -298,6 +308,7 @@ final class N64Memory {
                     pif.execute(pifRam);
                     System.arraycopy(pifRam, 0, rdram, siAddress, pifRam.length);
                     rdp.copyFromCpu(siAddress, pifRam.length);
+                    codePages.onWriteRange(siAddress, pifRam.length);
                 } else {
                     System.arraycopy(rdram, siAddress, pifRam, 0, pifRam.length);
                     pif.execute(pifRam);
@@ -331,7 +342,10 @@ final class N64Memory {
                 else save.write(offset + i, rdram[dram + i]);
             }
         } else throw unmapped(address);
-        if (toDram) rdp.copyFromCpu(dram, length);
+        if (toDram) {
+            rdp.copyFromCpu(dram, length);
+            codePages.onWriteRange(dram, length);
+        }
         pi[0] = dram + length;
         pi[1] = address + length;
         pi[4] |= 8;
@@ -441,7 +455,10 @@ final class N64Memory {
                 i += chunk;
                 offset += chunk;
             }
-            if (!toSp) rdp.copyFromCpu(dram, length);
+            if (!toSp) {
+                rdp.copyFromCpu(dram, length);
+                codePages.onWriteRange(dram, length);
+            }
             dram += length + skip;
         }
         spAddress = bank | (offset & 0xfff);
@@ -481,6 +498,7 @@ final class N64Memory {
 
     void loadState(StateCodec.Reader in) {
         in.readSparseBytes(rdram);
+        codePages.invalidateAll();
         in.readSparseBytes(sp);
         in.readBytes(pifRam);
         in.readInts(pi);
