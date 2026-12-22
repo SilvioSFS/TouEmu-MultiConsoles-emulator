@@ -1,6 +1,6 @@
 package org.example.touemu.core;
 
-import java.lang.management.ManagementFactory;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -74,10 +74,15 @@ public final class HardwareProfile {
 
     private static double detectRamGiB() {
         try {
-            var bean = ManagementFactory.getOperatingSystemMXBean();
-            if (bean instanceof com.sun.management.OperatingSystemMXBean sun) {
-                long bytes = sun.getTotalMemorySize();
-                if (bytes > 0) return bytes / (1024.0 * 1024.0 * 1024.0);
+            Class<?> factoryClass = Class.forName("java.lang.management.ManagementFactory");
+            Object bean = factoryClass.getMethod("getOperatingSystemMXBean").invoke(null);
+            if (bean != null) {
+                Method totalMem = bean.getClass().getMethod("getTotalMemorySize");
+                totalMem.setAccessible(true);
+                Object result = totalMem.invoke(bean);
+                if (result instanceof Number n && n.longValue() > 0L) {
+                    return n.longValue() / (1024.0 * 1024.0 * 1024.0);
+                }
             }
         } catch (Throwable ignored) {
         }

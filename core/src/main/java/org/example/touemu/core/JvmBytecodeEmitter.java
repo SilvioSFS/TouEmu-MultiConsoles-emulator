@@ -4,6 +4,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
+import java.lang.reflect.Array;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -117,7 +119,30 @@ public final class JvmBytecodeEmitter {
     public static final int OP_INVOKESTATIC = 0xB8;
     public static final int OP_INVOKEINTERFACE = 0xB9;
 
+    private static final Object EMPTY_CLASS_OPTIONS = resolveEmptyClassOptions();
+    private static final Method DEFINE_HIDDEN_CLASS = resolveDefineHiddenClass();
     private static final boolean JIT_SUPPORTED = detectJitSupport();
+
+    private static Object resolveEmptyClassOptions() {
+        try {
+            Class<?> optClass = Class.forName("java.lang.invoke.MethodHandles$Lookup$ClassOption");
+            return Array.newInstance(optClass, 0);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Method resolveDefineHiddenClass() {
+        if (EMPTY_CLASS_OPTIONS == null) {
+            return null;
+        }
+        try {
+            return MethodHandles.Lookup.class.getMethod(
+                    "defineHiddenClass", byte[].class, boolean.class, EMPTY_CLASS_OPTIONS.getClass());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 
     private static boolean detectJitSupport() {
         if ("false".equalsIgnoreCase(System.getProperty("touemu.jit"))) {
@@ -128,7 +153,7 @@ public final class JvmBytecodeEmitter {
         if (vm.contains("dalvik") || vm.contains("art") || rt.contains("android")) {
             return false;
         }
-        return true;
+        return DEFINE_HIDDEN_CLASS != null;
     }
 
     /** Returns true when JVM hidden-class dynamic bytecode recompilation is available on this runtime. */
@@ -138,12 +163,17 @@ public final class JvmBytecodeEmitter {
 
     /**
      * Defines a hidden class inside the caller's lookup package and instantiates it via its
-     * public no-arg constructor.
+     * public no-arg constructor. Uses reflection so this shared {@code core} class also compiles
+     * cleanly against the Android SDK (where {@code defineHiddenClass} is absent and JIT is off).
      */
     @SuppressWarnings("unchecked")
     public static <T> T defineAndInstantiate(MethodHandles.Lookup lookup, byte[] classBytes, Class<T> iface) {
+        if (DEFINE_HIDDEN_CLASS == null) {
+            throw new UnsupportedOperationException("Recompilador JIT indisponível neste runtime.");
+        }
         try {
-            MethodHandles.Lookup hidden = lookup.defineHiddenClass(classBytes, true);
+            MethodHandles.Lookup hidden = (MethodHandles.Lookup) DEFINE_HIDDEN_CLASS.invoke(
+                    lookup, classBytes, Boolean.TRUE, EMPTY_CLASS_OPTIONS);
             Class<?> cls = hidden.lookupClass();
             Object instance = cls.getDeclaredConstructor().newInstance();
             return iface.cast(instance);
