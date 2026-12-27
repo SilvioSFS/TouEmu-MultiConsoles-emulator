@@ -31,6 +31,7 @@ public final class N3dsConsole extends ExperimentalConsole {
     private final N3dsFileSystem fileSystem = new N3dsFileSystem();
     private final Pica200Gpu gpu = new Pica200Gpu(memory);
     private final N3dsInput n3dsInput = new N3dsInput();
+    private final N3dsMvdVideoHle mvdVideo = new N3dsMvdVideoHle();
     private final N3dsKernelHle kernel = new N3dsKernelHle(memory, fileSystem);
     private final Arm11Cpu[] arm11Cores = {
             new Arm11Cpu(0, memory, kernel),
@@ -52,6 +53,7 @@ public final class N3dsConsole extends ExperimentalConsole {
         this.kernel.attachGpu(gpu);
         this.kernel.attachDspAudio(audio);
         this.kernel.attachInput(n3dsInput);
+        this.kernel.attachMvdVideo(mvdVideo);
         reset();
     }
 
@@ -62,9 +64,11 @@ public final class N3dsConsole extends ExperimentalConsole {
     public Pica200Gpu gpu() { return gpu; }
     public N3dsDspAudio dspAudio() { return audio; }
     public N3dsInput n3dsInput() { return n3dsInput; }
+    public N3dsMvdVideoHle mvdVideo() { return mvdVideo; }
     public N3dsKernelHle kernel() { return kernel; }
     public Arm11Cpu arm11(int core) { return arm11Cores[core]; }
     public Arm9Cpu arm9() { return arm9; }
+    public org.example.touemu.core.JitStats.Snapshot jitStats() { return arm11Cores[0].jitStats(); }
     public N3dsLoader.LoadResult loadResult() { return loadResult; }
 
     public void setGraphicsQuality(int internalScale, boolean textureFiltering, boolean antiAliasing) {
@@ -77,6 +81,8 @@ public final class N3dsConsole extends ExperimentalConsole {
     @Override
     public void close() {
         gpu.attachGlBackend(null);
+        mvdVideo.close();
+        fileSystem.close();
     }
 
     public Pica200Gpu.Stereo3DMode stereo3DMode() { return gpu.stereoMode(); }
@@ -145,7 +151,9 @@ public final class N3dsConsole extends ExperimentalConsole {
         fileSystem.reset();
         gpu.reset();
         n3dsInput.reset();
+        mvdVideo.reset();
         kernel.reset();
+        kernel.loadSharedFont(firmware.sharedFontBytes());
         float slider = gpu.stereoMode() == Pica200Gpu.Stereo3DMode.OFF ? 0.0f : 1.0f;
         memory.write32(N3dsMemory.SHARED_PAGE + 0x80, Float.floatToRawIntBits(slider));
         try {

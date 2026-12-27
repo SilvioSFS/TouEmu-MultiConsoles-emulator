@@ -44,6 +44,19 @@ final class N64Memory {
     private int semaphore;
     private Runnable rspSync;
     private final Rsp rsp = new Rsp(this, sp);
+    private boolean componentTiming;
+    private long rdpRenderNanos;
+
+    void setComponentTiming(boolean enabled) {
+        componentTiming = enabled;
+        rdpRenderNanos = 0L;
+    }
+
+    long takeRdpRenderNanos() {
+        long n = rdpRenderNanos;
+        rdpRenderNanos = 0L;
+        return n;
+    }
 
     void setRspSync(Runnable rspSync) { this.rspSync = rspSync; }
     void setTextureFiltering(boolean enabled) { rdp.setForceTextureFiltering(enabled); }
@@ -270,7 +283,13 @@ final class N64Memory {
             return;
         }
         if (address >= 0x04100000 && address < 0x04100020) {
-            if (rdp.write(address & 31, value)) interrupts |= 1 << 5;
+            if (componentTiming) {
+                long t0 = System.nanoTime();
+                if (rdp.write(address & 31, value)) interrupts |= 1 << 5;
+                rdpRenderNanos += System.nanoTime() - t0;
+            } else {
+                if (rdp.write(address & 31, value)) interrupts |= 1 << 5;
+            }
             return;
         }
         switch (address) {
@@ -344,7 +363,11 @@ final class N64Memory {
         } else throw unmapped(address);
         if (toDram) {
             rdp.copyFromCpu(dram, length);
-            codePages.onWriteRange(dram, length);
+            if (length >= 4096) {
+                codePages.onOverlayWriteRange(rdram, dram, length);
+            } else {
+                codePages.onWriteRange(dram, length);
+            }
         }
         pi[0] = dram + length;
         pi[1] = address + length;
@@ -457,7 +480,11 @@ final class N64Memory {
             }
             if (!toSp) {
                 rdp.copyFromCpu(dram, length);
-                codePages.onWriteRange(dram, length);
+                if (length >= 4096) {
+                    codePages.onOverlayWriteRange(rdram, dram, length);
+                } else {
+                    codePages.onWriteRange(dram, length);
+                }
             }
             dram += length + skip;
         }

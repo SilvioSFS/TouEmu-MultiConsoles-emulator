@@ -334,6 +334,36 @@ public final class N3dsMemory {
         return p;
     }
 
+    private byte[] getPageConcurrent(int key) {
+        byte[][] dir = pageDir[(key >>> 10) & L2_MASK];
+        return dir == null ? null : dir[key & L2_MASK];
+    }
+
+    /** Thread-safe read-only accessors for async GL texture decoding (never mutate the CPU page cache). */
+    public int read8Concurrent(int address) {
+        byte[] page = getPageConcurrent(address >>> PAGE_SHIFT);
+        return page == null ? 0 : (page[address & PAGE_MASK] & 0xFF);
+    }
+
+    public int read16Concurrent(int address) {
+        int off = address & PAGE_MASK;
+        if (off <= PAGE_SIZE - 2) {
+            byte[] page = getPageConcurrent(address >>> PAGE_SHIFT);
+            return page == null ? 0 : ((short) LE_SHORT.get(page, off) & 0xFFFF);
+        }
+        return read8Concurrent(address) | (read8Concurrent(address + 1) << 8);
+    }
+
+    public int read32Concurrent(int address) {
+        int off = address & PAGE_MASK;
+        if (off <= PAGE_SIZE - 4) {
+            byte[] page = getPageConcurrent(address >>> PAGE_SHIFT);
+            return page == null ? 0 : (int) LE_INT.get(page, off);
+        }
+        return read8Concurrent(address) | (read8Concurrent(address + 1) << 8)
+                | (read8Concurrent(address + 2) << 16) | (read8Concurrent(address + 3) << 24);
+    }
+
     private byte[] getOrAllocPage(int key) {
         if (key == lastPageKey && lastPageData != null) return lastPageData;
         int l1 = (key >>> 10) & L2_MASK;

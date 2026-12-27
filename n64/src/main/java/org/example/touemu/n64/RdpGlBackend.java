@@ -33,6 +33,12 @@ public interface RdpGlBackend extends AutoCloseable {
     /** Clears the OpenGL depth buffer (invoked when the game FillRects the Z-buffer). */
     void clearDepth();
 
+    /** Flushes any pending batched draw calls before state/TMEM changes or presentation. */
+    default void flush() { }
+
+    /** Drains pending asynchronous GPU commands before CPU mutates TMEM/tile descriptors. */
+    default void syncPending() { }
+
     /** Executes an RDP Fill Rectangle (cmd 0x36) in Fill or 1/2-cycle mode on GPU. */
     void fillRect(int left, int top, int right, int bottom, int cycleType, int fillColor, int bytesPerPixel,
                   int renderMode, int blendColor, int fogColor, int[] combinerColors);

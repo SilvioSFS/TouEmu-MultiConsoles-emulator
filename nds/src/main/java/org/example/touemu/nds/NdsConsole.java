@@ -123,6 +123,11 @@ public final class NdsConsole extends ExperimentalConsole {
         arm7.setJitEnabled(enabled);
     }
 
+    public org.example.touemu.core.JitStats.Snapshot jitStats() {
+        if (arm9 == null) return null;
+        return arm9.jitStats();
+    }
+
     public void setBlockCacheEnabled(boolean enabled) {
         if (!initialized) reset();
         arm9.setBlockCacheEnabled(enabled);

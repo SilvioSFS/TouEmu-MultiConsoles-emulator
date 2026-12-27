@@ -147,6 +147,8 @@ public final class Arm11Cpu {
         if (((op1 ^ op2) & (op1 ^ res)) < 0) cpsr |= FLAG_V; else cpsr &= ~FLAG_V;
     }
 
+    public org.example.touemu.core.JitStats.Snapshot jitStats() { return jit.statsSnapshot(); }
+
     public int runSlice(int maxInstructions) {
         if (halted) return 0;
         if (sleeping) {
@@ -162,18 +164,66 @@ public final class Arm11Cpu {
             return executed;
         }
         int executed = 0;
+        Arm11Jit.CachedBlock prevBlock = null;
+        int repeatedIdlePc = 0;
+        int repeatedIdleCount = 0;
+        int prevStateHash = 0;
         while (executed < maxInstructions && !halted && !sleeping) {
             if ((cpsr & FLAG_T) == 0) {
-                Arm11Jit.CachedBlock block = jit.lookupOrDecode(r[15]);
+                int curPc = r[15];
+                if (curPc == repeatedIdlePc && repeatedIdleCount >= 4) {
+                    int skip = maxInstructions - executed;
+                    if (skip > 1) {
+                        accountBlockInstructions(skip);
+                        jit.stats().recordIdleSkip(skip);
+                        executed += skip;
+                        break;
+                    }
+                }
+                Arm11Jit.CachedBlock block = jit.lookupLinkedOrDecode(prevBlock, curPc);
                 if (block != null && executed + block.length <= maxInstructions) {
                     executed += jit.executeBlock(block, this, r);
+                    prevBlock = block;
+                    if (block.idleCandidate && r[15] == curPc) {
+                        int h = quickRegHash();
+                        if (curPc == repeatedIdlePc && h == prevStateHash) {
+                            repeatedIdleCount++;
+                        } else {
+                            repeatedIdlePc = curPc;
+                            prevStateHash = h;
+                            repeatedIdleCount = 1;
+                        }
+                    } else {
+                        repeatedIdleCount = 0;
+                    }
                     continue;
                 }
+                prevBlock = null;
+                int insn = mem.read32(curPc);
+                step();
+                executed++;
+                if ((insn == 0xEAFF_FFFE || insn == 0xE320_F003) && r[15] == curPc) {
+                    if (curPc == repeatedIdlePc) repeatedIdleCount++;
+                    else { repeatedIdlePc = curPc; repeatedIdleCount = 1; }
+                } else {
+                    repeatedIdleCount = 0;
+                }
+                continue;
             }
+            prevBlock = null;
+            repeatedIdleCount = 0;
             step();
             executed++;
         }
         return executed;
+    }
+
+    private int quickRegHash() {
+        int h = cpsr;
+        for (int i = 0; i < 15; i++) {
+            h = h * 31 + r[i];
+        }
+        return h;
     }
 
     public int step() {
@@ -834,12 +884,28 @@ public final class Arm11Cpu {
     private int execVfp(int insn, int pc, boolean dbl) {
         int op27_25 = (insn >>> 25) & 7;
         if (op27_25 == 6) {
-            // VLDR / VSTR / VLDM / VSTM
+            // VLDR / VSTR / VLDM / VSTM / VMOV (two ARM registers <-> two single or one double)
             boolean p = (insn & (1 << 24)) != 0;
             boolean u = (insn & (1 << 23)) != 0;
             boolean dBit = (insn & (1 << 22)) != 0;
             boolean w = (insn & (1 << 21)) != 0;
             boolean load = (insn & (1 << 20)) != 0;
+            if (!p && !u && dBit && !w) {
+                // ARMv6 VFPv2 VMOV (two ARM registers <-> Sm,Sm+1 or Dm): 0xEC4/0xEC5 (P=0, U=0, D=1, W=0)
+                int rt2 = (insn >>> 16) & 15;
+                int rt = (insn >>> 12) & 15;
+                int mBit = (insn >>> 5) & 1;
+                int vm = insn & 15;
+                int sIdx = dbl ? ((vm & 15) * 2) : (((vm << 1) | mBit) & 31);
+                if (load) {
+                    r[rt] = sBits[sIdx];
+                    r[rt2] = sBits[(sIdx + 1) & 31];
+                } else {
+                    sBits[sIdx] = r[rt];
+                    sBits[(sIdx + 1) & 31] = r[rt2];
+                }
+                return 1;
+            }
             int rn = (insn >>> 16) & 15;
             int vd = (insn >>> 12) & 15;
             int imm8 = insn & 0xFF;
@@ -861,11 +927,12 @@ public final class Arm11Cpu {
                     if (load) sBits[sIdx] = mem.read32(addr);
                     else mem.write32(addr, sBits[sIdx]);
                 }
-            } else { // VLDM / VSTM
+            } else { // VLDM / VSTM (including FLDMX/FSTMX when dbl && (imm8 & 1) != 0)
                 int words = imm8;
+                int regWords = dbl ? (words & ~1) : words;
                 int addr = u ? base : base - words * 4;
                 int startS = dbl ? ((vd & 15) * 2) : ((vd << 1) | (dBit ? 1 : 0));
-                for (int i = 0; i < words; i++) {
+                for (int i = 0; i < regWords; i++) {
                     int si = (startS + i) & 31;
                     if (load) sBits[si] = mem.read32(addr);
                     else mem.write32(addr, sBits[si]);
@@ -902,7 +969,7 @@ public final class Arm11Cpu {
             }
             return 1;
         }
-        // VFP data processing
+        // VFP data processing (including VFPv2 Short Vectors via FPSCR.LEN / FPSCR.STRIDE)
         int p = (insn >>> 23) & 1;
         int dBit = (insn >>> 22) & 1;
         int q = (insn >>> 21) & 1;
@@ -917,32 +984,10 @@ public final class Arm11Cpu {
         int sn = dbl ? vn : ((vn << 1) | nBit);
         int sm = dbl ? vm : ((vm << 1) | mBit);
 
-        if (p == 0 && q == 0 && rBit == 0) { // VMLA / VMLS
-            if (dbl) setDReg(sd, dReg(sd) + (sBit == 0 ? dReg(sn) * dReg(sm) : -(dReg(sn) * dReg(sm))));
-            else setSReg(sd, sReg(sd) + (sBit == 0 ? sReg(sn) * sReg(sm) : -(sReg(sn) * sReg(sm))));
-        } else if (p == 0 && q == 0 && rBit == 1) { // VNMLS / VNMLA
-            if (dbl) setDReg(sd, (sBit == 0 ? -dReg(sd) + dReg(sn) * dReg(sm) : -dReg(sd) - dReg(sn) * dReg(sm)));
-            else setSReg(sd, (sBit == 0 ? -sReg(sd) + sReg(sn) * sReg(sm) : -sReg(sd) - sReg(sn) * sReg(sm)));
-        } else if (p == 0 && q == 1 && rBit == 0) { // VMUL / VNMUL
-            if (dbl) setDReg(sd, sBit == 0 ? dReg(sn) * dReg(sm) : -(dReg(sn) * dReg(sm)));
-            else setSReg(sd, sBit == 0 ? sReg(sn) * sReg(sm) : -(sReg(sn) * sReg(sm)));
-        } else if (p == 0 && q == 1 && rBit == 1) { // VADD / VSUB
-            if (dbl) setDReg(sd, sBit == 0 ? dReg(sn) + dReg(sm) : dReg(sn) - dReg(sm));
-            else setSReg(sd, sBit == 0 ? sReg(sn) + sReg(sm) : sReg(sn) - sReg(sm));
-        } else if (p == 1 && q == 0 && rBit == 0 && sBit == 0) { // VDIV
-            if (dbl) setDReg(sd, dReg(sn) / dReg(sm));
-            else setSReg(sd, sReg(sn) / sReg(sm));
-        } else if (p == 1 && q == 1 && rBit == 1) { // Unary & VCVT & VCMP
+        // VFPv2 non-vectorizable ops: VCMP / VCVT (p=1, q=1, rBit=1, opc2 >= 4)
+        if (p == 1 && q == 1 && rBit == 1 && vn >= 4) {
             int opc2 = vn;
-            if (opc2 == 0 && sBit == 0) { // VMOV reg
-                if (dbl) setDReg(sd, dReg(sm)); else setSReg(sd, sReg(sm));
-            } else if (opc2 == 0 && sBit == 1) { // VABS
-                if (dbl) setDReg(sd, Math.abs(dReg(sm))); else setSReg(sd, Math.abs(sReg(sm)));
-            } else if (opc2 == 1 && sBit == 0) { // VNEG
-                if (dbl) setDReg(sd, -dReg(sm)); else setSReg(sd, -sReg(sm));
-            } else if (opc2 == 1 && sBit == 1) { // VSQRT
-                if (dbl) setDReg(sd, Math.sqrt(dReg(sm))); else setSReg(sd, (float) Math.sqrt(sReg(sm)));
-            } else if (opc2 == 4 || opc2 == 5) { // VCMP / VCMPE (against Sm or 0.0)
+            if (opc2 == 4 || opc2 == 5) { // VCMP (nBit=0) / VCMPE (nBit=1)
                 double a = dbl ? dReg(sd) : sReg(sd);
                 double b = opc2 == 5 ? 0.0 : (dbl ? dReg(sm) : sReg(sm));
                 fpscr &= 0x0FFF_FFFF;
@@ -950,7 +995,7 @@ public final class Arm11Cpu {
                 else if (a == b) fpscr |= FLAG_Z | FLAG_C;
                 else if (a < b) fpscr |= FLAG_N;
                 else fpscr |= FLAG_C;
-            } else if (opc2 == 7 && sBit == 1) { // VCVT float <-> double
+            } else if (opc2 == 7 && nBit == 1) { // VCVT float <-> double
                 if (dbl) {
                     int dstS = (vd << 1) | dBit;
                     setSReg(dstS, (float) dReg(vm));
@@ -958,15 +1003,69 @@ public final class Arm11Cpu {
                     int srcS = (vm << 1) | mBit;
                     setDReg(vd, sReg(srcS));
                 }
-            } else if (opc2 == 8) { // VCVT int/uint -> float/double
+            } else if (opc2 == 8) { // VCVT int/uint -> float/double (nBit=1 signed, nBit=0 unsigned)
                 int srcS = (vm << 1) | mBit;
-                double val = sBit == 1 ? (double) sBits[srcS] : (double) Integer.toUnsignedLong(sBits[srcS]);
+                double val = nBit == 1 ? (double) sBits[srcS] : (double) Integer.toUnsignedLong(sBits[srcS]);
                 if (dbl) setDReg(vd, val); else setSReg(sd, (float) val);
-            } else if (opc2 == 12 || opc2 == 13) { // VCVT float/double -> uint/int
+            } else if (opc2 == 12 || opc2 == 13) { // VCVT float/double -> uint/int (nBit=1 to_zero, nBit=0 FPSCR)
                 double val = dbl ? dReg(vm) : sReg((vm << 1) | mBit);
                 int dstS = (vd << 1) | dBit;
-                if (opc2 == 12) sBits[dstS] = (int) Math.max(0L, Math.min(0xFFFF_FFFFL, (long) val));
-                else sBits[dstS] = (int) val;
+                if (Double.isNaN(val)) {
+                    sBits[dstS] = 0;
+                } else if (opc2 == 12) {
+                    if (val <= 0.0) sBits[dstS] = 0;
+                    else if (val >= 4294967295.0) sBits[dstS] = -1;
+                    else sBits[dstS] = (int) (nBit == 1 ? (long) val : Math.round(val));
+                } else {
+                    if (val <= Integer.MIN_VALUE) sBits[dstS] = Integer.MIN_VALUE;
+                    else if (val >= Integer.MAX_VALUE) sBits[dstS] = Integer.MAX_VALUE;
+                    else sBits[dstS] = nBit == 1 ? (int) val : (int) Math.round(val);
+                }
+            }
+            return 2;
+        }
+
+        // VFPv2 Short Vector iteration (scalar when FPSCR.LEN == 0 or dest is in Bank 0)
+        int vecLen = ((fpscr >>> 16) & 7) + 1;
+        int bankMask = dbl ? 3 : 7;
+        int bank0Limit = dbl ? 4 : 8;
+        int iters = (vecLen > 1 && sd >= bank0Limit) ? vecLen : 1;
+        int vecStride = ((fpscr >>> 20) & 3) == 3 ? 2 : 1;
+        boolean mIsVec = sm >= bank0Limit;
+        boolean nIsVec = sn >= bank0Limit;
+        int cd = sd, cn = sn, cm = sm;
+
+        for (int it = 0; it < iters; it++) {
+            if (p == 0 && q == 0 && rBit == 0) { // VMLA / VMLS
+                if (dbl) setDReg(cd, dReg(cd) + (sBit == 0 ? dReg(cn) * dReg(cm) : -(dReg(cn) * dReg(cm))));
+                else setSReg(cd, sReg(cd) + (sBit == 0 ? sReg(cn) * sReg(cm) : -(sReg(cn) * sReg(cm))));
+            } else if (p == 0 && q == 0 && rBit == 1) { // VNMLS / VNMLA
+                if (dbl) setDReg(cd, (sBit == 0 ? -dReg(cd) + dReg(cn) * dReg(cm) : -dReg(cd) - dReg(cn) * dReg(cm)));
+                else setSReg(cd, (sBit == 0 ? -sReg(cd) + sReg(cn) * sReg(cm) : -sReg(cd) - sReg(cn) * sReg(cm)));
+            } else if (p == 0 && q == 1 && rBit == 0) { // VMUL / VNMUL
+                if (dbl) setDReg(cd, sBit == 0 ? dReg(cn) * dReg(cm) : -(dReg(cn) * dReg(cm)));
+                else setSReg(cd, sBit == 0 ? sReg(cn) * sReg(cm) : -(sReg(cn) * sReg(cm)));
+            } else if (p == 0 && q == 1 && rBit == 1) { // VADD / VSUB
+                if (dbl) setDReg(cd, sBit == 0 ? dReg(cn) + dReg(cm) : dReg(cn) - dReg(cm));
+                else setSReg(cd, sBit == 0 ? sReg(cn) + sReg(cm) : sReg(cn) - sReg(cm));
+            } else if (p == 1 && q == 0 && rBit == 0 && sBit == 0) { // VDIV
+                if (dbl) setDReg(cd, dReg(cn) / dReg(cm));
+                else setSReg(cd, sReg(cn) / sReg(cm));
+            } else if (p == 1 && q == 1 && rBit == 1) { // Unary: VMOV/VABS (opc2=0), VNEG/VSQRT (opc2=1), bit 7 = nBit!
+                if (vn == 0 && nBit == 0) { // VMOV reg
+                    if (dbl) setDReg(cd, dReg(cm)); else setSReg(cd, sReg(cm));
+                } else if (vn == 0 && nBit == 1) { // VABS
+                    if (dbl) setDReg(cd, Math.abs(dReg(cm))); else setSReg(cd, Math.abs(sReg(cm)));
+                } else if (vn == 1 && nBit == 0) { // VNEG
+                    if (dbl) setDReg(cd, -dReg(cm)); else setSReg(cd, -sReg(cm));
+                } else if (vn == 1 && nBit == 1) { // VSQRT
+                    if (dbl) setDReg(cd, Math.sqrt(dReg(cm))); else setSReg(cd, (float) Math.sqrt(sReg(cm)));
+                }
+            }
+            if (iters > 1) {
+                cd = (cd & ~bankMask) | ((cd + vecStride) & bankMask);
+                if (nIsVec) cn = (cn & ~bankMask) | ((cn + vecStride) & bankMask);
+                if (mIsVec) cm = (cm & ~bankMask) | ((cm + vecStride) & bankMask);
             }
         }
         return 2;

@@ -125,6 +125,14 @@ Em **Emulação → Multiplayer local**, atribua os dois controles do NES ou abr
 
 No desktop, use **Emulação → Multiplayer local → Atribuir controles…** para configurar até quatro portas no N64. Na prévia do DS, use **Sessão → Conectar segundo DS…** para testar a comunicação entre duas instâncias. [Limitações do multiplayer local de DS e N64](docs/MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64)
 
+## Desempenho 3D, perfis de hardware e telemetria
+
+Nos consoles 3D (**DS, N64, GameCube e 3DS**), o TouEmu conta com backend **OpenGL 3.3 / 4.4** (buffers persistentes mapeados, agrupamento de desenhos por estado, cache de shaders em disco com uber-shader e modo de dois núcleos GPU via fila SPSC sem bloqueio), **recompilador dinâmico JIT** com ligação direta de blocos, *idle skipping* e leitura de disco mapeada em memória (`AsyncDiscReader`).
+
+- **Perfis automáticos por hardware (`HardwareProfile`):** detecta automaticamente máquinas com CPU de 4 núcleos + GPU dedicada (**perfil `i3 + RX 580`**, ativando resolução interna **`2×`** nos consoles 3D, filtragem leve, MSAA desligado, modo de dois núcleos GPU e orçamento de `1` worker de fundo), além de perfis genéricos para desktop e perfis leves (`Android Leve` / `Android Equilibrado`, `1×` e pulo adaptativo) no aplicativo Android. Os instaladores `.deb` e `.exe` já incluem as flags de JVM calibradas (`-Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true`).
+- **Base nativa Vulkan 1.1+ (`touemu_vk`):** incluída no build CMake do desktop e do Android (carregamento dinâmico de `libvulkan.so.1` / `vulkan-1.dll`, sem incluir SDK no JAR) para sondagem de GPU, filas gráfica/transferência e extensões (`VK_KHR_dynamic_rendering`, `VK_EXT_graphics_pipeline_library`, `VK_EXT_descriptor_indexing`); renderização ativa segue em OpenGL 4.4 enquanto os pipelines completos por console evoluem conforme [docs/ESTUDO-VULKAN.md](docs/ESTUDO-VULKAN.md).
+- **Painel de desempenho e marcação de cenas:** pressione **`F8`** para abrir o gráfico empilhado de 9 etapas por quadro (incluindo tempo real da GPU via `GL_TIME_ELAPSED`), **`Ctrl+Shift+M`** para marcar uma cena problemática (save state + últimos 10s de quadros em `~/.emulador/cenas-problematicas/`) e `--benchmark-scene PASTA_CENA` para reproduzir e medir sem interface. [Relatório completo de desempenho](docs/DESEMPENHO.md)
+
 ## Desenvolvimento
 
 - [Arquitetura e integração de consoles](docs/ARQUITETURA.md)

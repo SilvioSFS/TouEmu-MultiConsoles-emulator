@@ -4,10 +4,12 @@ import org.example.touemu.core.ShaderDiskCache;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL41;
 
 import java.nio.ByteBuffer;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
@@ -21,6 +23,8 @@ import java.util.function.Supplier;
  * first-time rendering).
  */
 public final class GlShaderLibrary implements AutoCloseable {
+    public record PredictableVariant(String key, Supplier<String> fragSourceSupplier) { }
+
     private record PendingProgram(String consoleId, String key, String vertSrc, String fragSrc,
                                   ShaderDiskCache.BinaryEntry diskBinary) { }
 
@@ -28,6 +32,7 @@ public final class GlShaderLibrary implements AutoCloseable {
     private final ShaderDiskCache diskCache;
     private final String defaultConsoleId;
     private final Map<String, Integer> programs = new HashMap<>();
+    private final Map<Integer, Map<String, Integer>> uniformLocations = new HashMap<>();
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
     private final Queue<PendingProgram> readyToLink = new ConcurrentLinkedQueue<>();
     private int compiledFromSource;
@@ -52,6 +57,80 @@ public final class GlShaderLibrary implements AutoCloseable {
     public int compiledCount() { return compiledFromSource; }
     public int diskCacheHits() { return loadedFromDiskBinary; }
     public int cachedProgramCount() { return programs.size(); }
+
+    /**
+     * Returns the cached OpenGL uniform location for {@code (program, name)}, eliminating repeated
+     * {@code glGetUniformLocation} driver lookups in hot draw loops.
+     */
+    public int uniformLocation(int program, String name) {
+        if (program <= 0) return -1;
+        Map<String, Integer> map = uniformLocations.get(program);
+        if (map == null) {
+            map = new HashMap<>(32);
+            uniformLocations.put(program, map);
+        }
+        Integer loc = map.get(name);
+        if (loc != null) return loc;
+        int resolved = GL20.glGetUniformLocation(program, name);
+        map.put(name, resolved);
+        return resolved;
+    }
+
+    /** Compiles or loads a program with optional GLSL 330 Core geometry shader stage (e.g. PICA200). */
+    public int compileOrLoadWithGeometry(String consoleId, String key, String vertSrc, String geomSrc, String fragSrc) {
+        String fullKey = consoleId + ":" + key;
+        Integer existing = programs.get(fullKey);
+        if (existing != null) return existing;
+        String combined = vertSrc + "\n//---GEOM---\n" + (geomSrc == null ? "" : geomSrc) + "\n//---FRAG---\n" + fragSrc;
+        ShaderDiskCache.BinaryEntry bin = context.isProgramBinarySupported() && diskCache != null
+                ? diskCache.loadBinary(consoleId, key, combined)
+                : null;
+        int prog = buildProgramWithGeometry(consoleId, key, vertSrc, geomSrc, fragSrc, combined, bin);
+        if (prog != 0) {
+            programs.put(fullKey, prog);
+        }
+        return prog;
+    }
+
+    /**
+     * Zero-allocation fast-path lookup for an already linked specialized shader program.
+     * Drains at most one ready async shader when pending; returns 0 on cache miss.
+     */
+    public int lookupCached(String consoleId, String key) {
+        if (!readyToLink.isEmpty()) {
+            drainOnePending();
+        }
+        Integer existing = programs.get(consoleId + ":" + key);
+        return existing != null ? existing : 0;
+    }
+
+    public int lookupCached(String key) {
+        return lookupCached(defaultConsoleId, key);
+    }
+
+    /**
+     * Queues predictable shader variants asynchronously on the low-priority shader worker pool
+     * upon game open so disk binaries and common GLSL pipelines are ready before gameplay hits them.
+     */
+    public void precompilePredictableAsync(String consoleId, String vertSrc, List<PredictableVariant> variants) {
+        if (variants == null || variants.isEmpty()) return;
+        for (PredictableVariant v : variants) {
+            String fullKey = consoleId + ":" + v.key();
+            if (programs.containsKey(fullKey) || !inFlight.add(fullKey)) continue;
+            ShaderDiskCache.submitAsync(() -> {
+                try {
+                    String fragSrc = v.fragSourceSupplier().get();
+                    String combined = vertSrc + "\n//---FRAG---\n" + fragSrc;
+                    ShaderDiskCache.BinaryEntry bin = context.isProgramBinarySupported() && diskCache != null
+                            ? diskCache.loadBinary(consoleId, v.key(), combined)
+                            : null;
+                    readyToLink.add(new PendingProgram(consoleId, v.key(), vertSrc, fragSrc, bin));
+                } catch (Throwable t) {
+                    inFlight.remove(fullKey);
+                }
+            });
+        }
+    }
 
     public int compileOrLoad(String key, String vertSrc, String fragSrc) {
         return getOrCompileSync(defaultConsoleId, key, vertSrc, fragSrc);
@@ -141,6 +220,16 @@ public final class GlShaderLibrary implements AutoCloseable {
 
     private int buildProgram(String consoleId, String key, String vertSrc, String fragSrc,
                              String combined, ShaderDiskCache.BinaryEntry bin) {
+        long t0 = System.nanoTime();
+        try {
+            return buildProgramInternal(consoleId, key, vertSrc, fragSrc, combined, bin);
+        } finally {
+            GlContext.recordShaderCompileNanos(System.nanoTime() - t0);
+        }
+    }
+
+    private int buildProgramInternal(String consoleId, String key, String vertSrc, String fragSrc,
+                                     String combined, ShaderDiskCache.BinaryEntry bin) {
         if (bin != null && context.isProgramBinarySupported()) {
             int prog = GL20.glCreateProgram();
             ByteBuffer buf = BufferUtils.createByteBuffer(bin.bytes().length);
@@ -201,12 +290,77 @@ public final class GlShaderLibrary implements AutoCloseable {
         return shader;
     }
 
+    private int buildProgramWithGeometry(String consoleId, String key, String vertSrc, String geomSrc,
+                                         String fragSrc, String combined, ShaderDiskCache.BinaryEntry bin) {
+        long t0 = System.nanoTime();
+        try {
+            if (bin != null && context.isProgramBinarySupported()) {
+                int prog = GL20.glCreateProgram();
+                ByteBuffer buf = BufferUtils.createByteBuffer(bin.bytes().length);
+                buf.put(bin.bytes()).flip();
+                GL41.glProgramBinary(prog, bin.format(), buf);
+                if (GL20.glGetProgrami(prog, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
+                    loadedFromDiskBinary++;
+                    return prog;
+                }
+                GL20.glDeleteProgram(prog);
+            }
+            int vs = compileStage(GL20.GL_VERTEX_SHADER, vertSrc);
+            if (vs == 0) return 0;
+            int gs = (geomSrc != null && !geomSrc.isBlank()) ? compileStage(GL32.GL_GEOMETRY_SHADER, geomSrc) : 0;
+            if (geomSrc != null && !geomSrc.isBlank() && gs == 0) {
+                GL20.glDeleteShader(vs);
+                return 0;
+            }
+            int fs = compileStage(GL20.GL_FRAGMENT_SHADER, fragSrc);
+            if (fs == 0) {
+                GL20.glDeleteShader(vs);
+                if (gs != 0) GL20.glDeleteShader(gs);
+                return 0;
+            }
+            int prog = GL20.glCreateProgram();
+            GL20.glAttachShader(prog, vs);
+            if (gs != 0) GL20.glAttachShader(prog, gs);
+            GL20.glAttachShader(prog, fs);
+            if (context.isProgramBinarySupported()) {
+                GL41.glProgramParameteri(prog, GL41.GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL11.GL_TRUE);
+            }
+            GL20.glLinkProgram(prog);
+            GL20.glDeleteShader(vs);
+            if (gs != 0) GL20.glDeleteShader(gs);
+            GL20.glDeleteShader(fs);
+            if (GL20.glGetProgrami(prog, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
+                GL20.glDeleteProgram(prog);
+                return 0;
+            }
+            compiledFromSource++;
+            if (context.isProgramBinarySupported() && diskCache != null) {
+                int len = GL20.glGetProgrami(prog, GL41.GL_PROGRAM_BINARY_LENGTH);
+                if (len > 0 && len <= 16 * 1024 * 1024) {
+                    ByteBuffer buf = BufferUtils.createByteBuffer(len);
+                    int[] outLen = new int[1];
+                    int[] outFmt = new int[1];
+                    GL41.glGetProgramBinary(prog, outLen, outFmt, buf);
+                    if (outLen[0] > 0) {
+                        byte[] bytes = new byte[outLen[0]];
+                        buf.get(bytes);
+                        diskCache.saveBinaryAsync(consoleId, key, combined, outFmt[0], bytes);
+                    }
+                }
+            }
+            return prog;
+        } finally {
+            GlContext.recordShaderCompileNanos(System.nanoTime() - t0);
+        }
+    }
+
     @Override
     public void close() {
         for (int prog : programs.values()) {
             if (prog != 0) GL20.glDeleteProgram(prog);
         }
         programs.clear();
+        uniformLocations.clear();
         readyToLink.clear();
         inFlight.clear();
     }

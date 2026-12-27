@@ -8,8 +8,9 @@ import java.util.Locale;
  */
 public final class GpuRendererConfig {
     public enum Backend {
-        AUTO("Automático (OpenGL se disponível)"),
+        AUTO("Automático (OpenGL/Vulkan se disponível)"),
         OPENGL("OpenGL 3.3+ (GPU)"),
+        VULKAN("Vulkan 1.1+ nativo (experimental, fallback OpenGL)"),
         SOFTWARE("Software (Precisão)");
 
         private final String label;
@@ -20,6 +21,7 @@ public final class GpuRendererConfig {
             if (raw == null || raw.isBlank()) return AUTO;
             return switch (raw.trim().toUpperCase(Locale.ROOT)) {
                 case "OPENGL", "GL", "GPU" -> OPENGL;
+                case "VULKAN", "VK" -> VULKAN;
                 case "SOFTWARE", "SW", "CPU" -> SOFTWARE;
                 default -> AUTO;
             };
@@ -33,6 +35,13 @@ public final class GpuRendererConfig {
     private static volatile String glRenderer = "";
     private static volatile String glVersion = "";
     private static volatile boolean programBinarySupported;
+
+    private static volatile boolean vulkanProbed;
+    private static volatile boolean vulkanAvailable;
+    private static volatile String vulkanDevice = "";
+    private static volatile String vulkanVersion = "";
+    private static volatile String vulkanDeviceType = "";
+    private static volatile long vulkanVramMiB;
 
     private GpuRendererConfig() { }
 
@@ -75,9 +84,62 @@ public final class GpuRendererConfig {
         openGlProbed = true;
     }
 
+    /**
+     * Detects dedicated desktop GPUs with ample fillrate/VRAM headroom (e.g., AMD Radeon RX 580 /
+     * Polaris / Vega / RDNA, NVIDIA GeForce GTX / RTX, Intel Arc) where 2x internal resolution in
+     * 3D consoles is essentially free while keeping CPU load low.
+     */
+    public static boolean isDedicatedDesktopGpu(String rendererName) {
+        if (rendererName == null || rendererName.isBlank()) return false;
+        String r = rendererName.toLowerCase(Locale.ROOT);
+        if (r.contains("llvmpipe") || r.contains("softpipe") || r.contains("swiftshader")) return false;
+        return r.contains("radeon rx") || r.contains("polaris") || r.contains("vega")
+                || r.contains("navi") || r.contains("rdna") || r.contains("radeon pro")
+                || r.contains("geforce gtx") || r.contains("geforce rtx")
+                || r.contains("nvidia") || r.contains("intel arc");
+    }
+
+    /**
+     * Recommended default internal resolution scale for 3D consoles (DS, N64, GameCube, 3DS):
+     * 2x on capable discrete GPUs (like RX 580 8 GB) with light filtering, 1x on integrated/mobile.
+     */
+    public static int recommended3dInternalScale() {
+        String prop = System.getProperty("touemu.gl.scale");
+        if (prop != null && !prop.isBlank()) {
+            try {
+                return Math.max(1, Math.min(2, Integer.parseInt(prop.trim())));
+            } catch (NumberFormatException ignored) { }
+        }
+        return openGlAvailable && isDedicatedDesktopGpu(glRenderer) ? 2 : 1;
+    }
+
+    public static boolean isVulkanProbed() { return vulkanProbed; }
+    public static boolean isVulkanAvailable() { return vulkanAvailable; }
+    public static String vulkanDevice() { return vulkanDevice; }
+    public static String vulkanVersion() { return vulkanVersion; }
+    public static String vulkanDeviceType() { return vulkanDeviceType; }
+    public static long vulkanVramMiB() { return vulkanVramMiB; }
+
+    public static void reportVulkanInfo(boolean available, String deviceName, String apiVersion,
+                                        String deviceType, long vramMiB) {
+        vulkanAvailable = available;
+        vulkanDevice = deviceName == null ? "" : deviceName;
+        vulkanVersion = apiVersion == null ? "" : apiVersion;
+        vulkanDeviceType = deviceType == null ? "" : deviceType;
+        vulkanVramMiB = Math.max(0L, vramMiB);
+        vulkanProbed = true;
+    }
+
+    public static String activeGpuName() {
+        if (glRenderer != null && !glRenderer.isBlank()) return glRenderer;
+        if (vulkanDevice != null && !vulkanDevice.isBlank()) return vulkanDevice;
+        return "";
+    }
+
     public static String summary() {
         if (!openGlProbed) return preferredBackend.label();
         if (!openGlAvailable) return "Software (OpenGL 3.3+ indisponível)";
-        return "OpenGL " + glVersion + " (" + glRenderer + ")";
+        return "OpenGL " + glVersion + " (" + glRenderer + ")"
+                + (vulkanAvailable ? " · Vulkan " + vulkanVersion + " pronto" : "");
     }
 }

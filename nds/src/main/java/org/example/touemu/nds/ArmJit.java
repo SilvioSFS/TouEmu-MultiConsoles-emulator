@@ -1,6 +1,7 @@
 package org.example.touemu.nds;
 
 import org.example.touemu.core.CodePageInvalidator;
+import org.example.touemu.core.JitStats;
 import org.example.touemu.core.JvmBytecodeEmitter;
 
 import java.lang.invoke.MethodHandles;
@@ -59,6 +60,10 @@ final class ArmJit {
         int hits;
         Block compiled;
         boolean compileAttempted;
+        CachedBlock linkedNext;
+        int linkedNextPc;
+        CachedBlock linkedBranch;
+        int linkedBranchPc;
 
         CachedBlock(int startPc, int length, int[] insns, boolean inMainRam, boolean icached,
                     int startPage, int endPage, int startVer, int endVer, int globalVer) {
@@ -88,6 +93,7 @@ final class ArmJit {
     private final CodePageInvalidator mainCodePages;
     private final CodePageInvalidator arm7CodePages;
     private final int core;
+    private final JitStats stats = new JitStats();
     private boolean jitEnabled = JvmBytecodeEmitter.isJitSupported();
     private int compiledCount;
     private long jitExecutions;
@@ -109,6 +115,10 @@ final class ArmJit {
     int compiledBlockCount() { return compiledCount; }
     long jitExecutions() { return jitExecutions; }
     long cachedInterpExecutions() { return cachedInterpExecutions; }
+    JitStats stats() { return stats; }
+    JitStats.Snapshot statsSnapshot() {
+        return stats.snapshot(compiledCount, jitExecutions, cachedInterpExecutions, mainCodePages);
+    }
 
     void clear() {
         Arrays.fill(cache, null);
@@ -116,6 +126,41 @@ final class ArmJit {
         Arrays.fill(profilePc, 0);
         Arrays.fill(rejectedPc, 0);
         compiledCount = 0;
+        stats.reset();
+    }
+
+    CachedBlock lookupLinkedOrDecode(CachedBlock prev, int startPc) {
+        if (prev != null) {
+            CachedBlock cand = null;
+            boolean isNext = false;
+            if (prev.linkedNextPc == startPc) {
+                cand = prev.linkedNext;
+                isNext = true;
+            } else if (prev.linkedBranchPc == startPc) {
+                cand = prev.linkedBranch;
+            }
+            if (cand != null) {
+                CodePageInvalidator inv = cand.inMainRam ? mainCodePages : arm7CodePages;
+                if (inv.isValid(cand.startPage, cand.endPage, cand.startVer, cand.endVer, cand.globalVer)
+                        && (!cand.icached || allICacheLinesHit(startPc, cand.length))) {
+                    stats.recordLinkedHit();
+                    return cand;
+                }
+                if (isNext) { prev.linkedNext = null; prev.linkedNextPc = 0; }
+                else { prev.linkedBranch = null; prev.linkedBranchPc = 0; }
+            }
+        }
+        CachedBlock found = lookupOrDecode(startPc);
+        if (prev != null && found != null) {
+            if (prev.linkedNext == null) {
+                prev.linkedNext = found;
+                prev.linkedNextPc = startPc;
+            } else if (prev.linkedNextPc != startPc) {
+                prev.linkedBranch = found;
+                prev.linkedBranchPc = startPc;
+            }
+        }
+        return found;
     }
 
     CachedBlock lookupOrDecode(int startPc) {
@@ -148,12 +193,14 @@ final class ArmJit {
                 if (icached && !allICacheLinesHit(startPc, entry.length)) {
                     return null;
                 }
+                stats.recordHit();
                 return entry;
             }
             cache[slot] = null;
             profileHits[slot] = 0;
             rejectedPc[slot] = 0;
         }
+        stats.recordMiss();
         if (!jitEnabled || compiledCount >= MAX_COMPILED_CLASSES) return null;
         if (rejectedPc[slot] == startPc) return null;
         if (profilePc[slot] != startPc) {
@@ -260,8 +307,9 @@ final class ArmJit {
         if (len < 2) return null;
         int endPage = (startOff + ((len - 1) << 2)) >>> CodePageInvalidator.DEFAULT_PAGE_SHIFT;
         int globalVer = inv.globalVersion();
-        int startVer = inv.markCodePage(startPage);
-        int endVer = endPage == startPage ? startVer : inv.markCodePage(endPage);
+        byte[] backing = inMain ? mainRam : arm7Ram;
+        int startVer = inv.markCodePage(startPage, backing);
+        int endVer = endPage == startPage ? startVer : inv.markCodePage(endPage, backing);
         int[] trimmed = Arrays.copyOf(buf, len);
         return new CachedBlock(startPc, len, trimmed, inMain, icached, startPage, endPage, startVer, endVer, globalVer);
     }

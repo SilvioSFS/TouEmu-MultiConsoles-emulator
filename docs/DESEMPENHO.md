@@ -142,6 +142,244 @@ Medidos em **22 de dezembro de 2026** no hardware de referência (`Intel Core i3
 
 - **Critério "jogável" (registro honesto):** **NES, GB/GBC e GBA** cumprem integralmente todos os critérios (FPS ≥ 90% do original, 1% mais lento > 80%, 0 underruns, avanço rápido de 12× a 46×). **DS, N64, GameCube e 3DS** já superam com folga a meta de **FPS médio** (73 a 181 FPS), mas **DS e N64** ainda têm picos pontuais de CPU/RSP que reduzem o `1% mais lento` abaixo de 80% em cenas de carga pesada, enquanto **GameCube e 3DS** (agora executando diretamente na janela principal do TouEmu com áudio, controles e OpenGL 3.3+) ainda têm pendências de compatibilidade comercial (transição após `PRESS START!` em *Luigi's Mansion* e alinhamento de superfície VRAM/serviços HLE em *Pokémon X*).
 
+## 0.6. Otimização 3D (Cutscenes e Mapa/Mundo) — Marco 1: Telemetria de 9 etapas, cenas problemáticas e linha de base JFR
+
+Medida em **26 de dezembro de 2026** no hardware de referência (`Intel Core i3-8100 3.60 GHz` 4C/4T, **`AMD Radeon RX 580 2048SP`** / `Mesa radeonsi ACO`, `15,6 GiB RAM`, `Linux Mint 22.3` kernel `7.0.0-56-generic`, `OpenJDK 27.0.1.0.3`, `-Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10`) com o novo coletor de **9 etapas por quadro** (`FrameStageMetrics` + `FrameStageCollector` + `GlContext` com consultas assíncronas `GL_TIME_ELAPSED`) e gravação **JFR** (`-XX:StartFlightRecording=settings=profile`).
+
+> **Nota sobre `async-profiler`:** o utilitário `asprof` / `async-profiler` não está instalado neste sistema; a perfilagem de linha de base foi executada com **JFR do OpenJDK 27** (`jfr view hot-methods`).
+
+### Linha de base das 9 etapas por quadro (consoles 3D na RX 580 + OpenGL 3.3+)
+
+| Jogo real (externo ao Git) | Quadros | FPS médio | 1% lento (`p99` / `máx`) | Picos >2× | CPU (`ms/q`) | Cmd GPU (`ms/q`) | **GPU real*** (`GL_TIME_ELAPSED`) | Texturas (`méd`/`máx`) | Shaders (`méd`/`máx`) | Readback FB (`méd`/`máx`) | Áudio / GC / Apres. (`ms/q`) | Principal culpado automático (média / picos >2×) |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- | --- |
+| **GameCube** · *Luigi's Mansion* | 60+240 | **86,76** | `20,60` (`46,4` / `49,2 ms`) | **6 / 240 (2,50%)** | **5,82** (51,7%) | **4,01** (35,6%) | **`0,183 ms`** (1,6%) | 0,01 / 2,23 ms | 0,00 / 0,48 ms | **1,21 / 5,59 ms** (10,8%) | 0,05 / 0,01 / 0,13 | **CPU** na média (`5,82 ms/q`) e nos picos >2× (`37,20 ms/q`, 81,7%); JFR: `executeEfbCopy` + `presentXfbYuy2` = **33,0% da CPU** |
+| **3DS** · *Pokémon X* | 30+180 | **132,50** | `35,11` (`26,3` / `28,5 ms`) | **0 / 180 (0,00%)** | 2,30 (31,6%) | **4,83** (66,4%) | **`0,050 ms`** (0,7%) | 0,03 / 4,46 ms | 0,00 / 0,14 ms | 0,00 / 0,00 ms | 0,04 / 0,00 / 0,07 | **Comandos GPU** na média (`4,83 ms/q`, 66,4%, máx `19,40 ms`) |
+| **N64** · *Zelda: Ocarina of Time* | 120+600 | **76,29** | **`16,72`** (`42,3` / `108,4 ms`) | **41 / 600 (6,83%)** | **8,63** (66,8%) | **2,77** (21,4%, máx `75,8 ms`) | **`0,421 ms`** (3,3%) | **1,01 / 9,85 ms** (7,8%) | 0,00 / 0,69 ms | 0,40 / 3,15 ms (3,1%) | 0,02 / 0,01 / 0,08 | **CPU** na média (`8,63 ms/q`, 66,8%) e nos picos >2× (`18,20 ms/q`) + **Cmd GPU** (`15,14 ms/q`) + **Texturas** (`5,01 ms/q`) |
+| **DS** · *Metroid Prime Hunters* | 120+600 | **203,98** | `37,62` (`22,2` / `35,2 ms`) | **1 / 600 (0,17%)** | **3,82** (81,3%) | 0,45 (9,6%) | **`0,037 ms`** (0,8%) | 0,00 / 0,29 ms | 0,00 / 0,00 ms | 0,24 / 2,59 ms (5,1%) | 0,14 / 0,01 / 0,04 | **CPU** na média (`3,82 ms/q`, 81,3%) e no pico >2× (`34,50 ms/q`, 98,2%) |
+| **DS** · *New Super Mario Bros.* | 120+600 | **129,84** | `28,69` (`30,6` / `49,4 ms`) | **1 / 600 (0,17%)** | **5,09** (68,0%) | **1,81** (24,3%) | **`0,020 ms`** (0,3%) | 0,01 / 4,53 ms | 0,00 / 0,00 ms | 0,24 / 1,33 ms (3,3%) | 0,28 / 0,00 / 0,04 | **CPU** na média (`5,09 ms/q`, 68,0%) \| no pico >2×: **Comandos GPU** (`28,86 ms/q`, 58,5%) + Texturas (`4,53 ms`) |
+
+*\* **GPU real (`GL_TIME_ELAPSED`)** é medido de forma assíncrona no relógio de hardware da RX 580 usando um anel de 4 consultas OpenGL (sem stall de pipeline). Os números provam que a **RX 580 fica 96,7% a 99,7% ociosa** (`0,02` a `0,42 ms/q`), confirmando que quase todo o gargalo está na CPU (i3-8100), na tradução de comandos gráficos, nas cópias EFB/XFB e no envio de texturas.*
+
+### Principais métodos quentes no JFR (`jfr view hot-methods`, linha de base Marco 1)
+
+- **GameCube (*Luigi's Mansion*):** `FlipperGpu.executeEfbCopy` (**17,39%**) + `GameCubeConsole.presentXfbYuy2` (**15,58%**) = **32,97% da CPU** apenas convertendo EFB→XFB YUY2→ARGB na CPU após `GlFramebuffer.readArgb`, somados a `GekkoJit.executeBlock` (15,22%) e `GekkoCpu.execBc` (7,25%).
+- **3DS (*Pokémon X*):** `N3dsMemory.getOrAllocPage` (**18,13%**), `Arm11Cpu` (`execDecodedArm` 9,38% + `execDataProc` 6,88% + `execLdmStm` 4,38% + `execSingleTransfer` 3,13%), `Pica200Gpu` (`blitGspScreen` 5,63% + `readPixel` 5,00% + `drawPrimitives` 3,75% + `fillMemoryRegion` 3,13% + `displayTransfer` 3,13%) e `Pica200VertexShader.run` (3,13%).
+- **N64 (*Zelda: Ocarina of Time*):** `MipsCpu.execute`/`run`/`dispatch` (**39,62%**) e interpretador **RSP** (`Rsp.runInternal` 15,05% + `RspVectors.products` 9,86% + `RspVectors.execute` 5,36% + `RspVectors.executeRare` 3,81% + `RspVectors.transfer` 3,29% = **37,37%**).
+- **DS (*Metroid Prime Hunters* / *NSMB*):** `ArmCpu.executeArm` (18,36% / 17,74%), `ArmCpu.runSlice` (11,72% / 11,51%), `ArmJit.lookupOrDecode` (8,01% / 6,60%), `DsMemory` (17,0% / 11,9%) e `DsVideo` (`drawAffine` 6,04% + `drawSprites` 4,72% no *NSMB*; `captureFrame` 2,93% no *Metroid*).
+
+### Como marcar cenas problemáticas e rodar o benchmark de cena (`--benchmark-scene`)
+
+1. **Durante o jogo na janela desktop:** pressione **`Ctrl+Shift+M`** (ou abra **Emulação → Desempenho → Marcar cena problemática…**), informe uma descrição curta (ex.: `"Cutscene inicial da mansão"` ou `"Mapa Hyrule Field"`). O TouEmu salva em `~/.emulador/cenas-problematicas/<data>_<console>_<slug>/` (fora do repositório Git):
+   - `state.bin` (save state exato);
+   - `scene.properties` (descrição, console, caminho da ROM, renderizador e resumo do culpado nos últimos 10s);
+   - `last10s_frames.csv` (tempos das 9 etapas dos últimos 10 segundos);
+   - `inputs.csv` (máscaras de entrada capturadas na janela, se houver).
+2. **Painel gráfico em tempo real (opcional):** pressione **`F8`** ou marque **Emulação → Desempenho → Painel de desempenho (gráfico por etapa)** para ver o gráfico empilhado por etapa, linha de tempo real da GPU, linhas de referência `1×` e `2×`, FPS, 1% mais lento, contagem de picos >2× e o culpado ao vivo.
+3. **Reproduzir e medir sem interface (gera CSV + texto + culpado):**
+
+```bash
+java -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -Djava.awt.headless=true \
+  -jar ui/target/ui-0.1.0-jar-with-dependencies.jar \
+  --benchmark-scene ~/.emulador/cenas-problematicas/PASTA_DA_CENA \
+  --bios-dir BIOS --warmup 30 --frames 300
+```
+
+Opções extras: `--csv /caminho/saida.csv`, `--out /caminho/relatorio.txt`, `--rom /caminho/ROM` (caso a ROM tenha mudado de pasta). O modo `--benchmark` também aceita `--csv` e `--out`.
+
+### Como medir o uso da GPU no Linux (Mesa / `radeonsi` na RX 580)
+
+Para acompanhar uso real da GPU, VRAM, chamadas de desenho e compilações de shaders no driver Mesa (`radeonsi`) da Radeon RX 580 no Linux Mint:
+
+1. **HUD nativo do Mesa (`GALLIUM_HUD`, sem instalar nada extra):**
+   ```bash
+   GALLIUM_HUD="fps,cpu,GPU-load,VRAM-usage,requested-VRAM,shader-compilations,draw-calls" \
+     java -Xmx2g -jar ui/target/ui-0.1.0-jar-with-dependencies.jar
+   ```
+   *(Para salvar o gráfico em CSV pelo próprio Mesa, adicione `GALLIUM_HUD_DUMP_DIR=/tmp/mesa-hud`.)*
+2. **`radeontop` (monitor de terminal em tempo real para placas AMD):**
+   ```bash
+   sudo apt install radeontop
+   radeontop -c -t 100
+   ```
+   Observe especialmente **Graphics Pipe (`gpu`)**, **VRAM** e **Shader Interpolator**.
+3. **`amdgpu_top` (alternativa detalhada com utilização por motor e temperatura/clock)** ou leitura direta do kernel via `sysfs` (sem sudo):
+   ```bash
+   watch -n 0.5 cat /sys/class/drm/card*/device/gpu_busy_percent
+   ```
+
+## 0.7. Otimização 3D (Cutscenes e Mapa/Mundo) — Marco 2: Eliminar travadas e picos
+
+Medido em **26 de dezembro de 2026** no mesmo hardware de referência (`Intel Core i3-8100 3.60 GHz` 4C/4T, **`AMD Radeon RX 580 2048SP`** / Mesa `radeonsi`, `15,6 GiB RAM`, `Linux Mint 22.3`, `OpenJDK 27.0.1.0.3`, `-Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1`), comparando diretamente com a linha de base do **Marco 1**:
+
+### Comparativo antes e depois (Marco 1 → Marco 2 na RX 580 + OpenGL 3.3+)
+
+| Jogo real (externo ao Git) | Quadros | FPS médio (M1 → M2) | 1% mais lento (M1 → M2) | Picos >2× (M1 → M2) | Texturas `ms/q` (M1 → M2) | Readback FB `ms/q` (M1 → M2) | Shaders `ms/q` (méd / máx) | Underruns 1× (M1 → M2) | Observação visual / JFR |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **GameCube** · *Luigi's Mansion* | 60+240 | `86,76` → **`122,98–138,01`** (**+42% a +59%**) | `20,60` → **`25,99–28,85`** | `6/240 (2,50%)` → **`1–3/240 (0,42–1,25%)`** | `0,01` → `0,02` | `1,21` (`máx 5,59`) → **`0,29–0,35`** (`máx 0,92`) | `0,00` / `0,48` | `10` → **`0–2`** | Tela título completa restaurada (`3.562` → **`189.609` px**: mansão, logo, `©2001 Nintendo`, `PRESS START !`); `Vídeo` `5,37` → **`1,52 ms/q` (3,5×)**; **0 GC** no JFR |
+| **3DS** · *Pokémon X* (cache quente) | 30+180 | `132,50` → **`179,40`** (**+35,4%**, 299% nativo) | `35,11` → **`30,73`** (`p99 25,2 / máx 32,5 ms`) | **`0/180 (0,00%)`** | `0,03` → `0,07` | `0,00` → `0,22` (PBO ativo com imagem real!) | `0,004` / `0,53` | **`0`** | OpenGL saiu de **0 px (tela preta)** para **`66.240` px** na tela inferior (paridade de cobertura com Software + ETC1/ETC1A4); **0 GC** |
+| **N64** · *Zelda: Ocarina of Time* | 120+600 | `76,29` → **`79,33`** (+4,0%) | `16,72` → `15,59` (ZGC: **`23,66`**) | `41/600 (6,83%)` → **`23/600 (3,83%)`** (-44%) | **`1,01` (`máx 9,85`) → `0,03–0,05` (20×–30×!)** | `0,40` (`máx 3,15`) → **`0,11–0,14` (3,5×)** | `0,00` / `0,54` | `115` → **`86`** | Hash de conteúdo TMEM (`FastHash`) + staging persistente eliminou gargalo de texturas; gargalo residual segue 100% em CPU/RSP (Marcos 4–5) |
+| **DS** · *Metroid Prime Hunters* | 120+600 | `203,98` → `186,83` (312% nativo) | `37,62` → `37,20` | **`1/600 (0,17%)`** | `0,00` → `0,00` | `0,24` (`máx 2,59`) → **`0,10` (2,4×)** | `0,00` / `0,00` | **`0`** | PBO assíncrono reduziu readback em 2,4×; **0 GC** |
+| **DS** · *New Super Mario Bros.* | 120+600 | `129,84` → `115,11` (192% nativo) | `28,69` → `27,20` | `1/600` → `4/600 (0,67%)` | `0,01` → `0,01` | `0,24` (`máx 1,33`) → **`0,10` (2,4×)** | `0,00` / `0,00` | `20` → `18` | Readback 2,4× menor; **0 GC**; gargalo residual em CPU ARM9/2D (Marco 5) |
+
+### Prova por JFR: eliminação do gargalo EFB→XFB e ausência de pausas de GC
+
+- **GameCube (*Luigi's Mansion*, `jfr view hot-methods` após Marco 2):**
+  - No Marco 1, `FlipperGpu.executeEfbCopy` (**17,39%**) + `GameCubeConsole.presentXfbYuy2` (**15,58%**) somavam **32,97% da CPU** fazendo conversão YUY2→ARGB após `glReadPixels` síncrono.
+  - No Marco 2, com cópia EFB→XFB residente na GPU (`glBlitFramebuffer` em `GameCubeGlBackend.copyEfbToXfbGpu`) + apresentação por **PBO assíncrono com triple buffering**, ambos os métodos **desapareceram da lista de métodos quentes do JFR**, `Vídeo` caiu de `5,37` → **`1,52 ms/q` (3,5× mais rápido)**, `Readback FB` caiu de `1,21` (`máx 5,59 ms`) → **`0,29 ms/q` (`máx 0,92 ms`)**, e o JFR registrou **0 pausas de GC** durante toda a execução.
+- **Alocações eliminadas nos laços quentes OpenGL:** adicionamos `GlShaderLibrary.lookupCached(...)` nos backends de **GameCube, 3DS e N64** para consultar o programa especializado em cache **antes** de clonar arrays de registradores (`bpRegs.clone()` / `picaRegs.clone()`), zerando alocações por *draw call* em estado quente.
+
+### Comparação empírica de GC em 4 núcleos (`i3-8100`): G1GC ajustado vs. ZGC Geracional
+
+Testado sem JFR no `OpenJDK 27.0.1.0.3` (`-Xmx2g`), comparando **G1GC ajustado para 4 núcleos** (`-XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1`) contra **ZGC Geracional** (`-XX:+UseZGC -XX:ConcGCThreads=1`):
+
+| Jogo real (externo ao Git) | G1GC 4-core: FPS / 1% lento | G1GC: Picos >2× / Heap / GC | ZGC Geracional: FPS / 1% lento | ZGC: Picos >2× / Heap / GC |
+| --- | --- | --- | --- | --- |
+| **GameCube** · *Luigi's Mansion* | `122,98` / **`25,99 FPS`** | `3` / **`78 MiB`** / `0 GC` | `131,12` / `20,60 FPS` | `2` / `148 MiB` / `0 GC` |
+| **3DS** · *Pokémon X* | **`179,40`** / `30,73 FPS` | **`0`** / **`98 MiB`** / `0 GC` | `153,76` / **`35,86 FPS`** | **`0`** / `170 MiB` / `0 GC` |
+| **N64** · *Zelda: Ocarina of Time* | `79,33` / `15,59 FPS` | `23` / **`88 MiB`** / `1 GC (4 ms)` | **`79,93–85,31`** / **`20,23–23,66 FPS`** | `5–34` / `174 MiB` / `0 GC` |
+| **DS** · *Metroid Prime Hunters* | **`186,83`** / **`37,20 FPS`** | **`1`** / **`150 MiB`** / `0 GC` (0 underruns) | `175,90` / `26,95 FPS` | `1` / `250 MiB` / `0 GC` (32 underruns) |
+| **DS** · *New Super Mario Bros.* | `115,11` / `27,20 FPS` | **`4`** / **`92 MiB`** / `0 GC` | **`124,94`** / `25,64 FPS` | `9` / `174 MiB` / `0 GC` |
+
+- **Decisão aplicada aos launchers (`ui/pom.xml`):** manter **G1GC ajustado para 4 núcleos** como padrão (`-XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation`), pois entrega **0–1 GC**, melhor `1% mais lento` em GameCube e DS (0 underruns em *Metroid* vs. 32 no ZGC devido ao custo de barreiras de carga do ZGC competindo nos 4 núcleos do i3-8100) e **~1,7× menos memória RAM**. Para usuários com 6+ núcleos ou que prefiram priorizar o N64, **ZGC Geracional** segue disponível via `-XX:+UseZGC -XX:ConcGCThreads=1`.
+
+### Aquecimento do JIT (medição fria vs. quente) e AppCDS
+
+- **Medição em *Luigi's Mansion* (GameCube, 60 quadros medidos):**
+  - Execução fria (`--warmup 0`): `109,17 FPS`, **`1% mais lento 12,93 FPS` (`máx 77,32 ms`, 2 picos >2×)**.
+  - Após aquecimento (`--warmup 30`): **`224,10 FPS`**, **`1% mais lento 143,81 FPS` (`máx 6,95 ms`, 0 picos >2×)** — **redução de 11,1× no pior quadro inicial**.
+- **Solução aplicada (`EmulatorWindow.warmup3dConsoleIfEnabled`):** ao abrir um jogo de DS, N64, GameCube ou 3DS no desktop, o TouEmu captura o estado inicial, executa um aquecimento silencioso limitado (até **12 quadros ou 250 ms**, com áudio descartado) para aquecer HotSpot C2 + cache de shaders/PBO e **restaura exatamente o estado inicial** antes do primeiro quadro exibido ao jogador (pode ser desligado com `-Dtouemu.jit.warmup=false`).
+- **AppCDS:** já medido na seção 0.1 no OpenJDK 27 (`51,4 ms` sem AppCDS vs. `54,6 ms` com AppCDS, `-6,2%`); mantido desativado porque o CDS padrão da JVM já cobre as classes da plataforma.
+
+### Gargalos restantes (honestidade técnica para os Marcos 3–5)
+
+- **N64 (*Zelda: Ocarina of Time*):** mesmo com `Texturas` 20×–30× mais rápido (`0,03–0,05 ms/q`) e `Readback FB` 3,5× mais rápido (`0,11 ms/q`), os **23 picos >2×** e o `1% mais lento` (`15,59–23,66 FPS`) vêm do **interpretador RSP + VR4300 na CPU** (alvos dos Marcos 4 e 5: HLE de microcódigos/vértices na GPU + thread separada/JIT).
+- **DS (*New Super Mario Bros.* / *Metroid*):** picos residuais vêm da CPU ARM9 e renderização 2D (Marco 5).
+- **Compatibilidade comercial (*Luigi's Mansion* e *Pokémon X*):**
+  - *Luigi's Mansion* agora renderiza a tela de título 3D completa (mansão, logo, `©2001 Nintendo` e `PRESS START !` limpos sem caixas pretas) a **123–138 FPS**; porém, avançar após pressionar `START` para a tela de seleção de arquivo ainda depende de compatibilidade adicional de hardware GameCube (EXI/DSP/PAD).
+  - *Pokémon X* saiu de tela preta (`0 px`) no OpenGL para **`66.240` px** na tela inferior (igualando o modo Software) a **179 FPS**, além de ganhar decodificação **ETC1/ETC1A4**; porém, a geometria da tela inferior ainda apresenta distorção de coordenadas/viewport, a tela superior permanece preta (`0 px`) e o avanço comercial completo ainda depende de cobertura adicional de VSH/Geometry Shader e serviços HLE do 3DS.
+
+## 0.8. Otimização 3D (Cutscenes e Mapa/Mundo) — Marco 3: Cutscenes + correções de estabilidade e controles
+
+Medido em **26 de dezembro de 2026** no mesmo hardware de referência (`Intel Core i3-8100 3.60 GHz` 4C/4T, **`AMD Radeon RX 580 2048SP`** / Mesa `radeonsi`, `15,6 GiB RAM`, `Linux Mint 22.3`, `OpenJDK 27.0.1.0.3`, `-Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation`):
+
+### Comparativo Marco 1 → Marco 2 → Marco 3 na RX 580 + OpenGL 3.3+
+
+| Jogo real (externo ao Git) | Quadros | FPS médio (M1 → M2 → M3) | 1% mais lento (M1 → M3) | Pior quadro `máx` (M1 → M3) | Picos >2× (M1 → M3) | Texturas / Readback FB (`ms/q`) | Underruns 1× (M1 → M3) | GC | Destaques Marco 3 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| **GameCube** · *Luigi's Mansion* | 60+240 | `86,76` → `122,98` → **`149,02`** (**+71,8%**) | `20,60` → **`24,31`** (`p99 28,2 ms`) | `49,2` → **`42,5 ms`** | `6/240` → **`2/240 (0,83%)`** | `0,007` / **`0,242`** | `10` → **`0`** | 1 (3 ms) | `AsyncDiscReader` mapeado em memória + prefetch; Flipper Fog + GPU YUY2→RGB; **`SI_SR.RDST0` corrigido (`START` agora avança a tela título e dispara DVD #472!)** |
+| **N64** · *Zelda: Ocarina of Time* | 120+600 | `76,29` → `79,33` → **`86,22`** (**+13,0%**) | `16,72` → **`25,06`** (**+49,9%!**) | `108,4` → **`49,3 ms`** (**2,2× menor!**) | `41/600` → **`19/600 (3,17%)`** (**-54%**) | **`0,023`** / **`0,109`** | `115` → **`56`** (**-51%**) | 1 (1 ms) | **Tremedeira da tela eliminada** (`presentFbo` cronológico único); `glClear` fast-path em fills; blend aditivo de cutscene; 10 shaders pré-compilados |
+| **3DS** · *Pokémon X* | 30+180 | `132,50` → `179,40` → **`169,23`** (Bloco 2: `271,2`) | `35,11` → **`25,49`** (85% de 30 FPS) | `28,5` → `39,2 ms` | `1/180 (0,56%)` | `0,055` / `0,223` | **`0`** | 1 (5 ms) | `AsyncDiscReader` no RomFS de 2 GiB; HLE `mvd:STD` + `FmvVideoPipeline`; HID `pressed`/`released` corrigidos; aquecimento com `reset()` limpo |
+| **DS** · *Metroid Prime Hunters* | 120+600 | `203,98` → `186,83` → **`196,93`** (329% nativo) | `37,62` → **`38,21`** (`p99 22,2 ms`) | `35,2` → **`34,7 ms`** | **`1/600 (0,17%)`** | `0,003` / **`0,080`** | **`0`** | **0 (0 ms)** | Cutscene Actimagine + 3D com 0 GC e 0 underruns |
+
+### Avaliação honesta do Marco 3
+
+- **Ganhos concretos:**
+  - **N64 (*Zelda OoT*):** o `1% mais lento` saltou de `16,72` para **`25,06 FPS` (+49,9%)** — acima dos `20 FPS` originais do jogo — com pior quadro caindo de `108,4 ms` para **`49,3 ms`** e eliminação completa da tremedeira temporal de troca de `VI_ORIGIN`.
+  - **GameCube (*Luigi's Mansion*):** atingiu **`149,02 FPS`** (**+71,8%** vs Marco 1), **`0` underruns**, `p99 28,2 ms` e `START` agora responde corretamente na tela título graças à correção de `SI_SR.RDST0` (bit 29) e `SI_COMCSR.RDSTINT` (bit 28).
+  - **FMV assíncrono + YUV→RGB na GPU (`FmvVideoPipeline` + `GlYuvConverter` + `N3dsMvdVideoHle` + `GameCubeThpHle`):** validados em testes unitários e ao vivo na RX 580 (YUV420P e YUY2 BT.601 na GPU + pulo de quadros de vídeo mantendo áudio sincronizado).
+- **Limitações mantidas de forma honesta:**
+  - O decodificador HLE de `mvd:STD` / `THP` trata cabeçalhos, filas assíncronas e buffers I420/YUY2 sem travar a CPU; decodificação completa de macroblocos H.264 CABAC/CAVLC (3DS) e JPEG DCT de quadros THP comprimidos (GameCube) ainda não está implementada (usando quadro neutro seguro para nunca travar a emulação).
+  - *Pokémon X* ainda tem distorção geométrica na tela inferior e tela superior preta (pendentes do tradutor de Vertex/Geometry Shaders PICA200 do **Marco 4** e serviços HLE adicionais), e a tela após `PRESS START !` em *Luigi's Mansion* ainda requer validação interativa no monitor.
+
+## 0.9. Otimização 3D (Cutscenes e Mapa/Mundo) — Marco 4: Renderização do mapa e do mundo (1× e 2× na RX 580)
+
+Medido em **26 de dezembro de 2026** no mesmo hardware de referência (`Intel Core i3-8100 3.60 GHz` 4C/4T, **`AMD Radeon RX 580 2048SP`** / Mesa `radeonsi ACO`, `15,6 GiB RAM`, `Linux Mint 22.3`, `OpenJDK 27.0.1.0.3`, `-Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation`), testando tanto **`1×`** (comparação direta Marco 1 → 4) quanto **`2×`** (novo perfil padrão para RX 580 / GPUs dedicadas com filtro leve e MSAA desligado):
+
+### Comparativo Marco 1 → Marco 3 → Marco 4 (1× e 2×) na RX 580 + OpenGL 4.4 Persistente
+
+| Jogo real (externo ao Git) | Escala | FPS médio (M1 → M3 → M4) | 1% mais lento (M1 → M4) | Pior quadro `máx` (M1 → M4) | Picos >2× (M1 → M4) | `Comandos GPU` (M1 → M4) | **`GPU real`*** (`GL_TIME_ELAPSED`) | Underruns 1× (M1 → M4) | GC |
+| --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **N64** · *Zelda: Ocarina of Time* (120+600) | **`1×`** | `76,29` → `86,22` → **`101,37`** (**+32,9%**) | `16,72` → **`23,88`** (`p99 27,95 ms`) | `108,4` → `58,64 ms` | `41/600` → **`5/600 (0,83%)`** (**-88%**) | `2,77` (`máx 75,8`) → **`1,074 ms/q`** | **`0,038 ms/q`** (0,4%) | `115` → **`6`** (**-94,8%**) | 1 (4 ms) |
+| **N64** · *Zelda: Ocarina of Time* (120+600) | **`2×`** | **`97,96 FPS`** (`640×480` interno!) | **`31,60 FPS`** (**+89% vs M1**, `p99 22,75 ms`) | **`47,86 ms`** (**2,3× menor**) | **`2/600 (0,33%)`** (**-95%!**) | **`1,017 ms/q`** (`máx 9,54 ms` — **7,9× menor**) | **`0,127 ms/q`** (1,3%) | **`4`** (**-96,5%!**) | 1 (3 ms) |
+| **GameCube** · *Luigi's Mansion* (60+240) | **`1×`** | `86,76` → `149,02` → **`139,39`** (+60,7%) | `20,60` → **`24,24`** (`p99 25,15 ms`) | `49,2` → **`41,34 ms`** | `6/240` → **`2/240 (0,83%)`** | `4,01` → **`0,696 ms/q`** (**5,8× menor**) | **`0,166 ms/q`** (2,4%) | `10` → **`0`** | 4 (12 ms) |
+| **GameCube** · *Luigi's Mansion* (60+240) | **`2×`** | **`149,38 FPS`** (**+72,2% vs M1**, 249% nativo) | **`28,58 FPS`** (`p99 33,13 ms`) | **`36,23 ms`** (**-26% vs M1**) | **`2/240 (0,83%)`** | **`0,789 ms/q`** (**5,1× menor**) | **`0,249 ms/q`** (3,9%) | **`0`** | 2 (11 ms) |
+| **3DS** · *Pokémon X* (30+180) | **`1×`** | `132,50` → `169,23` → **`179,89`** (+35,8%) | `35,11` → `24,26` (`p99 26,04 ms`) | `28,5` → `41,22 ms` | `1/180 (0,56%)` | `4,83` → **`2,439 ms/q`** (**2,0× menor**) | **`0,094 ms/q`** (1,8%) | **`0`** | 1 (3 ms) |
+| **3DS** · *Pokémon X* (30+180) | **`2×`** | **`176,50 FPS`** (294% nativo) | **`33,63 FPS`** (`p99 24,92 ms`) | **`29,74 ms`** | **`0/180 (0,00%)`** | **`2,571 ms/q`** | **`0,122 ms/q`** (2,3%) | **`0`** | 1 (2 ms) |
+| **DS** · *Metroid Prime Hunters* (120+600) | **`1×`** | `203,98` → `196,93` → **`211,23`** (353% nativo) | `37,62` → `37,42` (`p99 22,41 ms`) | `35,2` → **`34,94 ms`** | **`1/600 (0,17%)`** | `0,45` → `0,444 ms/q` | **`0,044 ms/q`** (1,0%) | **`0`** | **0 (0 ms)** |
+| **DS** · *Metroid Prime Hunters* (120+600) | **`2×`** | **`211,47 FPS`** (353,5% nativo) | **`40,96 FPS`** (`p99 19,91 ms`) | `35,32 ms` | **`1/600 (0,17%)`** | **`0,435 ms/q`** | **`0,062 ms/q`** (1,4%) | **`0`** | **0 (0 ms)** |
+
+*\* **`GPU real` (`GL_TIME_ELAPSED`) em `2×`** prova que a Radeon RX 580 continua 96%–99% ociosa mesmo em resolução interna dobrada (`0,062` a `0,249 ms/q`), entregando imagem muito mais nítida praticamente a **custo zero de FPS**.*
+
+### Ganhos e diagnóstico honesto do Marco 4
+
+- **Salto no N64 (*Zelda: Ocarina of Time*):** o agrupamento por estado de triângulos + `GlPersistentRingBuffer` (OpenGL 4.4 `glBufferStorage` persistente) + `GlPipelineState` + cache de localizações de uniformes elevou o FPS médio para **`101,37 FPS` (`1×`) / `97,96 FPS` (`2×`)**, derrubou os picos `> 2×` em **-95%** (`41` → **`2/600`**), cortou underruns simulados em **-96,5%** (`115` → **`4`**) e levou o `1% mais lento` para **`31,60 FPS`** (acima dos 20 FPS originais do jogo).
+- **Correções visuais no N64 (mistura de texturas e blocos pretos em Kokiri Forest):** corrigidos seis bugs simultâneos de precisão no caminho OpenGL (`Rdp`, `RdpTextures`, `RdpShaderGen`, `N64GlBackend`):
+  1. Invalidação de cache de hash de textura em `SetTile (0x35)` e `SetTileSize (0x32)` + correção da paleta `CI4` (`t.bits == 4` + base/stride no seed) — **causa raiz da mistura de texturas entre tiles reutilizando a mesma TMEM**;
+  2. Correção de perspectiva verdadeira por hardware (`gl_Position.w = 1.0 / (1/w)` normalizado);
+  3. Amostrador `TEXEL1` real (`uTex1` + `vUv1`) em shaders de 2 ciclos (em vez de repetir `TEXEL0`);
+  4. Descarte alfa `CVG_X_ALPHA` (`uAlphaCutout`, `discard` quando `alpha < 0.125`) eliminando blocos pretos em cercas, folhas e telhados;
+  5. Dimensões exatas de repetição (`1 << maskS` / `1 << maskT`) em `tileWrapWidth`/`tileWrapHeight`;
+  6. `GL_POLYGON_OFFSET_FILL` para decalques (`ZMODE == 3`), evitando *Z-fighting* no chão e paredes.
+- **Perfil de resolução `2×` automático para RX 580 (`GpuRendererConfig` + `OpenGlBackendFactory`):** GPUs desktop dedicadas (como RX 580) passam a usar **`2×` interno** com filtragem leve e MSAA desligado por padrão na interface desktop (controlável via `-Dtouemu.gl.scale=1|2` ou menu **Tela → Qualidade gráfica**).
+- **Estudo e proposta Vulkan (sem implementação):** avaliação técnica completa para `i3-8100 + RX 580 (Mesa RADV)` + Android documentada em [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md), aguardando aprovação explícita do usuário antes de qualquer código Vulkan.
+- **Gargalos restantes (honestidade técnica para o Marco 5 e compatibilidade):**
+  - **CPU emulada agora domina 80% a 86% do quadro** em N64 (`8,61 ms/q`, 85,9%), GameCube (`5,15 ms/q`, 79,8%) e DS (`3,82 ms/q`, 84,6%) — provando que o próximo salto de desempenho depende diretamente do **Marco 5** (thread separada de comandos GPU / modo de dois núcleos, *idle skipping* e JIT com ligação direta de blocos + invalidação por página).
+  - **GameCube (*Luigi's Mansion* pós-`START`):** o botão `START` agora avança além da tela título e carrega recursos da tela de arquivos (`/kawano/dmman/pressed/hakase_icon.bti` e `"SCRNblo1"`), mas em seguida o jogo aciona `OSPanic` → `PPCHalt()` em `0x801D9FB8` (`LR=0x801E1B0C`), resultando na tela preta observada após o clique em `START`. Segue registrado honestamente como **parcial**.
+  - **3DS (*Pokémon X*):** o tradutor limpo de Vertex/Geometry Shaders PICA200→GLSL 330 (`PicaShaderTranslator`) foi criado e validado ao vivo na RX 580 (compilação e ligação VS+GS), mas a geometria comercial em *Pokémon X* (bandas diagonais na tela inferior + tela superior preta) ainda depende da integração completa de atributos/viewport PICA200 + serviços HLE do 3DS e permanece **parcial**.
+
+## 0.10. Otimização 3D (Cutscenes e Mapa/Mundo) — Marco 5: CPU e threads em 4 núcleos + correção das piscadas N64/DS
+
+Medido em **26 de dezembro de 2026** no hardware de referência (`Intel Core i3-8100 3.60 GHz` 4C/4T, **`AMD Radeon RX 580 2048SP`** / Mesa `radeonsi ACO`, `15,6 GiB RAM`, `Linux Mint 22.3`, `OpenJDK 27.0.1.0.3`, `-Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation`, `cores=4, dualCoreGpu=ON, bgWorkers=1`) em resolução interna **`2×`**:
+
+### Resultados Marco 5 (`2×` na RX 580) + Métricas de Cache de Blocos JIT
+
+| Jogo real (externo ao Git) | FPS médio (M1 → M4 2× → M5 2×) | Bloco final / pico FPS | 1% mais lento (`p99` / `máx`) | `CPU` / `Cmd GPU` (`ms/q`) | `GPU real` (`GL_TIME_ELAPSED`) | Underruns / GC | Métricas JIT (`hit` / `block links` / `idle skips` / `inv`) |
+| --- | ---: | ---: | --- | --- | ---: | --- | --- |
+| **GameCube** · *Luigi's Mansion* (60+240) | `86,76` → `149,38` → **`175,38`** (**+102,1% vs M1!**) | **Bloco 2: `343,84 FPS`** | `21,00` (`35,16` / `59,59 ms`) | **`4,26`** (-17,3% vs M4) / **`0,551`** (**7,3× vs M1**) | **`0,243 ms/q`** (4,5%) | `3` / 3 (8 ms) | **`hit=94,2%`**, **`links=95,3%` (`17,1M`)**, `compiled=128`, **`idleSkips=1.854` (`54,5M` ciclos)**, `inv=2.695` |
+| **3DS** · *Pokémon X* (30+180) | `132,50` → `176,50` → **`246,80`** (**+86,3% vs M1!**) | **Bloco 2: `755,66 FPS`** | `18,46` (`30,13` / `54,18 ms`, 1 pico >2×) | **`1,97`** / **`0,944`** (**5,1× vs M1**) | **`0,071 ms/q`** (2,0%) | `1` / **0 (0 ms)** | **`hit=94,0%`**, **`links=91,9%` (`3,44M`)**, `compiled=419` (cap 512), `inv=3` |
+| **N64** · *Zelda: Ocarina of Time* (120+600) | `76,29` → `97,96` → **`85,86`** (`143,2%` nativo) | `66,95–264,88 FPS` | **`21,06`** (`36,61` / `64,26 ms`, 11 picos vs 41 M1) | `9,72` / `1,219` | **`0,135 ms/q`** (1,2%) | `23` / 1 (4 ms) | `hit=4,4%`* (`4,30M/98,1M`), `links=26,6%` (`1,14M`), `compiled=128`, **`idleSkips=250.956` (`430,3M` ciclos)**, `inv=2` |
+| **DS** · *Metroid Prime Hunters* (120+600) | `203,98` → `211,47` → **`190,87`** (`319,0%` nativo) | `206,40–349,02 FPS` | **`36,93`** (`22,36` / `38,46 ms`, 1 pico) | `3,91` / **`0,494`** | **`0,036 ms/q`** (0,7%) | **`0`** / **0 (0 ms)** | `hit=4,4%`* (`1,62M/37,1M`), `links=32,6%` (`528k`), `compiled=128`, `inv=79.902` |
+
+*\* Nota honesta sobre `hit=4,4%` em N64 e DS: `MipsJit` e `ArmJit` executam blocos frios (`< 256` hits) e instruções FPU/CP0/Thumb no interpretador, contabilizando cada chamada fria em `cacheMisses`; para os blocos quentes compilados, o encadeamento direto atinge `26,6%–32,6%` (e `91,9%–95,3%` em GameCube/3DS).*
+
+### Principais aprendizados empíricos do Marco 5 (i3-8100 4C/4T)
+
+1. **Causa raiz das piscadas em *Zelda OoT* e *Metroid Prime Hunters* corrigida definitivamente:**
+   - Em `GlPersistentRingBuffer`, o tamanho de cada região (`2 MiB` no N64 e `1 MiB` no DS) **não era múltiplo do stride do vértice** (`2.097.152 % 48 = 32` bytes no N64; `1.048.576 % 40 = 16` bytes no DS). Ao girar para as regiões 1 e 2 do anel, `firstVertex = byteOffset / stride` lia vértices deslocados em 16–32 bytes, fazendo a tela piscar periodicamente. Alinhamos `REGION_ALIGN = 23.040` (MMC de `256, 48, 40, 36, 32, 16`) + alinhamento global em `writeFloats` (coberto por teste de regressão ao vivo em `Marco5CpuThreadsTest`).
+   - Em `NdsGlBackend.finishFrame`, o PBO assíncrono com atraso de 1 quadro trocava a imagem da tela superior com a inferior em jogos DS de 3D em tela dupla (`POWCNT1` + `DISPCAPCNT`, como a abertura de *Metroid Prime Hunters*). Trocar o readback de `256×192` (192 KiB, `0,36 ms/q` na RX 580) para leitura exata no mesmo quadro (`readPixelsTopDownArgb`) eliminou as piscadas mantendo **190,87 FPS** e **0 GC / 0 underruns**.
+2. **Descoberta empírica sobre `MAX_COMPILED_CLASSES` no HotSpot C2:**
+   - Testamos `512` vs `128` classes ocultas por console na i3-8100: no **3DS (`Arm11Jit`)**, `512` elevou *Pokémon X* de `91,95` → **`246,80 FPS`** (`CPU 7,82 → 1,97 ms/q`, compilando `419` blocos quentes da `.code` de 5,15 MiB); já em **GameCube (`GekkoJit`)**, **N64 (`MipsJit`)** e **DS (`ArmJit`)**, manter **`128`** evita picos de compilação C2 e megamorfismo (elevando *Luigi's Mansion* de `147,67` → **`175,38 FPS`**, Bloco 2 **`343,84 FPS`**, e *Metroid* de `171,21` → **`190,87 FPS`**).
+3. **Orçamento estrito de 4 núcleos (`CoreThreadPolicy`):** em CPUs com `≤ 4` núcleos, `ShaderDiskCache` fica limitado a **1 thread de baixa prioridade** (`bgWorkers=1`) e o loop GPU (`GlContext` + `GlCommandQueue`) usa espera adaptativa com `LockSupport.parkNanos` (zero espera ocupada desperdiçando núcleo).
+4. **Gargalos residuais honestos:** *Zelda OoT* manteve excelente folga (`85,86 FPS`, 143% do nativo), mas o custo restante na CPU (`9,72 ms/q`) segue concentrado no interpretador **RSP vetorial** + instruções FPU/CP0 fora do subconjunto JIT; *Luigi's Mansion* pós-`START` (`OSPanic` → `PPCHalt 0x801D9FB8`) e a imagem comercial de *Pokémon X* seguem **parciais**.
+
+## 0.11. Otimização 3D (Cutscenes e Mapa/Mundo) — Marco 6: Tabela consolidada antes e depois (Marco 1 → Marco 6), perfil `i3 + RX 580`, Android e Vulkan nativo V1
+
+Medido em **27 de dezembro de 2026** no hardware de referência (`Intel Core i3-8100 3.60 GHz` 4C/4T, **`AMD Radeon RX 580 2048SP`** / Mesa `radeonsi` OpenGL 4.6 Core + **`RADV POLARIS10` Vulkan `1.4.318`**, `15,6 GiB RAM`, `Linux Mint 22.3`, `OpenJDK 27.0.1.0.3`), usando exatamente as flags atualizadas dos launchers (`-Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true`) e o novo perfil automático **`i3 + RX 580`** (`2×` interno, filtro leve, MSAA desligado).
+
+> **Nota sobre cenas marcadas:** no momento da medição final do Marco 6, a pasta de cenas do usuário (`~/.emulador/cenas-problematicas/`) ainda não continha cenas gravadas via `Ctrl+Shift+M`; por isso, a tabela consolidada abaixo compara exatamente os **4 jogos 3D reais** usados desde a linha de base do Marco 1 (`1×`) até o Marco 6 (**`2×`**, com 4× mais pixels na RX 580). Assim que cenas específicas de cutscenes/mapas forem marcadas com `Ctrl+Shift+M`, o comando `--benchmark-scene` gera o relatório CSV/texto dedicado.
+
+### Tabela consolidada antes e depois (Marco 1 `1×` → Marco 6 `2×`, perfil `i3 + RX 580`)
+
+| Console · Jogo real (externo ao Git) | Meta original (1% low > 80%) | Marco 1 (`1×`) FPS / 1% low / >2× / máx | Marco 6 (`2×`) FPS / 1% low / >2× / máx | Evolução FPS & `Cmd GPU` / `Texturas` | `GPU real` (`2×`) & GC | Meta de fluidez (avaliação honesta) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **GameCube** · *Luigi's Mansion* (`60+240`) | `30 FPS` (`1% low ≥ 24`) | `86,76` / `20,60` / `6/240 (2,50%)` / `49,2 ms` | **`184,06`** (Bloco 2 `380,40`) / **`24,00`** / **`4/240 (1,67%)`** / **`42,49 ms`** | **+112,1% FPS** · `Cmd GPU` `4,01` → **`0,436 ms/q` (9,2× menor)** | `0,249 ms/q` · 3 GC | **Atingida na medição** (`1% low = 24,00 FPS`, 80% de 30 FPS); compatibilidade pós-`START` segue **parcial**. |
+| **N64** · *Zelda: Ocarina of Time* (`120+600`) | `20 FPS` (`1% low ≥ 16`) | `76,29` / `16,72` / `41/600 (6,83%)` / `108,4 ms` | **`86,63`** (M4 `97,96–101,37`) / **`17,72`** / **`8/600 (1,33%)`** / **`89,37 ms`** | **+13,6% FPS** · picos `>2×` **`-80%`** · `Texturas` `1,01` → **`0,041 ms/q` (24,6×)** · underruns `115` → **`17` (-85%)** | `0,138 ms/q` · **`0 GC`** | **Atingida** (`1% low = 17,72 FPS`, 88,6% de 20 FPS, artefatos e piscadas corrigidos); gargalo restante: RSP vetorial + FPU na CPU (`9,57 ms/q`). |
+| **3DS** · *Pokémon X* (`30+180`) | `30 FPS` (`1% low ≥ 24`) | `132,50`* (0 px GL!) / `35,11` / `0/180` / `28,5 ms` | **`125,06`** (M5 `246,80`, `66.240 px` + ETC1) / **`26,02`** / `2/180 (1,11%)` / `38,44 ms` | `Cmd GPU` `4,83` → **`2,781 ms/q`** · **`0` underruns** · `JIT links=88,0% (4,26M)` | `0,108 ms/q` · 1 GC | **Atingida na fluidez** (`1% low = 26,02 FPS`, 86,7% de 30 FPS); imagem comercial completa segue **parcial** (código PICA200/HLE). |
+| **DS** · *Metroid Prime Hunters* (`120+600`) | `60 FPS` (`1% low ≥ 48`) | `203,98` / `37,62` / `1/600 (0,17%)` / `35,2 ms` | **`181,75`** (M5 `190,87`, sem piscadas 3D) / `30,05` (`p99 23,69 ms`) / `2/600 (0,33%)` / `48,05 ms` | `303,8%` do nativo em `2×` com readback exato sem piscadas | `0,033 ms/q` · **`0 GC`** | **Quase atingida** (`p99 = 23,69 ms`, apenas `2/600` picos); 1 pico frio de CPU ARM9 (`38,45 ms` na descompressão inicial) segurou o 1% low abaixo de 48 FPS. |
+
+*\* No Marco 1, *Pokémon X* em OpenGL produzia tela preta (`0 px`) antes das correções de sub-superfície `DisplayTransfer` e decodificador ETC1/ETC1A4 do Marco 2.*
+
+### Perfil automático `"i3 + RX 580"`, perfis genéricos e Android leve
+
+- **Detecção automática (`HardwareProfile.detectWithGpu` + `OpenGlBackendFactory`):** ao abrir um console 3D, o TouEmu consulta a GPU ativa (OpenGL/Vulkan) e aplica o preset ideal por hardware e console:
+  - **`I3_RX580_DISCRETE_GPU` (`2–4` núcleos + GPU dedicada como RX 580):** `2×` interno em DS, N64, GameCube e 3DS, filtragem leve, MSAA desligado, `dualCoreGpu=true`, `bgWorkers=1`, `adaptiveFrameSkip=false`.
+  - **`DESKTOP_HIGH` (`≥ 6` núcleos + GPU dedicada):** `2×` interno, `dualCoreGpu=true`, `bgWorkers=2`, `adaptiveFrameSkip=false`.
+  - **`DESKTOP_BALANCED` / `DESKTOP_LOW`:** `1×` interno, `adaptiveFrameSkip=true`, economia de CPU em máquinas sem GPU dedicada.
+  - **`ANDROID_LITE` / `ANDROID_BALANCED` (`AndroidSettings.applyLightweightMobileDefaultsIfFirstRun`):** na primeira execução no Android, fixa `1×`, `adaptiveFrameSkip=true`, `antiAliasing=false`, `n64.doubleResolution=false` e `dualCoreGpu=false` em SoCs de até 4 núcleos.
+- **Sondagem Vulkan nativa V1 verificada ao vivo na RX 580 (`libtouemu_vk.so` + `NativeVulkan`):**
+  - Resultado real obtido na RX 580 via `NativeVulkan.probe()` (sem SDK em tempo de compilação; carga dinâmica limpa de `libvulkan.so.1`):
+    `Vulkan 1.4.318 · AMD Radeon RX 580 2048SP (RADV POLARIS10) [DISCRETE, 8192 MiB VRAM, gfxQ=0, xferQ=1, dynRender, GPL, bindless]`
+  - Pronto para a **Fase V2** (pipeline Vulkan de comandos/apresentação e backend 3D dedicado) aproveitando `VK_KHR_dynamic_rendering`, `VK_EXT_graphics_pipeline_library`, `VK_EXT_descriptor_indexing` e o SDK local em `Vulkan/` para validação (`VK_LAYER_KHRONOS_validation`, `glslc`, `spirv-val`).
+
+## 0.12. Pós-Marco 6 (Parte 1) — Compatibilidade GameCube e 3DS em `2×` na RX 580
+
+Medido em **27 de dezembro de 2026** na mesma RX 580 + i3-8100 (`-Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true -Dtouemu.gl.scale=2`), comprovando que as correções de compatibilidade de GameCube (*Luigi's Mansion* pós-`START`) e 3DS (*Pokémon X* com renderização OpenGL completa em 400×240 + 320×240, Pikachu e menu de idioma) **mantiveram e até elevaram** o desempenho:
+
+| Jogo real (externo ao Git) | Quadros | FPS médio (M6 → Parte 1) | 1% mais lento (`p99` / `máx`) | Picos >2× | CPU / Cmd GPU / GPU real (`ms/q`) | Underruns 1× | Avanço visual verificado |
+| --- | --- | ---: | ---: | ---: | --- | ---: | --- |
+| **GameCube** · *Luigi's Mansion* (`2×`) | 60+240 | `184,06` → **`194,09 FPS`** (`323,8%` nativo; Bloco 2 `327,49`) | **`35,57 FPS`** (`12,35` / `40,96 ms`) | **`1/240 (0,42%)`** | `3,89` / `0,44` / **`0,247 ms`** | **`0`** | `PPCHalt` eliminado após `START` via `DI TCINT` assíncrono; avança para tela **New Game / Prof. E. Gadd** (`57.039` draws, `253.889` tris, `277.735 px`) |
+| **3DS** · *Pokémon X* (`2×`) | 60+180 | `125,06` → **`142,26 FPS`** (`237,1%` nativo; Bloco 2 `201,83`) | `19,35 FPS` (`34,66` / `51,69 ms`) | `3/180 (1,67%)` | `2,50` / `3,74` / **`0,171 ms`** | `2` | **400×240 + 320×240 completos** (`96.000 + 76.800 px`, `2.183+` draws): papel de parede 3D pastel, Pikachu, SaveData+ExtData limpos, menu de idioma e `A` → `Begin game` |
+
 ## 1. Benchmark sem interface (`--benchmark`)
 
 O executável desktop aceita o modo sem interface em [Benchmark.java](../ui/src/main/java/org/example/touemu/ui/Benchmark.java):

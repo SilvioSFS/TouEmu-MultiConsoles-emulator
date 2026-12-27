@@ -154,7 +154,10 @@ final class Rdp {
                         }
                     }
                 }
-                case 0x29 -> sync = true;
+                case 0x29 -> {
+                    sync = true;
+                    if (glBackend != null) glBackend.flush();
+                }
                 case 0x2d -> {
                     minX = (first >>> 14) & 1023;
                     minY = (first >>> 2) & 1023;
@@ -169,6 +172,10 @@ final class Rdp {
                     cycleType = (first >>> 20) & 3;
                 }
                 case 0x30, 0x32, 0x33, 0x34, 0x35, 0x3d -> {
+                    if (glBackend != null) {
+                        glBackend.flush();
+                        if (op != 0x3d) glBackend.syncPending();
+                    }
                     if (op == 0x3d && glBackend != null) {
                         int texImgAddr = second & 0x00ffffff;
                         if (glBackend.hasColorSurface(texImgAddr)) {
@@ -338,7 +345,8 @@ final class Rdp {
             double scale = perspective && cw > 0 ? 1024.0 / cw : 1.0 / 32.0;
             glVs[idx] = (float) (cs * scale);
             glVt[idx] = (float) (ct * scale);
-            glVw[idx] = (float) cw;
+            // Normalized 1/W for hardware perspective-correct UV/color interpolation in OpenGL
+            glVw[idx] = (perspective && cw > 1e-3) ? (float) (cw / 32768.0) : 1.0f;
         } else {
             glVs[idx] = glVt[idx] = 0.0f;
             glVw[idx] = 1.0f;

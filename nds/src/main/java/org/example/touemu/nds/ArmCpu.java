@@ -78,6 +78,8 @@ final class ArmCpu {
     void setBlockCacheEnabled(boolean enabled) { this.blockCacheEnabled = enabled; }
     int jitCompiledBlocks() { return jit.compiledBlockCount(); }
     long jitExecutions() { return jit.jitExecutions(); }
+    org.example.touemu.core.JitStats.Snapshot jitStats() { return jit.statsSnapshot(); }
+    void recordIdleSkip(int cycles) { jit.stats().recordIdleSkip(cycles); }
 
     void reset(int entry) {
         for (int[] bank : new int[][] {r, sp, lr, spsr, fiq}) Arrays.fill(bank, 0);
@@ -105,15 +107,17 @@ final class ArmCpu {
         Arm9Cache icache = codeCache;
         Arm9Cache dcache = dataCache;
         int ran = 0;
+        ArmJit.CachedBlock prevBlock = null;
         while (ran < maxSteps) {
             if (directIrqs > 0 || pendingArr[cIdx] || haltedArr[cIdx] || idleLoop) {
                 break;
             }
             int pc = regs[15];
             if (!thumb && blockCacheEnabled) {
-                ArmJit.CachedBlock block = jit.lookupOrDecode(pc);
+                ArmJit.CachedBlock block = jit.lookupLinkedOrDecode(prevBlock, pc);
                 if (block != null && ran + block.length <= maxSteps) {
                     ran += jit.executeBlock(block, this, regs);
+                    prevBlock = block;
                     if (cIdx == 0) {
                         int stalls = icache.stalls + dcache.stalls;
                         if (stalls != 0) {
@@ -125,6 +129,7 @@ final class ArmCpu {
                     continue;
                 }
             }
+            prevBlock = null;
             int instruction;
             if (!thumb) {
                 int region = pc >>> 24;

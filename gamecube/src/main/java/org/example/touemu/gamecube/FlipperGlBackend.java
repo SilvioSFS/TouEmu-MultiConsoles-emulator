@@ -18,6 +18,31 @@ public interface FlipperGlBackend extends AutoCloseable {
 
     void readEfbArgb(int[] efbColor, int width, int height);
 
+    /**
+     * Copies the EFB region directly to a GPU-resident XFB target without synchronous
+     * {@code glReadPixels} or CPU YUY2 encoding. Returns true when handled on the GPU.
+     */
+    default boolean copyEfbToXfbGpu(int dstPhys, int sx, int sy, int sw, int sh) {
+        return false;
+    }
+
+    /**
+     * Presents a GPU-resident XFB target into {@code dstArgb} via asynchronous PBO readback,
+     * bypassing CPU YUY2 decoding completely. Returns true when {@code xfbPhys} is GPU-resident.
+     */
+    default boolean presentXfbArgb(int xfbPhys, int[] dstArgb, int dstW, int dstH) {
+        return false;
+    }
+
+    /**
+     * Uploads a raw YUY2 (4:2:2) External Framebuffer written directly by CPU/FMV cutscene
+     * decoders in MEM1 and converts YCbYCr -> RGB on the GPU (using async PBO readback),
+     * eliminating CPU YUV->RGB loops. Returns true when handled on the GPU.
+     */
+    default boolean presentXfbYuy2Gpu(byte[] mem1, int xfbPhys, int[] dstArgb, int dstW, int dstH) {
+        return false;
+    }
+
     int specializedShaderCount();
 
     long textureCacheHits();

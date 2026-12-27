@@ -33,6 +33,8 @@ public final class N3dsInput {
     private int gyroZ;
 
     private int entryIndex;
+    private int prevPad;
+    private long prevTick;
 
     public void reset() {
         circleX = circleY = 0;
@@ -47,6 +49,8 @@ public final class N3dsInput {
         gyroEnabled = false;
         gyroX = gyroY = gyroZ = 0;
         entryIndex = 0;
+        prevPad = 0;
+        prevTick = 0;
     }
 
     public void setCirclePad(int x, int y) {
@@ -145,22 +149,29 @@ public final class N3dsInput {
     public void writeToHidSharedMem(N3dsMemory mem, long tick, Input digital) {
         int base = N3dsMemory.HID_SHARED_MEM;
         int pad = buildHidPadWord(digital);
+        int padPressed = (pad ^ prevPad) & pad;
+        int padReleased = (pad ^ prevPad) & prevPad;
         int idx = entryIndex & 7;
         entryIndex = (entryIndex + 1) & 7;
 
-        // Pad + Circle Pad section (0x00..0xA7, entries at +0x28 stride 0x10)
+        // Pad + Circle Pad section (0x00..0xA7, entries at +0x28 stride 0x10 per 3dbrew)
         mem.write64(base + 0x00, tick);
+        mem.write64(base + 0x08, prevTick);
         mem.write32(base + 0x10, idx);
+        mem.write32(base + 0x14, 0);
         mem.write32(base + 0x1C, pad);
+        mem.write16(base + 0x20, circleX);
+        mem.write16(base + 0x22, circleY);
         int padEntry = base + 0x28 + idx * 0x10;
         mem.write32(padEntry + 0x00, pad);
-        mem.write32(padEntry + 0x04, 0);
-        mem.write32(padEntry + 0x08, 0);
+        mem.write32(padEntry + 0x04, padPressed);
+        mem.write32(padEntry + 0x08, padReleased);
         mem.write16(padEntry + 0x0C, circleX);
         mem.write16(padEntry + 0x0E, circleY);
 
         // Touchscreen section (0xA8..0x107, entries at +0xC8 stride 0x08)
         mem.write64(base + 0xA8, tick);
+        mem.write64(base + 0xB0, prevTick);
         mem.write32(base + 0xB8, idx);
         int touchEntry = base + 0xC8 + idx * 0x08;
         mem.write16(touchEntry + 0x00, touching ? touchX : 0);
@@ -169,6 +180,7 @@ public final class N3dsInput {
 
         // Accelerometer section (0x108..0x157, entries at +0x128 stride 0x06)
         mem.write64(base + 0x108, tick);
+        mem.write64(base + 0x110, prevTick);
         mem.write32(base + 0x118, idx);
         int accEntry = base + 0x128 + idx * 0x06;
         mem.write16(accEntry + 0x00, accelEnabled ? accelX : 0);
@@ -177,11 +189,15 @@ public final class N3dsInput {
 
         // Gyroscope section (0x158..0x1FF, entries at +0x178 stride 0x06)
         mem.write64(base + 0x158, tick);
+        mem.write64(base + 0x160, prevTick);
         mem.write32(base + 0x168, idx);
         int gyroEntry = base + 0x178 + idx * 0x06;
         mem.write16(gyroEntry + 0x00, gyroEnabled ? gyroX : 0);
         mem.write16(gyroEntry + 0x02, gyroEnabled ? gyroY : 0);
         mem.write16(gyroEntry + 0x04, gyroEnabled ? gyroZ : 0);
+
+        prevPad = pad;
+        prevTick = tick;
     }
 
     private static int clamp(int v, int min, int max) {

@@ -9,7 +9,8 @@ import java.util.Locale;
 
 public final class Main {
     private static final String USAGE = "Uso: TouEmu [--bios-dir DIRETÓRIO] [ROM_OU_ZIP]" + System.lineSeparator()
-            + "     TouEmu --benchmark [--frames N] [--warmup N] [--bios-dir DIRETÓRIO] ROM_OU_ZIP" + System.lineSeparator()
+            + "     TouEmu --benchmark [--frames N] [--warmup N] [--csv ARQUIVO] [--out ARQUIVO] [--bios-dir DIRETÓRIO] ROM_OU_ZIP" + System.lineSeparator()
+            + "     TouEmu --benchmark-scene PASTA_CENA [--rom ROM] [--frames N] [--warmup N] [--csv ARQUIVO] [--out ARQUIVO] [--bios-dir DIRETÓRIO]" + System.lineSeparator()
             + "     TouEmu --accuracy [--console CONSOLE] [--frames N] [--bios-dir DIRETÓRIO] PASTA_OU_ROM";
 
     private Main() {
@@ -18,8 +19,15 @@ public final class Main {
     public static void main(String[] args) {
         String biosDirectory = null;
         Path rom = null;
+        Path sceneDir = null;
+        Path romOverride = null;
+        Path csvOut = null;
+        Path textOut = null;
         boolean benchmark = false;
+        boolean benchmarkScene = false;
         boolean accuracy = false;
+        boolean warmupExplicit = false;
+        boolean framesExplicit = false;
         ConsoleType consoleFilter = null;
         int warmupFrames = Benchmark.DEFAULT_WARMUP_FRAMES;
         int measuredFrames = Benchmark.DEFAULT_MEASURED_FRAMES;
@@ -34,16 +42,27 @@ public final class Main {
                 biosDirectory = args[++index];
             } else if (argument.equals("--benchmark")) {
                 benchmark = true;
+            } else if (argument.equals("--benchmark-scene") && index + 1 < args.length) {
+                benchmarkScene = true;
+                sceneDir = Path.of(args[++index]);
+            } else if (argument.equals("--rom") && index + 1 < args.length) {
+                romOverride = Path.of(args[++index]);
+            } else if (argument.equals("--csv") && index + 1 < args.length) {
+                csvOut = Path.of(args[++index]);
+            } else if (argument.equals("--out") && index + 1 < args.length) {
+                textOut = Path.of(args[++index]);
             } else if (argument.equals("--accuracy")) {
                 accuracy = true;
             } else if (argument.equals("--console") && index + 1 < args.length) {
                 consoleFilter = parseConsole(args[++index]);
             } else if (argument.equals("--warmup") && index + 1 < args.length) {
                 warmupFrames = count(args[++index]);
+                warmupExplicit = true;
             } else if (argument.equals("--frames") && index + 1 < args.length) {
                 int n = count(args[++index]);
                 measuredFrames = n;
                 accuracyMaxFrames = n;
+                framesExplicit = true;
             } else if (argument.startsWith("--") || rom != null) {
                 System.err.println(USAGE);
                 System.exit(2);
@@ -53,9 +72,23 @@ public final class Main {
             }
         }
 
-        if (benchmark && accuracy) {
+        int modes = (benchmark ? 1 : 0) + (benchmarkScene ? 1 : 0) + (accuracy ? 1 : 0);
+        if (modes > 1) {
             System.err.println(USAGE);
             System.exit(2);
+            return;
+        }
+
+        if (benchmarkScene) {
+            int sceneWarmup = warmupExplicit ? warmupFrames : SceneBenchmark.DEFAULT_SCENE_WARMUP;
+            int sceneFrames = framesExplicit ? measuredFrames : SceneBenchmark.DEFAULT_SCENE_FRAMES;
+            if (sceneDir == null || sceneFrames == 0) {
+                System.err.println(USAGE);
+                System.exit(2);
+                return;
+            }
+            System.exit(SceneBenchmark.runCli(sceneDir, romOverride != null ? romOverride : rom,
+                    biosDirectory, sceneWarmup, sceneFrames, csvOut, textOut));
             return;
         }
 
@@ -65,7 +98,7 @@ public final class Main {
                 System.exit(2);
                 return;
             }
-            System.exit(Benchmark.run(rom, biosDirectory, warmupFrames, measuredFrames));
+            System.exit(Benchmark.run(rom, biosDirectory, warmupFrames, measuredFrames, csvOut, textOut));
             return;
         }
 

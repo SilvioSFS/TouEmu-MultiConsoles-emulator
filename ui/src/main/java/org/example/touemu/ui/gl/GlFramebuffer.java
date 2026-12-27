@@ -2,6 +2,8 @@ package org.example.touemu.ui.gl;
 
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
@@ -10,10 +12,14 @@ import java.nio.IntBuffer;
 
 /**
  * Reusable OpenGL 3.3 Core offscreen framebuffer supporting internal resolution scaling (1x/2x),
- * optional MSAA (4x multisample renderbuffer resolved via {@code glBlitFramebuffer}), and fast
- * zero-swizzle BGRA -> ARGB8888 readback into Java {@code int[]}.
+ * optional MSAA (4x multisample renderbuffer resolved via {@code glBlitFramebuffer}), fast
+ * zero-swizzle BGRA -> ARGB8888 readback, and triple-buffered asynchronous PBO readback
+ * ({@code GL_PIXEL_PACK_BUFFER}) to eliminate synchronous {@code glReadPixels} GPU stalls.
  */
 public final class GlFramebuffer implements AutoCloseable {
+    private static final int PBO_RING = 3;
+    private static final boolean FORCE_SYNC_READBACK = Boolean.getBoolean("touemu.gl.syncReadback");
+
     private int fbo;
     private int colorTex;
     private int depthRbo;
@@ -29,6 +35,13 @@ public final class GlFramebuffer implements AutoCloseable {
     private int resolveTex;
     private int resolveW;
     private int resolveH;
+
+    // Triple-buffered asynchronous PBO ring for stall-free screen presentation readbacks
+    private final int[] pboIds = new int[PBO_RING];
+    private int pboByteSize;
+    private int pboWriteIdx;
+    private int pboReadIdx;
+    private boolean pboPrimed;
 
     private int width;
     private int height;
@@ -67,10 +80,27 @@ public final class GlFramebuffer implements AutoCloseable {
         return colorTex;
     }
 
+    public int fboHandle() { return fbo; }
+    public int readSourceFbo() { return msaaFbo != 0 ? msaaFbo : fbo; }
+
     public void readPixelsTopDownArgb(int[] dst) {
         int w = nativeWidth > 0 ? nativeWidth : width;
         int h = nativeHeight > 0 ? nativeHeight : height;
         readArgb(dst, w, h, true);
+    }
+
+    /** Asynchronous triple-buffered PBO readback for screen presentation (zero GPU stall). */
+    public void readPixelsTopDownArgbAsync(int[] dst) {
+        int w = nativeWidth > 0 ? nativeWidth : width;
+        int h = nativeHeight > 0 ? nativeHeight : height;
+        readArgbAsyncPbo(dst, w, h, true);
+    }
+
+    /** Resets PBO pipeline priming (call on reset/clear so stale frames are not presented). */
+    public void resetPboPipeline() {
+        pboPrimed = false;
+        pboWriteIdx = 0;
+        pboReadIdx = 0;
     }
 
     public void ensureSize(int targetW, int targetH, boolean msaa) {
@@ -121,10 +151,53 @@ public final class GlFramebuffer implements AutoCloseable {
     }
 
     /**
-     * Resolves MSAA (and optional downscale to {@code dstW x dstH}) and reads pixels directly in
-     * Java ARGB8888 ({@code GL_BGRA / GL_UNSIGNED_INT_8_8_8_8_REV}) with optional vertical flip.
+     * Pipelined asynchronous PBO readback ({@code GL_PIXEL_PACK_BUFFER} with 3-slot ring):
+     * queues the current frame's DMA readback without stalling the GPU, and copies the
+     * previously completed PBO into {@code dst}. On the very first frame (cold PBO pipeline),
+     * reads the current PBO once so frame 0 is immediately populated.
      */
-    public void readArgb(int[] dst, int dstW, int dstH, boolean flipY) {
+    public void readArgbAsyncPbo(int[] dst, int dstW, int dstH, boolean flipY) {
+        if (FORCE_SYNC_READBACK) {
+            readArgb(dst, dstW, dstH, flipY);
+            return;
+        }
+        long t0 = System.nanoTime();
+        int srcFbo = prepareReadSourceFbo(dstW, dstH);
+        int total = dstW * dstH;
+        int byteSize = total * 4;
+        ensurePboRing(byteSize);
+
+        // 1. Kick off async GPU -> PBO DMA transfer for the current frame (non-blocking)
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, srcFbo);
+        GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 4);
+        GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, pboIds[pboWriteIdx]);
+        GL11.glReadPixels(0, 0, dstW, dstH, GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, 0L);
+
+        // 2. Map the completed PBO (previous frame if primed, or current on first frame)
+        int mapSlot = pboPrimed ? pboReadIdx : pboWriteIdx;
+        GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, pboIds[mapSlot]);
+        ByteBuffer mapped = GL30.glMapBufferRange(GL21.GL_PIXEL_PACK_BUFFER, 0L, byteSize, GL30.GL_MAP_READ_BIT);
+        if (mapped != null) {
+            IntBuffer ints = mapped.order(ByteOrder.nativeOrder()).asIntBuffer();
+            if (!flipY) {
+                ints.get(0, dst, 0, total);
+            } else {
+                for (int y = 0; y < dstH; y++) {
+                    ints.get((dstH - 1 - y) * dstW, dst, y * dstW, dstW);
+                }
+            }
+            GL15.glUnmapBuffer(GL21.GL_PIXEL_PACK_BUFFER);
+        }
+        GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+
+        pboReadIdx = pboWriteIdx;
+        pboWriteIdx = (pboWriteIdx + 1) % PBO_RING;
+        pboPrimed = true;
+        GlContext.recordFramebufferReadbackNanos(System.nanoTime() - t0);
+    }
+
+    private int prepareReadSourceFbo(int dstW, int dstH) {
         int srcFbo = fbo;
         if (msaaFbo != 0) {
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, msaaFbo);
@@ -140,6 +213,42 @@ public final class GlFramebuffer implements AutoCloseable {
                     GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
             srcFbo = resolveFbo;
         }
+        return srcFbo;
+    }
+
+    private void ensurePboRing(int byteSize) {
+        if (pboIds[0] != 0 && pboByteSize == byteSize) return;
+        destroyPbos();
+        pboByteSize = byteSize;
+        for (int i = 0; i < PBO_RING; i++) {
+            pboIds[i] = GL15.glGenBuffers();
+            GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, pboIds[i]);
+            GL15.glBufferData(GL21.GL_PIXEL_PACK_BUFFER, byteSize, GL15.GL_STREAM_READ);
+        }
+        GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
+        pboWriteIdx = 0;
+        pboReadIdx = 0;
+        pboPrimed = false;
+    }
+
+    private void destroyPbos() {
+        for (int i = 0; i < PBO_RING; i++) {
+            if (pboIds[i] != 0) {
+                GL15.glDeleteBuffers(pboIds[i]);
+                pboIds[i] = 0;
+            }
+        }
+        pboByteSize = 0;
+        pboPrimed = false;
+    }
+
+    /**
+     * Resolves MSAA (and optional downscale to {@code dstW x dstH}) and reads pixels directly in
+     * Java ARGB8888 ({@code GL_BGRA / GL_UNSIGNED_INT_8_8_8_8_REV}) with optional vertical flip.
+     */
+    public void readArgb(int[] dst, int dstW, int dstH, boolean flipY) {
+        long t0 = System.nanoTime();
+        int srcFbo = prepareReadSourceFbo(dstW, dstH);
         int total = dstW * dstH;
         if (readbackBuf == null || readbackBuf.capacity() < total) {
             readbackBuf = ByteBuffer.allocateDirect(total * 4).order(ByteOrder.nativeOrder()).asIntBuffer();
@@ -156,6 +265,7 @@ public final class GlFramebuffer implements AutoCloseable {
             }
         }
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+        GlContext.recordFramebufferReadbackNanos(System.nanoTime() - t0);
     }
 
     private void ensureResolve(int w, int h) {
@@ -193,6 +303,7 @@ public final class GlFramebuffer implements AutoCloseable {
             GL11.glDeleteTextures(resolveTex);
             resolveFbo = resolveTex = 0;
         }
+        destroyPbos();
     }
 
     @Override

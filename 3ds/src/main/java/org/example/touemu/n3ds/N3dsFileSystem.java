@@ -1,22 +1,21 @@
 package org.example.touemu.n3ds;
 
+import org.example.touemu.core.AsyncDiscReader;
 import org.example.touemu.core.RomImage;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Clean-room Nintendo 3DS virtual filesystem supporting RomFS (per public 3dbrew RomFS layout),
- * SDMC and in-memory SaveData archives for HLE fs:USER service calls.
+ * Clean-room Nintendo 3DS virtual filesystem supporting memory-mapped/prefetched RomFS
+ * (per public 3dbrew RomFS layout), SDMC and in-memory SaveData archives for HLE fs:USER calls.
  */
-public final class N3dsFileSystem {
+public final class N3dsFileSystem implements AutoCloseable {
     public static final int ARCHIVE_ROMFS = 0x0000_0003;
     public static final int ARCHIVE_SAVEDATA = 0x0000_0004;
     public static final int ARCHIVE_SDMC = 0x0000_0009;
@@ -26,6 +25,7 @@ public final class N3dsFileSystem {
     private final Map<String, byte[]> saveFiles = new LinkedHashMap<>();
     private byte[] rawRomFs = new byte[0];
     private RomImage streamedRom;
+    private AsyncDiscReader streamedReader;
     private long streamedRomFsOffset;
     private long streamedRomFsSize;
 
@@ -34,43 +34,66 @@ public final class N3dsFileSystem {
         sdmcFiles.clear();
         saveFiles.clear();
         rawRomFs = new byte[0];
+        closeStreamedReader();
         streamedRom = null;
         streamedRomFsOffset = 0;
         streamedRomFsSize = 0;
     }
 
-    /** Mounts a large NCCH RomFS directly from a streamed ROM file without copying it into RAM. */
+    @Override
+    public void close() {
+        closeStreamedReader();
+    }
+
+    private void closeStreamedReader() {
+        if (streamedReader != null) {
+            streamedReader.close();
+            streamedReader = null;
+        }
+    }
+
+    public AsyncDiscReader asyncRomFsReader() { return streamedReader; }
+
+    /** Mounts a large NCCH RomFS via memory-mapped AsyncDiscReader with background prefetch. */
     public void mountStreamedRomFs(RomImage rom, long romFsAbsOff, long romFsSize) throws IOException {
         romFsFiles.clear();
         rawRomFs = new byte[0];
+        closeStreamedReader();
         streamedRom = null;
         streamedRomFsOffset = 0;
         streamedRomFsSize = 0;
         if (rom == null || romFsSize < 0x28) return;
-        byte[] head = readRomSlice(rom, romFsAbsOff, (int) Math.min(0x2000, romFsSize));
-        long level3Rel = 0;
-        if (head.length >= 0x60 && head[0] == 'I' && head[1] == 'V' && head[2] == 'F' && head[3] == 'C') {
-            ByteBuffer le = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
-            long masterHashSize = Integer.toUnsignedLong(le.getInt(0x08));
-            int l3BlockLog2 = le.getInt(0x4C);
-            long blockAlign = (l3BlockLog2 >= 9 && l3BlockLog2 <= 20) ? (1L << l3BlockLog2) : 0x1000L;
-            long candidate = ((0x60L + masterHashSize) + (blockAlign - 1)) & ~(blockAlign - 1);
-            if (candidate < romFsSize) {
-                byte[] l3 = readRomSlice(rom, romFsAbsOff + candidate, 0x28);
-                if (l3.length >= 4 && ByteBuffer.wrap(l3).order(ByteOrder.LITTLE_ENDIAN).getInt(0) == 0x28) {
-                    level3Rel = candidate;
-                } else {
-                    // Fallback: standard 0x1000 Level 3 offset
-                    level3Rel = 0x1000L;
+        AsyncDiscReader reader = new AsyncDiscReader(rom);
+        try {
+            byte[] head = reader.readBytes(romFsAbsOff, (int) Math.min(0x2000, romFsSize));
+            long level3Rel = 0;
+            if (head.length >= 0x60 && head[0] == 'I' && head[1] == 'V' && head[2] == 'F' && head[3] == 'C') {
+                ByteBuffer le = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
+                long masterHashSize = Integer.toUnsignedLong(le.getInt(0x08));
+                int l3BlockLog2 = le.getInt(0x4C);
+                long blockAlign = (l3BlockLog2 >= 9 && l3BlockLog2 <= 20) ? (1L << l3BlockLog2) : 0x1000L;
+                long candidate = ((0x60L + masterHashSize) + (blockAlign - 1)) & ~(blockAlign - 1);
+                if (candidate < romFsSize) {
+                    byte[] l3 = reader.readBytes(romFsAbsOff + candidate, 0x28);
+                    if (l3.length >= 4 && ByteBuffer.wrap(l3).order(ByteOrder.LITTLE_ENDIAN).getInt(0) == 0x28) {
+                        level3Rel = candidate;
+                    } else {
+                        level3Rel = 0x1000L;
+                    }
                 }
             }
+            streamedRom = rom;
+            streamedReader = reader;
+            streamedRomFsOffset = romFsAbsOff + level3Rel;
+            streamedRomFsSize = Math.max(0L, romFsSize - level3Rel);
+            reader.hintPrefetch(streamedRomFsOffset);
+        } catch (IOException | RuntimeException e) {
+            reader.close();
+            throw e;
         }
-        streamedRom = rom;
-        streamedRomFsOffset = romFsAbsOff + level3Rel;
-        streamedRomFsSize = Math.max(0L, romFsSize - level3Rel);
     }
 
-    public boolean hasStreamedRomFs() { return streamedRom != null && streamedRomFsSize > 0; }
+    public boolean hasStreamedRomFs() { return streamedRom != null && streamedReader != null && streamedRomFsSize > 0; }
     public long romFsTotalSize() { return hasStreamedRomFs() ? streamedRomFsSize : rawRomFs.length; }
 
     public int readRomFsRange(long offset, byte[] dst, int dstOff, int len) {
@@ -79,9 +102,7 @@ public final class N3dsFileSystem {
             if (offset >= streamedRomFsSize) return 0;
             int avail = (int) Math.min(len, streamedRomFsSize - offset);
             try {
-                byte[] chunk = readRomSlice(streamedRom, streamedRomFsOffset + offset, avail);
-                System.arraycopy(chunk, 0, dst, dstOff, chunk.length);
-                return chunk.length;
+                return streamedReader.readInto(streamedRomFsOffset + offset, dst, dstOff, avail);
             } catch (IOException e) {
                 return 0;
             }
@@ -90,24 +111,6 @@ public final class N3dsFileSystem {
         int avail = (int) Math.min(len, rawRomFs.length - offset);
         System.arraycopy(rawRomFs, (int) offset, dst, dstOff, avail);
         return avail;
-    }
-
-    private static byte[] readRomSlice(RomImage rom, long offset, int length) throws IOException {
-        if (length <= 0) return new byte[0];
-        if (!rom.isStreamed()) {
-            byte[] all = rom.bytes();
-            if (offset >= all.length) return new byte[0];
-            int avail = (int) Math.min(length, all.length - offset);
-            return Arrays.copyOfRange(all, (int) offset, (int) offset + avail);
-        }
-        try (FileChannel ch = FileChannel.open(rom.path(), StandardOpenOption.READ)) {
-            if (offset >= ch.size()) return new byte[0];
-            int avail = (int) Math.min(length, ch.size() - offset);
-            ByteBuffer buf = ByteBuffer.allocate(avail);
-            ch.position(offset);
-            while (buf.hasRemaining() && ch.read(buf) >= 0) { }
-            return buf.array();
-        }
     }
 
     public void mountRawRomFs(byte[] data) {

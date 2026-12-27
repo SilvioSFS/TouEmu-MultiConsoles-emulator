@@ -37,6 +37,7 @@ public final class GameCubeConsole extends ExperimentalConsole {
     private final GameCubeFirmware firmware;
     private final GameCubeDisc disc;
     private final GameCubeDsp dsp = new GameCubeDsp();
+    private final GameCubeThpHle thpVideo = new GameCubeThpHle();
     private final GameCubeDvd dvd;
     private final GameCubeMemoryCard memoryCard = new GameCubeMemoryCard();
     private final GameCubeMemory memory;
@@ -71,7 +72,9 @@ public final class GameCubeConsole extends ExperimentalConsole {
     public FlipperGpu gpu() { return gpu; }
     public GameCubeAudio gcAudio() { return audio; }
     public GekkoCpu cpu() { return cpu; }
+    public org.example.touemu.core.JitStats.Snapshot jitStats() { return cpu.jitStats(); }
     public GameCubeDsp dsp() { return dsp; }
+    public GameCubeThpHle thpVideo() { return thpVideo; }
     public GameCubeDvd dvd() { return dvd; }
     public GameCubeMemoryCard memoryCard() { return memoryCard; }
     public GameCubeDvd.DolLoadResult loadResult() { return loadResult; }
@@ -87,6 +90,8 @@ public final class GameCubeConsole extends ExperimentalConsole {
     @Override
     public void close() {
         gpu.attachGlBackend(null);
+        thpVideo.close();
+        dvd.close();
     }
 
     @Override public Input input() { return memory.controller(1); }
@@ -140,6 +145,7 @@ public final class GameCubeConsole extends ExperimentalConsole {
         audio.resetAudio();
         memory.reset();
         gpu.reset();
+        thpVideo.reset();
         memory.setIplRom(firmware.iplBytes(disc.region()));
         try {
             loadResult = dvd.bootIntoMemory(memory);
@@ -180,6 +186,7 @@ public final class GameCubeConsole extends ExperimentalConsole {
 
     private void onScheduledEvent(int eventId, long ts) {
         if (eventId == EVENT_VI_AUDIO_SLICE) {
+            dvd.tickSlice(memory);
             memory.advanceViLine((currentSliceIndex * currentTotalHalfLines) / FRAME_SLICES, currentTotalHalfLines);
             if (currentSliceIndex + 1 < FRAME_SLICES) {
                 scheduler.schedule(EVENT_VI_AUDIO_SLICE, ts + currentSliceCycles);
@@ -227,10 +234,20 @@ public final class GameCubeConsole extends ExperimentalConsole {
         if (xfb != 0) {
             if (componentTiming) {
                 long tv = System.nanoTime();
-                presentXfbYuy2(xfb);
+                if (!gpu.presentGpuXfb(xfb, framebuffer, WIDTH, HEIGHT)) {
+                    FlipperGlBackend gl = gpu.glBackend();
+                    if (gl == null || !gl.presentXfbYuy2Gpu(memory.mem1Raw(), xfb, framebuffer, WIDTH, HEIGHT)) {
+                        presentXfbYuy2(xfb);
+                    }
+                }
                 videoPresentNanos += System.nanoTime() - tv;
             } else {
-                presentXfbYuy2(xfb);
+                if (!gpu.presentGpuXfb(xfb, framebuffer, WIDTH, HEIGHT)) {
+                    FlipperGlBackend gl = gpu.glBackend();
+                    if (gl == null || !gl.presentXfbYuy2Gpu(memory.mem1Raw(), xfb, framebuffer, WIDTH, HEIGHT)) {
+                        presentXfbYuy2(xfb);
+                    }
+                }
             }
         } else if (frameCounter == 1) {
             renderDiagnosticScreen();

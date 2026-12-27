@@ -1,6 +1,7 @@
 package org.example.touemu.ui;
 
 import org.example.touemu.core.AudioResampler;
+import org.example.touemu.core.CoreThreadPolicy;
 import org.example.touemu.core.DynamicRateControl;
 
 import javax.sound.sampled.AudioFormat;
@@ -22,6 +23,7 @@ final class AudioOutput implements AutoCloseable {
         this.onError = onError;
         Thread worker = new Thread(this::run, "TouEmu áudio");
         worker.setDaemon(true);
+        CoreThreadPolicy.applyAudioPriority(worker);
         worker.start();
     }
 
@@ -99,6 +101,7 @@ final class AudioOutput implements AutoCloseable {
             PcmRingBuffer ring = playback.ring;
             long dropped = ring.droppedSamples();
             boolean priming = true;
+            boolean recoveringUnderrun = false;
             line.start();
             playback.deviceActive = true;
 
@@ -146,10 +149,12 @@ final class AudioOutput implements AutoCloseable {
                 if (frames < blockFrames) {
                     drc.recordUnderrun();
                 }
-                mixer.render(resampled, frames, gain, droppedNow != dropped, bytes);
+                boolean discontinuity = (droppedNow != dropped) || recoveringUnderrun;
+                mixer.render(resampled, frames, gain, discontinuity, bytes);
                 line.write(bytes, 0, bytes.length);
                 dropped = droppedNow;
-                priming = frames < blockFrames;
+                recoveringUnderrun = frames < blockFrames;
+                priming = recoveringUnderrun;
             }
             finish(line, mixer, bytes);
         }
@@ -183,8 +188,8 @@ final class AudioOutput implements AutoCloseable {
         private Playback(int sampleRate, int channels) {
             this.sampleRate = sampleRate;
             this.channels = channels;
-            startFrames = sampleRate / 30; // ~33 ms low-latency cushion absorbing 1% frame spikes
-            int ringCap = sampleRate / 6;  // ~166 ms ring capacity for smooth Dynamic Rate Control
+            startFrames = sampleRate / 24; // ~42 ms cutscene-resilient cushion absorbing frame spikes
+            int ringCap = sampleRate / 5;  // ~200 ms ring capacity for smooth Dynamic Rate Control
             ring = new PcmRingBuffer(ringCap, channels);
             drc = new DynamicRateControl(ringCap, startFrames);
         }

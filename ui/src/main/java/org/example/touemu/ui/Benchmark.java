@@ -3,6 +3,7 @@ package org.example.touemu.ui;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.DynamicRateControl;
+import org.example.touemu.core.FrameStageMetrics;
 import org.example.touemu.core.Input;
 import org.example.touemu.core.RomImage;
 import org.example.touemu.core.RomLoader;
@@ -165,7 +166,9 @@ final class Benchmark {
             long cpuStateHash,
             boolean hasCpuStateHash,
             long processCpuNanos,
-            EnvironmentInfo env
+            EnvironmentInfo env,
+            FrameStageMetrics.Summary stageSummary,
+            FrameStageMetrics.Snapshot stageSnapshot
     ) {
     }
 
@@ -174,6 +177,11 @@ final class Benchmark {
 
     /** Executa o benchmark e devolve o código de saída do processo. */
     static int run(Path path, String biosDirectory, int warmupFrames, int measuredFrames) {
+        return run(path, biosDirectory, warmupFrames, measuredFrames, null, null);
+    }
+
+    static int run(Path path, String biosDirectory, int warmupFrames, int measuredFrames,
+                   Path csvOut, Path textOut) {
         RomImage rom;
         try {
             rom = loadRom(path);
@@ -184,6 +192,19 @@ final class Benchmark {
         try (Console console = open(rom, biosDirectory)) {
             Result res = measure(rom, console, warmupFrames, measuredFrames, true);
             printSummary(rom, res);
+            printJitAndThreadSummary(console);
+            if (csvOut != null && res.stageSnapshot() != null) {
+                if (csvOut.getParent() != null) Files.createDirectories(csvOut.getParent());
+                try (var w = Files.newBufferedWriter(csvOut, StandardCharsets.UTF_8)) {
+                    FrameStageMetrics.writeCsv(res.stageSnapshot(), w);
+                }
+                System.out.println("  Relatório CSV   : " + csvOut.toAbsolutePath());
+            }
+            if (textOut != null && res.stageSummary() != null) {
+                if (textOut.getParent() != null) Files.createDirectories(textOut.getParent());
+                Files.writeString(textOut, FrameStageMetrics.formatStageTable(res.stageSummary()), StandardCharsets.UTF_8);
+                System.out.println("  Relatório texto : " + textOut.toAbsolutePath());
+            }
             return 0;
         } catch (IOException | RuntimeException e) {
             System.err.println("Falha ao executar o benchmark: " + e.getMessage());
@@ -253,7 +274,10 @@ final class Benchmark {
             render(console, pixels, pcm);
         }
 
-        setComponentTiming(console, true);
+        FrameStageMetrics stageMetrics = new FrameStageMetrics(measuredFrames);
+        stageMetrics.reset(console.frameRate());
+        FrameStageCollector stageCollector = new FrameStageCollector();
+        stageCollector.attach(console, true);
 
         long[] frameDurations = new long[measuredFrames];
         long[] inputLatencies = new long[measuredFrames];
@@ -276,9 +300,6 @@ final class Benchmark {
         long gcTimeBefore = totalGcTimeMs();
         CRC32 checksum = new CRC32();
         int samples = 0;
-        long cpuComponentNanos = 0;
-        long videoComponentNanos = 0;
-        long audioComponentNanos = 0;
         long cpuBefore = processCpuNanos();
         long startedAt = System.nanoTime();
         long blockStartedAt = startedAt;
@@ -292,17 +313,22 @@ final class Benchmark {
             if (input != null) {
                 input.setPressed(Input.Button.SELECT, input.isPressed(Input.Button.SELECT));
             }
+            stageCollector.beginFrame(console);
             long t0 = System.nanoTime();
             console.runFrame();
             long t1 = System.nanoTime();
+            stageCollector.recordRunWall(t1 - t0);
+            stageCollector.beginPresent();
             console.video().copyArgbTo(pixels);
             long t2 = System.nanoTime();
+            stageCollector.endPresent(t2 - t1);
             int producedThisFrame = 0;
             int drained;
             while ((drained = console.audio().drainSamples(pcm)) > 0) {
                 producedThisFrame += drained;
             }
             long t3 = System.nanoTime();
+            stageCollector.recordAudioDrain(t3 - t2);
 
             long frameElapsed = t3 - tInput;
             frameDurations[i] = frameElapsed;
@@ -330,12 +356,7 @@ final class Benchmark {
                 audioBufferLevel = 0.0;
             }
 
-            long internalAudio = takeInternalAudioNanos(console);
-            long internalVideo = takeInternalVideoNanos(console);
-            long runNanos = t1 - t0;
-            cpuComponentNanos += Math.max(0L, runNanos - internalAudio - internalVideo);
-            videoComponentNanos += internalVideo + (t2 - t1);
-            audioComponentNanos += internalAudio + (t3 - t2);
+            stageCollector.endFrame(console, stageMetrics);
 
             inBlock++;
             if (inBlock == BLOCK_FRAMES || i + 1 == measuredFrames) {
@@ -362,7 +383,17 @@ final class Benchmark {
         long heapAfter = usedHeap();
         if (heapAfter > heapPeak) heapPeak = heapAfter;
 
-        setComponentTiming(console, false);
+        stageCollector.detach(console);
+        FrameStageMetrics.Snapshot stageSnap = stageMetrics.snapshot();
+        FrameStageMetrics.Summary stageSum = FrameStageMetrics.summarize(stageSnap);
+        double cpuAvgMs = stageSum.stageAvgMs()[FrameStageMetrics.Stage.CPU.ordinal()]
+                + stageSum.stageAvgMs()[FrameStageMetrics.Stage.GC.ordinal()];
+        double videoAvgMs = stageSum.stageAvgMs()[FrameStageMetrics.Stage.GPU_CMD.ordinal()]
+                + stageSum.stageAvgMs()[FrameStageMetrics.Stage.TEXTURE_UPLOAD.ordinal()]
+                + stageSum.stageAvgMs()[FrameStageMetrics.Stage.SHADER_COMPILE.ordinal()]
+                + stageSum.stageAvgMs()[FrameStageMetrics.Stage.FB_READBACK.ordinal()]
+                + stageSum.stageAvgMs()[FrameStageMetrics.Stage.PRESENT.ordinal()];
+        double audioAvgMs = stageSum.stageAvgMs()[FrameStageMetrics.Stage.AUDIO.ordinal()];
 
         double seconds = Math.max(1e-9, (finishedAt - startedAt) / 1e9);
         double avgFps = measuredFrames / seconds;
@@ -406,9 +437,9 @@ final class Benchmark {
                 onePercentLowFps,
                 p99FrameMs,
                 maxFrameMs,
-                cpuComponentNanos / 1e6 / measuredFrames,
-                videoComponentNanos / 1e6 / measuredFrames,
-                audioComponentNanos / 1e6 / measuredFrames,
+                cpuAvgMs,
+                videoAvgMs,
+                audioAvgMs,
                 nativeBundled,
                 audioUnderruns,
                 totalAudioSamples / (double) measuredFrames,
@@ -426,7 +457,9 @@ final class Benchmark {
                 cpuHash,
                 hasCpuHash,
                 cpuNanos,
-                env
+                env,
+                stageSum,
+                stageSnap
         );
     }
 
@@ -458,28 +491,34 @@ final class Benchmark {
         if (r.hasCpuStateHash()) {
             System.out.printf(Locale.ROOT, "  Estado CPU      : 0x%016x%n", r.cpuStateHash());
         }
+        if (r.stageSummary() != null) {
+            System.out.printf(Locale.ROOT, "  Picos >2x       : %d / %d quadros (%.2f%%, limiar > %.2f ms)%n",
+                    r.stageSummary().spikesOver2xCount(), r.stageSummary().frameCount(),
+                    r.stageSummary().spikesOver2xPercent(), r.stageSummary().targetFrameMs() * 2.0);
+            System.out.println();
+            System.out.print(FrameStageMetrics.formatStageTable(r.stageSummary()));
+        }
     }
 
-    private static void setComponentTiming(Console console, boolean enabled) {
-        if (console instanceof NdsConsole ds) ds.setComponentTiming(enabled);
-        else if (console instanceof N64Console n64) n64.setComponentTiming(enabled);
-        else if (console instanceof GameCubeConsole gc) gc.setComponentTiming(enabled);
-        else if (console instanceof N3dsConsole n3ds) n3ds.setComponentTiming(enabled);
-    }
-
-    private static long takeInternalAudioNanos(Console console) {
-        if (console instanceof NdsConsole ds) return ds.takeAudioAdvanceNanos();
-        if (console instanceof N64Console n64) return n64.takeAudioAdvanceNanos();
-        if (console instanceof GameCubeConsole gc) return gc.takeAudioAdvanceNanos();
-        if (console instanceof N3dsConsole n3ds) return n3ds.takeAudioAdvanceNanos();
-        return 0L;
-    }
-
-    private static long takeInternalVideoNanos(Console console) {
-        if (console instanceof NdsConsole ds) return ds.takeVideoRenderNanos();
-        if (console instanceof GameCubeConsole gc) return gc.takeVideoRenderNanos();
-        if (console instanceof N3dsConsole n3ds) return n3ds.takeVideoRenderNanos();
-        return 0L;
+    private static void printJitAndThreadSummary(Console console) {
+        org.example.touemu.core.JitStats.Snapshot js = null;
+        ConsoleType type = null;
+        if (console instanceof NdsConsole ds) { js = ds.jitStats(); type = ConsoleType.NDS; }
+        else if (console instanceof N64Console n64) { js = n64.jitStats(); type = ConsoleType.N64; }
+        else if (console instanceof GameCubeConsole gc) { js = gc.jitStats(); type = ConsoleType.GAMECUBE; }
+        else if (console instanceof N3dsConsole n3ds) { js = n3ds.jitStats(); type = ConsoleType.N3DS; }
+        if (js != null) {
+            System.out.println("  JIT / Blocos    : " + js.formatSummary());
+        }
+        org.example.touemu.core.NativeVulkan.Info vk = org.example.touemu.core.NativeVulkan.probe();
+        org.example.touemu.core.HardwareProfile.Spec hw =
+                org.example.touemu.core.HardwareProfile.detectWithGpu(org.example.touemu.core.GpuRendererConfig.activeGpuName());
+        System.out.println("  Perfil hardware : " + hw.summary());
+        if (type != null) {
+            System.out.println("  Ajuste console  : " + hw.tuningFor(type).summary());
+        }
+        System.out.println("  Vulkan nativo   : " + vk.summary());
+        System.out.println("  Política threads: " + org.example.touemu.core.CoreThreadPolicy.summary());
     }
 
     private static long cpuStateHash(Console console) {

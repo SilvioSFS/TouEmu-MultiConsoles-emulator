@@ -49,13 +49,20 @@ target_link_libraries(touemu_mgba PRIVATE mgba)
 
 include(binjnes.cmake)
 
+add_library(touemu_vk SHARED touemu_vk.c)
+target_include_directories(touemu_vk PRIVATE ${JNI_INCLUDE_DIRS})
+if(UNIX AND NOT ANDROID AND NOT APPLE)
+    target_link_libraries(touemu_vk PRIVATE dl)
+endif()
+
 if(NOT ANDROID)
     set(native_resources "${JAVA_OUTPUT}/org/example/touemu/core/native")
-    set_target_properties(touemu_mgba touemu_nes PROPERTIES
+    set_target_properties(touemu_mgba touemu_nes touemu_vk PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "$<1:${native_resources}>"
         RUNTIME_OUTPUT_DIRECTORY "$<1:${native_resources}>")
     configure_file("${mgba_SOURCE_DIR}/LICENSE" "${JAVA_OUTPUT}/META-INF/licenses/mGBA.txt" COPYONLY)
     configure_file("${binjnes_directory}/LICENSE" "${JAVA_OUTPUT}/META-INF/licenses/binjnes.txt" COPYONLY)
 else()
     target_link_libraries(touemu_nes PRIVATE m)
+    target_link_libraries(touemu_vk PRIVATE dl)
 endif()

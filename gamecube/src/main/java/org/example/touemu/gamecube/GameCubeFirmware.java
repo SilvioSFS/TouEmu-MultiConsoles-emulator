@@ -18,6 +18,8 @@ import java.util.zip.ZipFile;
  */
 public final class GameCubeFirmware {
     public static final int IPL_BYTES = 2 * 1024 * 1024;
+    public static final int DSP_ROM_BYTES = 8 * 1024;
+    public static final int DSP_COEF_BYTES = 4 * 1024;
 
     public enum Region { USA, EUR, JAP }
     public enum Status { LOADED, MISSING, INVALID }
@@ -29,27 +31,47 @@ public final class GameCubeFirmware {
     private final Path directory;
     private final Map<Region, Entry> entries;
     private final Map<Region, byte[]> images;
+    private final byte[] dspRom;
+    private final byte[] dspCoef;
 
-    private GameCubeFirmware(Path directory, Map<Region, Entry> entries, Map<Region, byte[]> images) {
+    private GameCubeFirmware(Path directory, Map<Region, Entry> entries, Map<Region, byte[]> images,
+                             byte[] dspRom, byte[] dspCoef) {
         this.directory = directory;
         this.entries = Map.copyOf(entries);
         this.images = images;
+        this.dspRom = dspRom;
+        this.dspCoef = dspCoef;
     }
 
     public static GameCubeFirmware inspect(Path directory) {
         Map<Region, Entry> map = new EnumMap<>(Region.class);
         Map<Region, byte[]> data = new EnumMap<>(Region.class);
+        byte[] dspRom = null;
+        byte[] dspCoef = null;
 
         if (directory != null && Files.isDirectory(directory)) {
             scanLooseFiles(directory, map, data);
             scanZipArchives(directory, map, data);
+            dspRom = readExactFile(directory, "dsp_rom.bin", DSP_ROM_BYTES);
+            dspCoef = readExactFile(directory, "dsp_coef.bin", DSP_COEF_BYTES);
         }
 
         for (Region region : Region.values()) {
             map.putIfAbsent(region, new Entry(region, Status.MISSING, "", 0,
                     "Ausente (esperado IPL.bin de 2 MiB ou GCN_BIOS.zip -> " + region + "/IPL.bin; usando boot HLE)."));
         }
-        return new GameCubeFirmware(directory, map, data);
+        return new GameCubeFirmware(directory, map, data, dspRom, dspCoef);
+    }
+
+    private static byte[] readExactFile(Path dir, String name, int expectedBytes) {
+        Path p = dir.resolve(name);
+        if (!Files.isRegularFile(p)) return null;
+        try {
+            if (Files.size(p) != expectedBytes) return null;
+            return Files.readAllBytes(p);
+        } catch (IOException ignored) {
+            return null;
+        }
     }
 
     private static void scanLooseFiles(Path directory, Map<Region, Entry> map, Map<Region, byte[]> data) {
@@ -138,6 +160,9 @@ public final class GameCubeFirmware {
     public Entry entry(Region region) { return entries.get(region); }
     public boolean hasAnyIpl() { return !images.isEmpty(); }
     public boolean hasRegion(Region region) { return images.containsKey(region); }
+    public boolean hasDspRoms() { return dspRom != null && dspCoef != null; }
+    public byte[] dspRomBytes() { return dspRom == null ? null : dspRom.clone(); }
+    public byte[] dspCoefBytes() { return dspCoef == null ? null : dspCoef.clone(); }
 
     public byte[] iplBytes(Region preferred) {
         byte[] exact = images.get(preferred);
@@ -156,6 +181,9 @@ public final class GameCubeFirmware {
             Entry e = entries.get(r);
             sb.append("\n• IPL ").append(r).append(": ").append(e.detail());
         }
+        sb.append("\n• DSP ROM/Coef (dsp_rom.bin / dsp_coef.bin): ")
+                .append(hasDspRoms() ? "Aceitos (8 KiB + 4 KiB · prontos para DSP LLE futuro)."
+                        : "Opcional — ausente (usando áudio DSP HLE).");
         return sb.toString();
     }
 }

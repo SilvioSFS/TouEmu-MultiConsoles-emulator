@@ -205,15 +205,19 @@ public final class Pica200Gpu {
                 int src = picaPhysToVirtual(mem.read32(cmdAddr + 4));
                 int dst = picaPhysToVirtual(mem.read32(cmdAddr + 8));
                 int size = Math.min(4 * 1024 * 1024, Math.max(0, mem.read32(cmdAddr + 12)));
-                if (glBackend != null && glBackend.hasSurface(src)) {
-                    int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
-                    int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
-                    glBackend.displayTransfer(src, dst, fbW, fbH, fbW, fbH, false);
-                } else if (size > 0) {
-                    if (glBackend != null) glBackend.invalidateSurface(dst);
+                if (size > 0) {
                     byte[] tmp = ensureDmaScratch(size);
                     mem.readBytes(src, tmp, 0, size);
                     mem.writeBytes(dst, tmp, 0, size);
+                }
+                if (glBackend != null) {
+                    if (glBackend.hasSurface(src)) {
+                        int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
+                        int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
+                        glBackend.displayTransfer(src, dst, fbW, fbH, fbW, fbH, false);
+                    } else if (size > 0) {
+                        glBackend.invalidateSurface(dst);
+                    }
                 }
                 yield 1 << 5; // DMA
             }
@@ -267,15 +271,19 @@ public final class Pica200Gpu {
                 int inAddr = picaPhysToVirtual(mem.read32(cmdAddr + 4));
                 int outAddr = picaPhysToVirtual(mem.read32(cmdAddr + 8));
                 int size = Math.min(4 * 1024 * 1024, Math.max(0, mem.read32(cmdAddr + 12)));
-                if (glBackend != null && glBackend.hasSurface(inAddr)) {
-                    int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
-                    int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
-                    glBackend.displayTransfer(inAddr, outAddr, fbW, fbH, fbW, fbH, false);
-                } else if (size > 0) {
-                    if (glBackend != null) glBackend.invalidateSurface(outAddr);
+                if (size > 0) {
                     byte[] tmp = ensureDmaScratch(size);
                     mem.readBytes(inAddr, tmp, 0, size);
                     mem.writeBytes(outAddr, tmp, 0, size);
+                }
+                if (glBackend != null) {
+                    if (glBackend.hasSurface(inAddr)) {
+                        int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
+                        int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
+                        glBackend.displayTransfer(inAddr, outAddr, fbW, fbH, fbW, fbH, false);
+                    } else if (size > 0) {
+                        glBackend.invalidateSurface(outAddr);
+                    }
                 }
                 yield 1 << 6; // PPF
             }
@@ -714,7 +722,9 @@ public final class Pica200Gpu {
                 }
 
                 int outArgb = evaluateTev(primary, texColor);
-                int dstOff = colorAddr + (py * fbW + px) * colorBpp;
+                // PICA200 framebuffer origin (y=0) is at the bottom of the surface (memory row fbH - 1)
+                int memY = fbH - 1 - py;
+                int dstOff = colorAddr + (memY * fbW + px) * colorBpp;
                 if (alphaBlend) {
                     int dst = readPixel(dstOff, colorFmt);
                     outArgb = blendAlpha(outArgb, dst);
@@ -772,7 +782,23 @@ public final class Pica200Gpu {
     }
 
     /** Decodes an 8×8 Morton-tiled PICA200 texture into a linear ARGB8888 buffer for OpenGL upload. */
+    // Public Khronos OES_compressed_ETC1_RGB8_texture modifier table
+    private static final int[][] ETC1_MODIFIERS = {
+            {  2,   8,  -2,   -8 },
+            {  5,  17,  -5,  -17 },
+            {  9,  29,  -9,  -29 },
+            { 13,  42, -13,  -42 },
+            { 18,  60, -18,  -60 },
+            { 24,  80, -24,  -80 },
+            { 33, 106, -33, -106 },
+            { 47, 183, -47, -183 }
+    };
+
     public void decodeTextureMortonToArgb(int baseAddr, int w, int h, int fmt, int[] outArgb) {
+        if (fmt == 0xC || fmt == 0xD) {
+            decodeTextureEtc1ToArgb(baseAddr, w, h, fmt == 0xD, outArgb);
+            return;
+        }
         int tilesPerRow = Math.max(1, w >>> 3);
         for (int ty = 0; ty < h; ty++) {
             int tileY = ty >>> 3;
@@ -786,20 +812,106 @@ public final class Pica200Gpu {
         }
     }
 
+    /** Clean-room PICA200 tiled ETC1 (0xC) and ETC1A4 (0xD) texture decoder (8×8 tiles of four 4×4 blocks). */
+    private void decodeTextureEtc1ToArgb(int baseAddr, int w, int h, boolean hasAlpha, int[] outArgb) {
+        int blockStride = hasAlpha ? 16 : 8;
+        int tilesX = Math.max(1, (w + 7) >>> 3);
+        int tilesY = Math.max(1, (h + 7) >>> 3);
+        for (int ty = 0; ty < tilesY; ty++) {
+            for (int tx = 0; tx < tilesX; tx++) {
+                int tileBase = baseAddr + (ty * tilesX + tx) * (4 * blockStride);
+                for (int sub = 0; sub < 4; sub++) {
+                    int bx = (tx << 3) + ((sub & 1) << 2);
+                    int by = (ty << 3) + ((sub & 2) << 1);
+                    int blkAddr = tileBase + sub * blockStride;
+                    long alphaBits = hasAlpha ? readLe64(blkAddr) : -1L;
+                    long colorBits = readLe64(hasAlpha ? blkAddr + 8 : blkAddr);
+                    decodeEtc1Block(colorBits, alphaBits, hasAlpha, outArgb, w, h, bx, by);
+                }
+            }
+        }
+    }
+
+    private long readLe64(int addr) {
+        long lo = Integer.toUnsignedLong(mem.read32Concurrent(addr));
+        long hi = Integer.toUnsignedLong(mem.read32Concurrent(addr + 4));
+        return lo | (hi << 32);
+    }
+
+    private static void decodeEtc1Block(long color, long alpha, boolean hasAlpha,
+                                        int[] out, int w, int h, int bx, int by) {
+        boolean flip = ((color >>> 32) & 1L) != 0L;
+        boolean diff = ((color >>> 33) & 1L) != 0L;
+        int table1 = (int) ((color >>> 37) & 7L);
+        int table2 = (int) ((color >>> 34) & 7L);
+
+        int r1, g1, b1, r2, g2, b2;
+        if (diff) {
+            int rBase = (int) ((color >>> 59) & 0x1FL);
+            int gBase = (int) ((color >>> 51) & 0x1FL);
+            int bBase = (int) ((color >>> 43) & 0x1FL);
+            int dr = signExtend3((int) ((color >>> 56) & 7L));
+            int dg = signExtend3((int) ((color >>> 48) & 7L));
+            int db = signExtend3((int) ((color >>> 40) & 7L));
+            r1 = (rBase << 3) | (rBase >>> 2);
+            g1 = (gBase << 3) | (gBase >>> 2);
+            b1 = (bBase << 3) | (bBase >>> 2);
+            int r2c = Math.max(0, Math.min(31, rBase + dr));
+            int g2c = Math.max(0, Math.min(31, gBase + dg));
+            int b2c = Math.max(0, Math.min(31, bBase + db));
+            r2 = (r2c << 3) | (r2c >>> 2);
+            g2 = (g2c << 3) | (g2c >>> 2);
+            b2 = (b2c << 3) | (b2c >>> 2);
+        } else {
+            r1 = ((int) ((color >>> 60) & 0xFL)) * 17;
+            r2 = ((int) ((color >>> 56) & 0xFL)) * 17;
+            g1 = ((int) ((color >>> 52) & 0xFL)) * 17;
+            g2 = ((int) ((color >>> 48) & 0xFL)) * 17;
+            b1 = ((int) ((color >>> 44) & 0xFL)) * 17;
+            b2 = ((int) ((color >>> 40) & 0xFL)) * 17;
+        }
+
+        int lsb = (int) (color & 0xFFFFL);
+        int msb = (int) ((color >>> 16) & 0xFFFFL);
+        for (int lx = 0; lx < 4; lx++) {
+            int px = bx + lx;
+            if (px >= w) continue;
+            for (int ly = 0; ly < 4; ly++) {
+                int py = by + ly;
+                if (py >= h) continue;
+                int bitIdx = lx * 4 + ly; // ETC1 column-major pixel order
+                boolean secondSub = flip ? (ly >= 2) : (lx >= 2);
+                int modIdx = (((msb >>> bitIdx) & 1) << 1) | ((lsb >>> bitIdx) & 1);
+                int delta = ETC1_MODIFIERS[secondSub ? table2 : table1][modIdx];
+                int r = clamp255((secondSub ? r2 : r1) + delta);
+                int g = clamp255((secondSub ? g2 : g1) + delta);
+                int b = clamp255((secondSub ? b2 : b1) + delta);
+                int a = hasAlpha ? (((int) ((alpha >>> (bitIdx * 4)) & 0xFL)) * 17) : 255;
+                out[py * w + px] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+
+    private static int signExtend3(int v) {
+        return (v & 4) != 0 ? (v | ~7) : v;
+    }
+
     /** Fast sampled content hash of a PICA200 texture for GPU cache invalidation. */
     public long textureContentHash(int baseAddr, int w, int h, int fmt) {
         int pixels = Math.max(1, w * h);
-        int bpp = switch (fmt) {
-            case 0 -> 4;
-            case 1 -> 3;
-            case 2, 3, 4, 7 -> 2;
-            default -> 1;
+        int bytes = switch (fmt) {
+            case 0 -> pixels * 4;
+            case 1 -> pixels * 3;
+            case 2, 3, 4, 5, 6 -> pixels * 2;
+            case 7, 8, 9, 13 -> pixels;
+            case 10, 11, 12 -> Math.max(4, pixels >>> 1);
+            default -> pixels;
         };
-        int bytes = Math.min(512 * 1024, pixels * bpp);
+        bytes = Math.min(512 * 1024, bytes);
         int step = Math.max(4, bytes / 32);
         long hash = 0xcbf29ce484222325L ^ ((long) baseAddr << 16) ^ ((long) w << 4) ^ h ^ (fmt * 31L);
         for (int off = 0; off < bytes; off += step) {
-            hash ^= mem.read32(baseAddr + off);
+            hash ^= mem.read32Concurrent(baseAddr + off);
             hash *= 0x100000001b3L;
         }
         return hash;
@@ -813,71 +925,77 @@ public final class Pica200Gpu {
         return switch (fmt) {
             case 0 -> {
                 int off = baseAddr + pixelIdx * 4;
-                int a = mem.read8(off);
-                int b = mem.read8(off + 1);
-                int g = mem.read8(off + 2);
-                int r = mem.read8(off + 3);
+                int a = mem.read8Concurrent(off);
+                int b = mem.read8Concurrent(off + 1);
+                int g = mem.read8Concurrent(off + 2);
+                int r = mem.read8Concurrent(off + 3);
                 yield (a << 24) | (r << 16) | (g << 8) | b;
             }
             case 1 -> {
                 int off = baseAddr + pixelIdx * 3;
-                int b = mem.read8(off);
-                int g = mem.read8(off + 1);
-                int r = mem.read8(off + 2);
+                int b = mem.read8Concurrent(off);
+                int g = mem.read8Concurrent(off + 1);
+                int r = mem.read8Concurrent(off + 2);
                 yield 0xFF00_0000 | (r << 16) | (g << 8) | b;
             }
             case 2 -> {
-                int p = mem.read16(baseAddr + pixelIdx * 2);
+                int p = mem.read16Concurrent(baseAddr + pixelIdx * 2);
                 int r = ((p >>> 11) & 31) * 255 / 31;
                 int g = ((p >>> 6) & 31) * 255 / 31;
                 int b = ((p >>> 1) & 31) * 255 / 31;
                 int a = (p & 1) != 0 ? 0xFF : 0x00;
                 yield (a << 24) | (r << 16) | (g << 8) | b;
             }
-            case 3 -> {
-                int p = mem.read16(baseAddr + pixelIdx * 2);
+            case 3 -> { // RGB565
+                int p = mem.read16Concurrent(baseAddr + pixelIdx * 2);
+                int r = ((p >>> 11) & 31) * 255 / 31;
+                int g = ((p >>> 5) & 63) * 255 / 63;
+                int b = (p & 31) * 255 / 31;
+                yield 0xFF00_0000 | (r << 16) | (g << 8) | b;
+            }
+            case 4 -> { // RGBA4
+                int p = mem.read16Concurrent(baseAddr + pixelIdx * 2);
                 int r = ((p >>> 12) & 15) * 17;
                 int g = ((p >>> 8) & 15) * 17;
                 int b = ((p >>> 4) & 15) * 17;
                 int a = (p & 15) * 17;
                 yield (a << 24) | (r << 16) | (g << 8) | b;
             }
-            case 4 -> {
-                int p = mem.read16(baseAddr + pixelIdx * 2);
-                int r = ((p >>> 11) & 31) * 255 / 31;
-                int g = ((p >>> 5) & 63) * 255 / 63;
-                int b = (p & 31) * 255 / 31;
-                yield 0xFF00_0000 | (r << 16) | (g << 8) | b;
-            }
-            case 7 -> {
+            case 5 -> { // LA8
                 int off = baseAddr + pixelIdx * 2;
-                int a = mem.read8(off);
-                int lum = mem.read8(off + 1);
+                int a = mem.read8Concurrent(off);
+                int lum = mem.read8Concurrent(off + 1);
                 yield (a << 24) | (lum << 16) | (lum << 8) | lum;
             }
-            case 8 -> {
-                int lum = mem.read8(baseAddr + pixelIdx);
+            case 6 -> { // HILO8
+                int off = baseAddr + pixelIdx * 2;
+                int g = mem.read8Concurrent(off);
+                int r = mem.read8Concurrent(off + 1);
+                yield 0xFF00_0000 | (r << 16) | (g << 8);
+            }
+            case 7 -> { // L8
+                int lum = mem.read8Concurrent(baseAddr + pixelIdx);
                 yield 0xFF00_0000 | (lum << 16) | (lum << 8) | lum;
             }
-            case 9 -> {
-                int a = mem.read8(baseAddr + pixelIdx);
-                yield (a << 24) | 0x00FF_FFFF;
+            case 8 -> { // A8 (PICA200 sets RGB=0, A=a)
+                int a = mem.read8Concurrent(baseAddr + pixelIdx);
+                yield (a << 24);
             }
-            case 10 -> {
-                int v8 = mem.read8(baseAddr + pixelIdx);
+            case 9 -> { // LA4
+                int v8 = mem.read8Concurrent(baseAddr + pixelIdx);
                 int lum = ((v8 >>> 4) & 15) * 17;
                 int a = (v8 & 15) * 17;
                 yield (a << 24) | (lum << 16) | (lum << 8) | lum;
             }
-            case 11 -> {
-                int b8 = mem.read8(baseAddr + (pixelIdx >>> 1));
+            case 10 -> { // L4
+                int b8 = mem.read8Concurrent(baseAddr + (pixelIdx >>> 1));
                 int lum = (((pixelIdx & 1) == 0 ? (b8 & 15) : ((b8 >>> 4) & 15)) * 17);
                 yield 0xFF00_0000 | (lum << 16) | (lum << 8) | lum;
             }
-            case 12 -> {
-                int b8 = mem.read8(baseAddr + (pixelIdx >>> 1));
+            case 11 -> { // A4 (PICA200 sets RGB=0, A=a)
+                int b8 = mem.read8Concurrent(baseAddr + (pixelIdx >>> 1));
                 int a = (((pixelIdx & 1) == 0 ? (b8 & 15) : ((b8 >>> 4) & 15)) * 17);
-                yield (a << 24) | 0x00FF_FFFF;
+                yield (a << 24);
             }
             default -> 0xFFFF_FFFF;
         };
@@ -893,77 +1011,7 @@ public final class Pica200Gpu {
         int tileIdx = tileY * tilesPerRow + tileX;
         int pixelInTile = MORTON_LUT[((ty & 7) << 3) | (tx & 7)];
         int pixelIdx = (tileIdx << 6) + pixelInTile;
-        return switch (fmt) {
-            case 0 -> { // RGBA8 (ABGR in memory)
-                int off = baseAddr + pixelIdx * 4;
-                int a = mem.read8(off);
-                int b = mem.read8(off + 1);
-                int g = mem.read8(off + 2);
-                int r = mem.read8(off + 3);
-                yield (a << 24) | (r << 16) | (g << 8) | b;
-            }
-            case 1 -> { // RGB8 (BGR in memory)
-                int off = baseAddr + pixelIdx * 3;
-                int b = mem.read8(off);
-                int g = mem.read8(off + 1);
-                int r = mem.read8(off + 2);
-                yield 0xFF00_0000 | (r << 16) | (g << 8) | b;
-            }
-            case 2 -> { // RGB5A1
-                int p = mem.read16(baseAddr + pixelIdx * 2);
-                int r = ((p >>> 11) & 31) * 255 / 31;
-                int g = ((p >>> 6) & 31) * 255 / 31;
-                int b = ((p >>> 1) & 31) * 255 / 31;
-                int a = (p & 1) != 0 ? 0xFF : 0x00;
-                yield (a << 24) | (r << 16) | (g << 8) | b;
-            }
-            case 3 -> { // RGBA4
-                int p = mem.read16(baseAddr + pixelIdx * 2);
-                int r = ((p >>> 12) & 15) * 17;
-                int g = ((p >>> 8) & 15) * 17;
-                int b = ((p >>> 4) & 15) * 17;
-                int a = (p & 15) * 17;
-                yield (a << 24) | (r << 16) | (g << 8) | b;
-            }
-            case 4 -> { // RGB565
-                int p = mem.read16(baseAddr + pixelIdx * 2);
-                int r = ((p >>> 11) & 31) * 255 / 31;
-                int g = ((p >>> 5) & 63) * 255 / 63;
-                int b = (p & 31) * 255 / 31;
-                yield 0xFF00_0000 | (r << 16) | (g << 8) | b;
-            }
-            case 7 -> { // LA8 (byte0=A, byte1=L)
-                int off = baseAddr + pixelIdx * 2;
-                int a = mem.read8(off);
-                int lum = mem.read8(off + 1);
-                yield (a << 24) | (lum << 16) | (lum << 8) | lum;
-            }
-            case 8 -> { // L8
-                int lum = mem.read8(baseAddr + pixelIdx);
-                yield 0xFF00_0000 | (lum << 16) | (lum << 8) | lum;
-            }
-            case 9 -> { // A8
-                int a = mem.read8(baseAddr + pixelIdx);
-                yield (a << 24) | 0x00FF_FFFF;
-            }
-            case 10 -> { // LA4
-                int v8 = mem.read8(baseAddr + pixelIdx);
-                int lum = ((v8 >>> 4) & 15) * 17;
-                int a = (v8 & 15) * 17;
-                yield (a << 24) | (lum << 16) | (lum << 8) | lum;
-            }
-            case 11 -> { // L4
-                int b8 = mem.read8(baseAddr + (pixelIdx >>> 1));
-                int lum = (((pixelIdx & 1) == 0 ? (b8 & 15) : ((b8 >>> 4) & 15)) * 17);
-                yield 0xFF00_0000 | (lum << 16) | (lum << 8) | lum;
-            }
-            case 12 -> { // A4
-                int b8 = mem.read8(baseAddr + (pixelIdx >>> 1));
-                int a = (((pixelIdx & 1) == 0 ? (b8 & 15) : ((b8 >>> 4) & 15)) * 17);
-                yield (a << 24) | 0x00FF_FFFF;
-            }
-            default -> 0xFFFF_FFFF;
-        };
+        return decodeMortonTexel(baseAddr, fmt, pixelIdx);
     }
 
     // =========================================================================
@@ -1054,7 +1102,7 @@ public final class Pica200Gpu {
         return loc == 0 ? 0 : picaPhysToVirtual(loc << 3);
     }
 
-    private static int picaPhysToVirtual(int phys) {
+    public static int picaPhysToVirtual(int phys) {
         if ((phys & 0xF000_0000) == 0x2000_0000) return N3dsMemory.LINEAR_BASE + (phys - 0x2000_0000);
         if ((phys & 0xFF00_0000) == 0x1F00_0000 && (phys & 0x00FF_FFFF) < 0x0060_0000) {
             return 0x1800_0000 + (phys - 0x1F00_0000);

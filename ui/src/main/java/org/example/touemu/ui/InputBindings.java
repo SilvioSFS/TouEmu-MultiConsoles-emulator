@@ -46,7 +46,15 @@ record InputBindings(Map<ControlAction, Integer> keys, Map<ControlAction, PadCon
                 keys.put(X, KeyEvent.VK_D);
                 keys.put(Y, KeyEvent.VK_F);
                 if (console == ConsoleType.N3DS) {
-                    keys.put(Z, KeyEvent.VK_Q);
+                    keys.put(L, KeyEvent.VK_Q);
+                    keys.put(R, KeyEvent.VK_E);
+                    keys.put(X, KeyEvent.VK_C);
+                    keys.put(Y, KeyEvent.VK_V);
+                    keys.put(Z, KeyEvent.VK_SHIFT);
+                    keys.put(STICK_UP, KeyEvent.VK_W);
+                    keys.put(STICK_DOWN, KeyEvent.VK_S);
+                    keys.put(STICK_LEFT, KeyEvent.VK_A);
+                    keys.put(STICK_RIGHT, KeyEvent.VK_D);
                     keys.put(C_UP, KeyEvent.VK_T);
                     keys.put(C_DOWN, KeyEvent.VK_G);
                     keys.put(C_LEFT, KeyEvent.VK_F);

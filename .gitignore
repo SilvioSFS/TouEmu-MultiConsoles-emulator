@@ -13,6 +13,10 @@ aes_keys.txt
 boot9.bin
 boot11.bin
 seeddb.bin
+shared_font.bin
+dspfirm.cdc
+dsp_rom.bin
+dsp_coef.bin
 *.torrent
 *.gba
 *.gb
@@ -41,5 +45,9 @@ seeddb.bin
 *.srl
 *.sav
 *.state
+cenas-problematicas/
+*.touemu-scene
+*.jfr
+/Vulkan/
 
 android/dist/

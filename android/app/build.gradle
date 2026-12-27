@@ -41,7 +41,7 @@ android {
         externalNativeBuild {
             cmake {
                 abiFilters.addAll(androidAbis)
-                targets 'touemu_mgba', 'touemu_nes'
+                targets 'touemu_mgba', 'touemu_nes', 'touemu_vk'
                 if (providers.gradleProperty('mgbaArchive').isPresent()) {
                     arguments "-DMGBA_ARCHIVE=${providers.gradleProperty('mgbaArchive').get()}"
                 }

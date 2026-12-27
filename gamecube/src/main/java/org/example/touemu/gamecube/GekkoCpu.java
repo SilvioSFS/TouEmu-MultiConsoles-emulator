@@ -201,6 +201,8 @@ public final class GekkoCpu {
         return mem.codePages().isValid(startPage, endPage, startVer, endVer, globalVer);
     }
 
+    public org.example.touemu.core.JitStats.Snapshot jitStats() { return jit.statsSnapshot(); }
+
     public int runSlice(int maxInstructions) {
         if (halted) return 0;
         if (!blockCacheEnabled) {
@@ -212,24 +214,74 @@ public final class GekkoCpu {
             return n;
         }
         int n = 0;
+        GekkoJit.CachedBlock prevBlock = null;
+        int repeatedIdlePc = 0;
+        int repeatedIdleCount = 0;
+        int prevStateHash = 0;
         while (n < maxInstructions && !halted) {
             boolean ee = (msr & MSR_EE) != 0;
             if (ee && mem.hasPendingExternalInterrupt()) {
+                prevBlock = null;
+                repeatedIdleCount = 0;
                 step();
                 n++;
                 continue;
             }
-            GekkoJit.CachedBlock block = jit.lookupOrDecode(pc);
+            int curPc = pc;
+            // Fast-forward unconditional self-branch `b .` (0x48000000) or verified zero-store polling loop
+            if (curPc == repeatedIdlePc && repeatedIdleCount >= 4) {
+                int remaining = maxInstructions - n;
+                boolean hasDecHandler = ee && mem.read32(0x8000_0900) != 0;
+                int skip = hasDecHandler ? Math.min(remaining, Math.max(0, dec)) : remaining;
+                if (skip > 1) {
+                    accountBlockCycles(skip);
+                    jit.stats().recordIdleSkip(skip);
+                    n += skip;
+                    repeatedIdleCount = 0;
+                    continue;
+                }
+            }
+            GekkoJit.CachedBlock block = jit.lookupLinkedOrDecode(prevBlock, curPc);
             int remaining = maxInstructions - n;
             if (block != null && block.length <= remaining
                     && (!ee || dec >= block.length || mem.read32(0x8000_0900) == 0)) {
-                n += jit.executeBlock(block, this, gpr);
+                int ran = jit.executeBlock(block, this, gpr);
+                n += ran;
+                prevBlock = block;
+                if (block.idleCandidate && pc == curPc) {
+                    int h = quickRegHash();
+                    if (curPc == repeatedIdlePc && h == prevStateHash) {
+                        repeatedIdleCount++;
+                    } else {
+                        repeatedIdlePc = curPc;
+                        prevStateHash = h;
+                        repeatedIdleCount = 1;
+                    }
+                } else {
+                    repeatedIdleCount = 0;
+                }
             } else {
+                prevBlock = null;
+                int insn = mem.read32(curPc);
                 step();
                 n++;
+                if (insn == 0x4800_0000 && pc == curPc) {
+                    if (curPc == repeatedIdlePc) repeatedIdleCount++;
+                    else { repeatedIdlePc = curPc; repeatedIdleCount = 1; }
+                } else {
+                    repeatedIdleCount = 0;
+                }
             }
         }
         return n;
+    }
+
+    private int quickRegHash() {
+        int h = cr;
+        for (int i = 0; i < 32; i++) {
+            h = h * 31 + gpr[i];
+        }
+        return h;
     }
 
     public int step() {

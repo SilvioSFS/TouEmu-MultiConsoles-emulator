@@ -91,14 +91,15 @@ final class Marco6GoalsTest {
     void gameCubeSiPollSetsRdstIntClearsNoRepAndReportsStartButton() {
         GameCubeMemory mem = new GameCubeMemory(new GameCubeDsp(), null, new GameCubeMemoryCard());
         mem.controller(1).setPressed(Input.Button.START, true);
-        // Enable polling on channel 0 + RDSTINT mask
-        mem.write32(0xCC00_6434, 0x0400_0000); // RDSTINTMSK
+        // Enable polling on channel 0 + RDSTINTMSK (bit 27 per YAGCD §5.7.6)
+        mem.write32(0xCC00_6434, 0x0800_0000); // RDSTINTMSK (bit 27)
         mem.write32(0xCC00_6430, 0x00F7_0280); // SI_POLL with EN0
         int sr = mem.read32(0xCC00_6438);
         int com = mem.read32(0xCC00_6434);
-        assertNotEquals(0, sr & 0x8000_0000, "RDST0 must be set after polling connected controller 1");
+        assertNotEquals(0, sr & 0x2000_0000, "RDST0 (bit 29) must be set after polling connected controller 1");
         assertEquals(0, sr & 0x0800_0000, "NOREP0 must be clear for connected controller 1");
-        assertNotEquals(0, com & 0x0800_0000, "RDSTINT must be asserted when polling completes");
+        assertNotEquals(0, com & 0x1000_0000, "RDSTINT (bit 28) must be asserted when polling completes");
+        assertNotEquals(0, mem.piIntsr() & GameCubeMemory.PI_IRQ_SI, "PI_IRQ_SI must be raised when RDSTINT & RDSTINTMSK");
         int inH0 = mem.read32(0xCC00_6404);
         assertEquals(0x1000, (inH0 >>> 16) & 0x1F7F, "START bit must be reported in SI_C0INBUFH");
     }

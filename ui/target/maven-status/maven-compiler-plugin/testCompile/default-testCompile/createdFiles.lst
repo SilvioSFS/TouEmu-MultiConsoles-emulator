@@ -1,13 +1,19 @@
+org/example/touemu/ui/Marco3CutsceneTest$1.class
+org/example/touemu/ui/Marco1SceneProfilerTest.class
 org/example/touemu/ui/Marco6GoalsTest$3.class
 org/example/touemu/nds/DsHardwareTest.class
 org/example/touemu/ui/SdlGamepadTest.class
 org/example/touemu/ui/AudioTestCartridges.class
+org/example/touemu/ui/Marco2StutterTest.class
 org/example/touemu/ui/Marco6GoalsTest$1.class
 org/example/touemu/ui/ConsoleAudioTest.class
 org/example/touemu/ui/NextGenRealEmulationTest.class
 org/example/touemu/ui/DsBootTest.class
+org/example/touemu/ui/Marco4WorldRenderTest.class
 org/example/touemu/ui/Marco6GoalsTest.class
 org/example/touemu/ui/PcmAudioTest.class
+org/example/touemu/ui/Marco5CpuThreadsTest.class
+org/example/touemu/ui/Marco6FinalProfileTest.class
 org/example/touemu/ui/Marco5AudioTest.class
 org/example/touemu/ui/ConsoleAudioTest$Measurement.class
 org/example/touemu/ui/BenchmarkAndAccuracyTest.class
@@ -18,6 +24,7 @@ org/example/touemu/ui/NextGenVideoTest.class
 org/example/touemu/n64/N64SessionTest.class
 org/example/touemu/ui/ExperimentalCpuTest.class
 org/example/touemu/n64/N64GraphicsTest.class
+org/example/touemu/ui/Marco3CutsceneTest.class
 org/example/touemu/n64/RspInstructionCacheTest.class
 org/example/touemu/ui/NetplayTest$Room.class
 org/example/touemu/ui/LocalMultiplayerTest.class
@@ -29,7 +36,9 @@ org/example/touemu/ui/ControlSettingsTest.class
 org/example/touemu/ui/GraphicsQualityTest.class
 org/example/touemu/ui/DesktopFeaturesTest.class
 org/example/touemu/ui/NextGenParityTest.class
+org/example/touemu/ui/Gc3dsCompatibilityTest.class
 org/example/touemu/ui/ExperimentalConsoleTest.class
+org/example/touemu/ui/Marco2StutterTest$1.class
 org/example/touemu/ui/NextGenInputSaveTest.class
 org/example/touemu/ui/Marco2ArchitectureTest.class
 org/example/touemu/ui/NextGenAudioTest.class

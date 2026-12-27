@@ -65,6 +65,23 @@ public final class Pica200VertexShader {
         return codeLoaded;
     }
 
+    public int[] code() { return code; }
+    public int[] opDescs() { return opDescs; }
+    public float[][] floatUniforms() { return c; }
+    public int entryPoint() { return entryPoint; }
+
+    /** Fast 64-bit hash of the uploaded PICA200 shader microcode, opDescs, and entry point. */
+    public long programHash() {
+        long h = org.example.touemu.core.FastHash.mix64(entryPoint);
+        for (int i = 0; i < 128; i++) {
+            h = org.example.touemu.core.FastHash.mix64(h ^ code[(entryPoint + i) & (MAX_CODE - 1)]);
+        }
+        for (int i = 0; i < 64; i++) {
+            h = org.example.touemu.core.FastHash.mix64(h ^ opDescs[i]);
+        }
+        return h;
+    }
+
     /** Handles writes to PICA200 VSH registers {@code 0x2B0..0x2DF}. */
     public void writeRegister(int regId, int value) {
         if (regId == 0x2B0) {

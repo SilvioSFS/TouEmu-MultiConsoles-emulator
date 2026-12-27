@@ -16,6 +16,7 @@ import java.util.Map;
 public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     private static final int RESULT_SUCCESS = 0;
     private static final int RESULT_NOT_FOUND = 0xC880_4478;
+    private static final int RESULT_NOT_FORMATTED = 0xC8A0_4554;
 
     private enum HandleKind { PORT_SRV, SERVICE, EVENT, MUTEX, SEMAPHORE, SHARED_MEM, FILE, ARCHIVE, THREAD }
 
@@ -43,6 +44,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     private Pica200Gpu gpu;
     private N3dsDspAudio dspAudio;
     private N3dsInput n3dsInput;
+    private N3dsMvdVideoHle mvdVideo;
     private final Map<Integer, KernelHandle> handles = new HashMap<>();
     private final List<Arm11Cpu> workerThreads = new ArrayList<>();
     private final List<String> debugLog = new ArrayList<>();
@@ -63,9 +65,19 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     private int bottomFbFormat = 1;
     private boolean gspFramebufferActive;
     private int hidSharedHandle;
+    private final int[] hidEventHandles = new int[5];
     private int gspEventHandle;
     private int gspSharedHandle;
     private int sharedFontHandle;
+    private boolean saveFormatted;
+    private int saveFormatTotalSize = 0x0010_0000;
+    private int saveFormatDirs = 1;
+    private int saveFormatFiles = 1;
+    private int saveFormatDuplicate = 1;
+    private boolean extDataCreated;
+    private int extDataTotalSize = 0x0040_0000;
+    private int extDataDirs = 100;
+    private int extDataFiles = 100;
     private final List<Integer> dspEventHandles = new ArrayList<>();
     private static final int SHARED_FONT_ADDR = 0x1880_0000;
 
@@ -88,6 +100,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         this.n3dsInput = n3dsInput;
     }
 
+    public void attachMvdVideo(N3dsMvdVideoHle mvdVideo) {
+        this.mvdVideo = mvdVideo;
+    }
+
     public void reset() {
         handles.clear();
         workerThreads.clear();
@@ -108,10 +124,18 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         topFbFormat = 1;
         bottomFbFormat = 1;
         gspFramebufferActive = false;
+        saveFormatted = false;
+        extDataCreated = false;
 
         KernelHandle hidMem = createHandle(HandleKind.SHARED_MEM, "hid:shared");
         hidMem.intValue = N3dsMemory.HID_SHARED_MEM;
         hidSharedHandle = hidMem.id;
+        String[] hidEventNames = { "hid:pad0", "hid:pad1", "hid:accel", "hid:gyro", "hid:debug" };
+        for (int i = 0; i < hidEventHandles.length; i++) {
+            KernelHandle hev = createHandle(HandleKind.EVENT, hidEventNames[i]);
+            hev.signaled = true;
+            hidEventHandles[i] = hev.id;
+        }
 
         KernelHandle gspMem = createHandle(HandleKind.SHARED_MEM, "gsp:shared");
         gspMem.intValue = N3dsMemory.GSP_SHARED_MEM;
@@ -125,6 +149,22 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         fontMem.intValue = SHARED_FONT_ADDR;
         sharedFontHandle = fontMem.id;
         initMinimalSharedFont(SHARED_FONT_ADDR);
+    }
+
+    /** Loads user-supplied 3DS shared_font.bin into SHARED_FONT_ADDR when available. */
+    public void loadSharedFont(byte[] fontBytes) {
+        if (fontBytes == null || fontBytes.length < 0x100) return;
+        int len = Math.min(fontBytes.length, 4 * 1024 * 1024);
+        mem.mapRange(SHARED_FONT_ADDR, (len + 0xFFF) & ~0xFFF);
+        // Check if file already has the 0x80 shared-font header or starts with raw CFNT
+        if (fontBytes[0] == 'C' && fontBytes[1] == 'F' && fontBytes[2] == 'N' && fontBytes[3] == 'T') {
+            mem.write32(SHARED_FONT_ADDR + 0x00, 0x0000_0002);
+            mem.write32(SHARED_FONT_ADDR + 0x04, 0x0000_0001);
+            mem.write32(SHARED_FONT_ADDR + 0x08, len);
+            mem.writeBytes(SHARED_FONT_ADDR + 0x80, fontBytes, 0, len);
+        } else {
+            mem.writeBytes(SHARED_FONT_ADDR, fontBytes, 0, len);
+        }
     }
 
     /** Populates a minimal valid 3DS shared font header (CFNT) for APT:GetSharedFont. */
@@ -214,6 +254,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     public void signalVBlank(org.example.touemu.core.Input digitalInput) {
         if (n3dsInput != null && digitalInput != null) {
             n3dsInput.writeToHidSharedMem(mem, systemTick, digitalInput);
+            for (int hidEv : hidEventHandles) {
+                KernelHandle ev = handles.get(hidEv);
+                if (ev != null) ev.signaled = true;
+            }
         }
         latchGspFramebuffers();
         pushGspInterrupt(2); // PDC0 (Top LCD VBlank)
@@ -542,7 +586,11 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         if (target.kind == HandleKind.PORT_SRV) {
             handleSrvIpc(cmdBuf, cmdId);
         } else if (target.kind == HandleKind.FILE) {
-            handleFsFileIpc(target, cmdBuf, cmdId);
+            if ("fs:dir".equals(target.name)) {
+                handleFsDirIpc(target, cmdBuf, cmdId);
+            } else {
+                handleFsFileIpc(target, cmdBuf, cmdId);
+            }
         } else {
             switch (target.name.toLowerCase(Locale.ROOT)) {
                 case "gsp::gpu" -> handleGspIpc(cmdBuf, cmdId);
@@ -552,6 +600,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 case "dsp::dsp" -> handleDspIpc(cmdBuf, cmdId);
                 case "cfg:u", "cfg:s", "cfg:i" -> handleCfgIpc(cmdBuf, cmdId);
                 case "ldr:ro" -> handleLdrRoIpc(cmdBuf, cmdId);
+                case "mvd:std" -> handleMvdIpc(cmdBuf, cmdId);
                 default -> {
                     mem.write32(cmdBuf, (cmdId << 16) | 0x40);
                     mem.write32(cmdBuf + 4, RESULT_SUCCESS);
@@ -644,6 +693,76 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         }
     }
 
+    private void handleMvdIpc(int cmdBuf, int cmdId) {
+        if (mvdVideo == null) {
+            mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+            mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            return;
+        }
+        switch (cmdId) {
+            case 0x0001 -> { // Initialize(mode, inputType, outputType, workBufSize, workBufAddr)
+                int mode = mem.read32(cmdBuf + 4);
+                int workSize = mem.read32(cmdBuf + 16);
+                int workAddr = mem.read32(cmdBuf + 20);
+                mvdVideo.initialize(mode, workAddr, workSize);
+                mem.write32(cmdBuf, 0x0001_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0002 -> { // Shutdown
+                mvdVideo.shutdown();
+                mem.write32(cmdBuf, 0x0002_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0003 -> { // CalculateWorkBufSize
+                int w = mem.read32(cmdBuf + 4);
+                int h = mem.read32(cmdBuf + 8);
+                mem.write32(cmdBuf, 0x0003_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, mvdVideo.calculateWorkBufSize(w, h));
+            }
+            case 0x0004 -> { // CalculateImageSize
+                int w = mem.read32(cmdBuf + 4);
+                int h = mem.read32(cmdBuf + 8);
+                int fmt = mem.read32(cmdBuf + 12);
+                mem.write32(cmdBuf, 0x0004_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, mvdVideo.calculateImageSize(w, h, fmt));
+            }
+            case 0x0008 -> { // ProcessNALUnit(vaddr, size, flag, ...)
+                int vaddr = mem.read32(cmdBuf + 4);
+                int size = mem.read32(cmdBuf + 8);
+                int status = mvdVideo.processNalUnit(mem, vaddr, size, systemTick * 3L);
+                mem.write32(cmdBuf, 0x0008_0080);
+                mem.write32(cmdBuf + 4, status);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0009, 0x001D -> { // ControlFrameRendering / RenderVideoFrame
+                int dstAddr = mem.read32(cmdBuf + 4);
+                mvdVideo.renderVideoFrameToMemory(mem, dstAddr, systemTick * 3L);
+                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x000A -> { // GetStatus
+                mem.write32(cmdBuf, 0x000A_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, mvdVideo.status());
+            }
+            case 0x000B, 0x001E -> { // OverrideOutputBuffers / SetConfig
+                int w = mem.read32(cmdBuf + 4);
+                int h = mem.read32(cmdBuf + 8);
+                int outAddr = mem.read32(cmdBuf + 12);
+                int outFmt = mem.read32(cmdBuf + 16);
+                mvdVideo.setConfig(w, h, outAddr, outFmt);
+                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            default -> {
+                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+        }
+    }
+
     private void handleHidIpc(int cmdBuf, int cmdId) {
         switch (cmdId) {
             case 0x000A -> { // GetIPCHandles
@@ -652,7 +771,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf + 8, 0x1400_0000);
                 mem.write32(cmdBuf + 12, hidSharedHandle);
                 for (int i = 0; i < 5; i++) {
-                    mem.write32(cmdBuf + 16 + i * 4, gspEventHandle);
+                    mem.write32(cmdBuf + 16 + i * 4, hidEventHandles[i]);
                 }
             }
             case 0x0011 -> { // EnableAccelerometer
@@ -759,31 +878,168 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 int archiveId = arch != null ? arch.intValue : N3dsFileSystem.ARCHIVE_SAVEDATA;
                 int pathType = mem.read32(cmdBuf + 16);
                 int pathSize = mem.read32(cmdBuf + 20);
+                int openFlags = mem.read32(cmdBuf + 24);
                 int pathPtr = mem.read32(cmdBuf + 36);
-                openFsFileResponse(cmdBuf, cmdId, archiveId, pathType, pathPtr, pathSize);
+                openFsFileResponse(cmdBuf, cmdId, archiveId, pathType, pathPtr, pathSize, openFlags);
             }
             case 0x0803 -> { // OpenFileDirectly(transaction, archiveId, archPathType, archPathSize, filePathType, filePathSize, openFlags, attrs, ..., filePathPtr)
                 int archiveId = mem.read32(cmdBuf + 8);
                 int filePathType = mem.read32(cmdBuf + 20);
                 int filePathSize = mem.read32(cmdBuf + 24);
+                int openFlags = mem.read32(cmdBuf + 28);
                 int filePathPtr = mem.read32(cmdBuf + 48);
-                openFsFileResponse(cmdBuf, cmdId, archiveId, filePathType, filePathPtr, filePathSize);
+                openFsFileResponse(cmdBuf, cmdId, archiveId, filePathType, filePathPtr, filePathSize, openFlags);
+            }
+            case 0x0808 -> { // CreateFile(transaction, archLo, archHi, pathType, pathSize, attrs, fileSizeLo, fileSizeHi, ..., pathPtr)
+                int archHandleId = mem.read32(cmdBuf + 8);
+                KernelHandle arch = handles.get(archHandleId);
+                int archiveId = arch != null ? arch.intValue : N3dsFileSystem.ARCHIVE_SAVEDATA;
+                int pathType = mem.read32(cmdBuf + 16);
+                int pathSize = mem.read32(cmdBuf + 20);
+                int fileSize = Math.max(0, Math.min(4 * 1024 * 1024, mem.read32(cmdBuf + 28)));
+                int pathPtr = mem.read32(cmdBuf + 40);
+                String path = readFsPath(pathType, pathPtr, pathSize);
+                if (fs.readFile(archiveId, path) == null) {
+                    fs.writeFile(archiveId, path, 0, new byte[fileSize]);
+                }
+                mem.write32(cmdBuf, 0x0808_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x080B -> { // OpenDirectory(archiveHandleLo, archiveHandleHi, pathType, pathSize, ..., pathPtr)
+                int archHandleId = mem.read32(cmdBuf + 4);
+                KernelHandle arch = handles.get(archHandleId);
+                KernelHandle dir = createHandle(HandleKind.FILE, "fs:dir");
+                dir.intValue = arch != null ? arch.intValue : N3dsFileSystem.ARCHIVE_SAVEDATA;
+                mem.write32(cmdBuf, 0x080B_0042);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x10);
+                mem.write32(cmdBuf + 12, dir.id);
             }
             case 0x080C -> { // OpenArchive(archiveId, pathType, pathSize, ..., pathPtr)
                 int archiveId = mem.read32(cmdBuf + 4);
-                KernelHandle a = createHandle(HandleKind.ARCHIVE, "fs:archive");
-                a.intValue = archiveId;
-                mem.write32(cmdBuf, 0x080C_00C0);
-                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
-                mem.write32(cmdBuf + 8, a.id);
-                mem.write32(cmdBuf + 12, 0);
+                if (archiveId == 0x0000_0006 && !extDataCreated) {
+                    mem.write32(cmdBuf, 0x080C_00C0);
+                    mem.write32(cmdBuf + 4, RESULT_NOT_FOUND);
+                    mem.write32(cmdBuf + 8, 0);
+                    mem.write32(cmdBuf + 12, 0);
+                } else {
+                    KernelHandle a = createHandle(HandleKind.ARCHIVE, "fs:archive");
+                    a.intValue = archiveId;
+                    mem.write32(cmdBuf, 0x080C_00C0);
+                    mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                    mem.write32(cmdBuf + 8, a.id);
+                    mem.write32(cmdBuf + 12, 0);
+                }
             }
             case 0x080E -> { // CloseArchive
                 handles.remove(mem.read32(cmdBuf + 4));
                 mem.write32(cmdBuf, 0x080E_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
-            case 0x0801, 0x0861, 0x0862 -> { // Initialize / InitializeWithSdkVersion / SetPriority
+            case 0x081C, 0x081D -> { // IsSdmcDetected / IsSdmcWritable
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 1);
+            }
+            case 0x0830 -> { // CreateExtSaveDataLegacy
+                extDataCreated = true;
+                mem.write32(cmdBuf, 0x0830_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0835, 0x0852 -> { // DeleteExtSaveDataLegacy / DeleteExtSaveData
+                extDataCreated = false;
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0851 -> { // CreateExtSaveData(info[4], dirs, files, sizeLimitLo, sizeLimitHi, smdhSize, ...)
+                int dirs = mem.read32(cmdBuf + 20);
+                int files = mem.read32(cmdBuf + 24);
+                int sizeLo = mem.read32(cmdBuf + 28);
+                if (dirs > 0) extDataDirs = dirs;
+                if (files > 0) extDataFiles = files;
+                if (sizeLo > 0) extDataTotalSize = sizeLo;
+                extDataCreated = true;
+                mem.write32(cmdBuf, 0x0851_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0845 -> { // GetFormatInfo(archiveId, pathType, pathSize, ...)
+                int archiveId = mem.read32(cmdBuf + 4);
+                mem.write32(cmdBuf, 0x0845_0140);
+                if (archiveId == N3dsFileSystem.ARCHIVE_SAVEDATA) {
+                    if (saveFormatted || fs.saveFileCount() > 0) {
+                        mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                        mem.write32(cmdBuf + 8, saveFormatTotalSize);
+                        mem.write32(cmdBuf + 12, saveFormatDirs);
+                        mem.write32(cmdBuf + 16, saveFormatFiles);
+                        mem.write32(cmdBuf + 20, saveFormatDuplicate);
+                    } else {
+                        mem.write32(cmdBuf + 4, RESULT_NOT_FORMATTED);
+                        mem.write32(cmdBuf + 8, 0);
+                        mem.write32(cmdBuf + 12, 0);
+                        mem.write32(cmdBuf + 16, 0);
+                        mem.write32(cmdBuf + 20, 0);
+                    }
+                } else if (archiveId == 0x0000_0006) {
+                    if (extDataCreated) {
+                        mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                        mem.write32(cmdBuf + 8, extDataTotalSize);
+                        mem.write32(cmdBuf + 12, extDataDirs);
+                        mem.write32(cmdBuf + 16, extDataFiles);
+                        mem.write32(cmdBuf + 20, 0);
+                    } else {
+                        mem.write32(cmdBuf + 4, RESULT_NOT_FOUND);
+                        mem.write32(cmdBuf + 8, 0);
+                        mem.write32(cmdBuf + 12, 0);
+                        mem.write32(cmdBuf + 16, 0);
+                        mem.write32(cmdBuf + 20, 0);
+                    }
+                } else if (archiveId == N3dsFileSystem.ARCHIVE_SDMC) {
+                    mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                    mem.write32(cmdBuf + 8, saveFormatTotalSize);
+                    mem.write32(cmdBuf + 12, saveFormatDirs);
+                    mem.write32(cmdBuf + 16, saveFormatFiles);
+                    mem.write32(cmdBuf + 20, saveFormatDuplicate);
+                } else {
+                    mem.write32(cmdBuf + 4, RESULT_NOT_FOUND);
+                    mem.write32(cmdBuf + 8, 0);
+                    mem.write32(cmdBuf + 12, 0);
+                    mem.write32(cmdBuf + 16, 0);
+                    mem.write32(cmdBuf + 20, 0);
+                }
+            }
+            case 0x080F -> { // FormatThisUserSaveData(totalSize, blockSize, numDirs, numFiles, ..., duplicateData)
+                int totalSize = mem.read32(cmdBuf + 4);
+                int dirs = mem.read32(cmdBuf + 12);
+                int files = mem.read32(cmdBuf + 16);
+                int dup = mem.read32(cmdBuf + 28) & 1;
+                if (totalSize > 0) saveFormatTotalSize = totalSize;
+                if (dirs > 0) saveFormatDirs = dirs;
+                if (files > 0) saveFormatFiles = files;
+                saveFormatDuplicate = dup;
+                saveFormatted = true;
+                mem.write32(cmdBuf, 0x080F_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x084C -> { // FormatSaveData(archiveId, pathType, pathSize, blocks, dirs, files, ..., dup)
+                int dirs = mem.read32(cmdBuf + 20);
+                int files = mem.read32(cmdBuf + 24);
+                int dup = mem.read32(cmdBuf + 36) & 1;
+                if (dirs > 0) saveFormatDirs = dirs;
+                if (files > 0) saveFormatFiles = files;
+                saveFormatDuplicate = dup;
+                saveFormatted = true;
+                mem.write32(cmdBuf, 0x084C_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0849 -> { // GetArchiveResource(mediaType)
+                mem.write32(cmdBuf, 0x0849_0140);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x200);   // sectorSize
+                mem.write32(cmdBuf + 12, 0x1000); // clusterSize
+                mem.write32(cmdBuf + 16, 0x400);  // totalClusters
+                mem.write32(cmdBuf + 20, 0x200);  // freeClusters
+            }
+            case 0x0801, 0x0861, 0x0862 -> { // Initialize / SetPriority
                 mem.write32(cmdBuf, (cmdId << 16) | 0x40);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
@@ -794,7 +1050,8 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         }
     }
 
-    private void openFsFileResponse(int cmdBuf, int cmdId, int archiveId, int pathType, int pathPtr, int pathSize) {
+    private void openFsFileResponse(int cmdBuf, int cmdId, int archiveId, int pathType, int pathPtr, int pathSize,
+                                    int openFlags) {
         // Per 3dbrew FS:RomFS, retail titles open the raw Level 3 RomFS stream with EMPTY (1) or BINARY (2) pathType.
         boolean rawRomFsOpen = pathType == 1 || pathType == 2 || pathSize <= 1 || pathPtr == 0;
         if (archiveId == N3dsFileSystem.ARCHIVE_ROMFS && rawRomFsOpen && fs.romFsTotalSize() > 0) {
@@ -808,21 +1065,45 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
             mem.write32(cmdBuf + 12, f.id);
             return;
         }
-        String path = rawRomFsOpen ? "/" : readFsPath(pathPtr, pathSize);
+        String path = rawRomFsOpen ? "/" : readFsPath(pathType, pathPtr, pathSize);
         byte[] data = fs.readFile(archiveId, path);
-        if (data == null && archiveId == N3dsFileSystem.ARCHIVE_ROMFS) {
+        boolean openCreate = (openFlags & 4) != 0;
+        if (data == null && (archiveId == N3dsFileSystem.ARCHIVE_ROMFS || !openCreate)) {
             mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
             mem.write32(cmdBuf + 4, RESULT_NOT_FOUND);
             return;
         }
+        if (data == null) {
+            data = new byte[0];
+            fs.writeFile(archiveId, path, 0, data);
+        }
         KernelHandle f = createHandle(HandleKind.FILE, "fs:file");
         f.intValue = archiveId;
         f.filePath = path;
-        f.fileData = data == null ? new byte[0] : data;
+        f.fileData = data;
         mem.write32(cmdBuf, (cmdId << 16) | 0x0042);
         mem.write32(cmdBuf + 4, RESULT_SUCCESS);
         mem.write32(cmdBuf + 8, 0x10);
         mem.write32(cmdBuf + 12, f.id);
+    }
+
+    private void handleFsDirIpc(KernelHandle dir, int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0801 -> { // Read(entryCount, ...) -> 0 entries read
+                mem.write32(cmdBuf, 0x0801_0082);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0802 -> { // Close
+                handles.remove(dir.id);
+                mem.write32(cmdBuf, 0x0802_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            default -> {
+                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+        }
     }
 
     private void handleFsFileIpc(KernelHandle file, int cmdBuf, int cmdId) {
@@ -1101,11 +1382,16 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         return new String(buf, 0, len, StandardCharsets.US_ASCII);
     }
 
-    private String readFsPath(int ptr, int size) {
+    private String readFsPath(int pathType, int ptr, int size) {
         if (ptr == 0 || size <= 0) return "/";
-        int clamped = Math.min(256, size);
+        int clamped = Math.min(512, size);
         byte[] buf = new byte[clamped];
         mem.readBytes(ptr, buf, 0, clamped);
+        if (pathType == 4) { // UTF-16LE
+            int end = clamped & ~1;
+            while (end >= 2 && buf[end - 2] == 0 && buf[end - 1] == 0) end -= 2;
+            return new String(buf, 0, end, StandardCharsets.UTF_16LE);
+        }
         int end = clamped;
         while (end > 0 && buf[end - 1] == 0) end--;
         return new String(buf, 0, end, StandardCharsets.UTF_8);

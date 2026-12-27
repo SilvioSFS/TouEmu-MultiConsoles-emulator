@@ -1,6 +1,326 @@
 # Estado do projeto
 
-Atualizado em 22 de dezembro de 2026.
+Atualizado em 27 de dezembro de 2026.
+
+## Parte 1 (Pós-Marco 6) — Compatibilidade GameCube (*Luigi's Mansion* pós-`START`) e Nintendo 3DS (*Pokémon X* OpenGL completo, SaveData/ExtData e menu de idioma) (verificado)
+
+Superamos as duas maiores barreiras de compatibilidade em **GameCube** e **Nintendo 3DS** com implementações limpas baseadas em especificações públicas (ARMv6 ARM, 3dbrew e YAGCD), mantendo o alto desempenho na RX 580:
+
+- **Nintendo 3DS (*Pokémon X*) — de tela distorcida/travada para renderização OpenGL completa e menu de idioma jogável ([Arm11Cpu.java](../3ds/src/main/java/org/example/touemu/n3ds/Arm11Cpu.java), [N3dsMemory.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsMemory.java), [Pica200Gpu.java](../3ds/src/main/java/org/example/touemu/n3ds/Pica200Gpu.java), [PicaShaderGen.java](../3ds/src/main/java/org/example/touemu/n3ds/PicaShaderGen.java), [N3dsGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N3dsGlBackend.java), [GlTextureCache.java](../ui/src/main/java/org/example/touemu/ui/gl/GlTextureCache.java), [N3dsKernelHle.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsKernelHle.java)):**
+  - **Causa raiz #1 (ARM11 VFPv2):** as operações unárias (`VMOV.F32`, `VABS.F32`, `VNEG.F32`, `VSQRT.F32`) e `VCVT` (`opc2=8,12,13`) testavam `sBit` (bit 6, sempre `1`) em vez de **`nBit` (bit 7)** — fazendo cada `VMOV` virar `VABS` e cada `VNEG` virar `VSQRT` (explodindo vértices para `±5200`). Também corrigido `VMOV` de dois registradores ARM (`0xEC4`/`0xEC5`, `!p && !u && dBit && !w`) e adicionado suporte a VFPv2 Short Vectors (`FPSCR.LEN`/`STRIDE`).
+  - **Causa raiz #2 (PICA200 OpenGL — blending, formatos de textura e orientação):** corrigido `N3dsGlBackend` para ler `GPUREG_COLOR_OPERATION (0x100)` bit 8 e `GPUREG_BLEND_FUNC (0x101)` (antes lia `0x101`/`0x102`, pintando caixas de diálogo de preto e desligando o blending das fontes), corrigida a tabela `GPU_TEXCOLOR` (`3=RGB565`, `4=RGBA4`, `5=LA8`, `6=HILO8`, `7=L8`, `8=A8`, `9=LA4`, `10=L4`, `11=A4` com `RGB=0`), corrigidos os shifts de operandos alfa do TEV (`>> 15`/`>> 18`) + `uAlphaTest` (`0x104`), wrap modes (`0x083`), orientação vertical/horizontal da tela superior/inferior e leitura de endereço de textura a partir do pacote assíncrono.
+  - **Causa raiz #3 (corrida de dados Dual-Core em `N3dsMemory`):** adicionados `read8Concurrent`/`read16Concurrent`/`read32Concurrent` sem mutar `lastPageKey`/`lastPageData`, eliminando a corrupção intermitente de páginas da CPU ARM11 quando a thread OpenGL decodificava texturas, e garantida a cópia em RAM em `GSP:RequestDma` (`0x00`) e `SetTextureCopy` (`0x04`).
+  - **Causa raiz #4 (`fs:USER` SaveData + ExtData + OpenDirectory):** implementados `0x0845 GetFormatInfo` (retornando `0xC8A0_4554` `ERR_NOT_FORMATTED` antes da formatação e os parâmetros formatados depois), `0x080F`/`0x084C FormatSaveData`, `0x0808 CreateFile`, caminhos UTF-16LE, `ARCHIVE_EXTDATA (0x0000_0006)` (`0x080C` → `NOT_FOUND` até `0x0851 CreateExtSaveData`), `0x080B OpenDirectory` + `FSDir:Read/Close`, e `0x081C`/`0x081D IsSdmcDetected/Writable`.
+  - **Resultado visual verificado em *Pokémon X* (OpenGL 3.3+ na RX 580):** sai de tela distorcida/preta para **`96.000 px` (400×240 completo)** na tela superior + **`76.800 px` (320×240 completo)** na tela inferior: formata SaveData (`/main`, 415 KiB) e ExtData sem erros, exibe o papel de parede 3D animado em mosaico pastel, o Pikachu no topo, a caixa translúcida com texto branco/vermelho suave (`Play Pokémon X in: English / Spanish / French / German`) e responde 100% ao botão `A` (`English` → `Begin game` → inicia carga da introdução) a **`142,26 FPS`** em `2×`.
+- **GameCube (*Luigi's Mansion*) — fim da tela preta / `PPCHalt` após `START` ([GameCubeDvd.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeDvd.java), [GameCubeConsole.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeConsole.java)):**
+  - **Causa raiz:** `GameCubeDvd.executeCommand()` disparava `DI TCINT` sincronamente na escrita de `DICR.TSTART`, preemptando a thread de inicialização antes de `0x8000E53C` restaurar `JKRHeap::sCurrentHeap = SYSTEM_HEAP_B4`, fazendo o callback de `dmman.szp` (`0x8000E46C`) alocar o `JKRMemArchive` no heap temporário de boot (`HEAP_B8`), que era destruído na transição Boot→Título e causava salto para endereço nulo (`OSPanic` → `PPCHalt 0x801D9FB8`) ao pressionar `START`.
+  - **Correção:** para leituras DMA DI com `TCINTMSK` ativo (`disr & 0x08`), a interrupção `DI TCINT` agora é adiada proporcionalmente ao tamanho da transferência (`2..18` fatias ≈ `2..20 ms`) via `GameCubeDvd.tickSlice(memory)` no escalonador.
+  - **Resultado visual verificado em *Luigi's Mansion* (OpenGL 3.3+ na RX 580):** `dmman.szp` agora é alocado em `SYSTEM_HEAP_B4` (`0x80B8A8B0`, vtable `0x80393DFC` intacta), **`PPCHalt` desapareceu**, pressionar `START` na tela título carrega **`57.039` draw calls / `253.889` triângulos / `277.735 px`** e exibe a tela **File Select / New Game / Options** com o Prof. E. Gadd, `New Game`, `Brightness`, `DOLBY SURROUND` e `FILE 1`, rodando a **`194,09 FPS`** (`1% mais lento 35,57 FPS`, `0` underruns) em `2×`.
+- **Detecção de firmware opcional + proteção no Git ([N3dsFirmware.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsFirmware.java), [N3dsKernelHle.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsKernelHle.java), [N3dsConsole.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsConsole.java), [GameCubeFirmware.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeFirmware.java), [.gitignore](../.gitignore)):**
+  - `N3dsFirmware` agora detecta e carrega `shared_font.bin` opcional na pasta `BIOS/` (com fallback limpo para a fonte CFNT embutida quando ausente).
+  - `GameCubeFirmware` agora detecta e valida `dsp_rom.bin` (8 KiB) e `dsp_coef.bin` (4 KiB) na pasta `BIOS/` (prontos para futuro DSP LLE, mantendo áudio DSP HLE quando ausentes).
+  - `.gitignore` atualizado para bloquear `shared_font.bin`, `dspfirm.cdc`, `dsp_rom.bin` e `dsp_coef.bin`.
+
+**Verificação e itens parciais / não verificados (Parte 1):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **233/233 testes aprovados** (0 falhas, 0 erros), incluindo os **6 novos testes** de [Gc3dsCompatibilityTest.java](../ui/src/test/java/org/example/touemu/ui/Gc3dsCompatibilityTest.java).
+  - Inspeção visual em PNG + benchmarks em `2×` na RX 580 + i3-8100 ([DESEMPENHO.md](DESEMPENHO.md#012-pós-marco-6-parte-1--compatibilidade-gamecube-e-3ds-em-2-na-rx-580)): *Luigi's Mansion* **`194,09 FPS`** (`1% low 35,57 FPS`, tela pós-`START` com Prof. E. Gadd/New Game verificada) e *Pokémon X* **`142,26 FPS`** (tela completa 400×240 + 320×240 com Pikachu, menu de idiomas e resposta ao botão `A` verificados).
+  - Android: todos os fontes Java de `core/` e dos 7 módulos de console compilaram em `--release 17` com **0 imports `org.lwjgl.*`** fora de `ui/`.
+  - Auditoria do fat JAR (`ui/target/ui-0.1.0-jar-with-dependencies.jar`): `libtouemu_vk.so` presente e **0 ROMs, BIOS, chaves, saves ou arquivos de firmware**.
+- **Parcial / Não verificado (registro honesto para a Parte 2 / Vulkan V2):**
+  - **GameCube (*Luigi's Mansion*):** a tela **File Select / New Game** após `START` já abre sem travar, mas ainda apresenta elementos de interface sobrepostos/artefatos de formato de textura/scissor/alpha-test do Flipper; a entrada completa na mansão 3D após confirmar `New Game` segue para refino.
+  - **3DS (*Pokémon X*):** o menu de seleção de idioma e a confirmação (`Begin game`) funcionam 100%, mas após confirmar `Begin game` o carregamento da cena de introdução do Prof. Sycamore fica aguardando em `svcSleepThread` (`LR=0x006B6B24`, módulo CRO/serviço adicional).
+  - Sessão Swing interativa manual no monitor, backend Vulkan Fases V2–V4, instaladores `.deb`/`.exe` e APK em aparelho Android real permanecem **não verificados**.
+
+### Como validar a Parte 1
+
+1. Organize os arquivos baixados na pasta **`BIOS/`** (fora das pastas de código `gamecube/` e `3ds/`):
+   - Mova `gamecube/dsp_rom.bin`, `gamecube/dsp_coef.bin` e `3ds/aes_keys.txt` para `BIOS/`.
+   - *(Observação: `SFontT.*` e `opendsp-soundlab.*` são aplicativos homebrew de 3DS, não os dumps `shared_font.bin` e `dspfirm.cdc` — você pode removê-los da pasta `3ds/`; nenhum deles é necessário para *Pokémon X* abrir o menu em OpenGL.)*
+2. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**233 testes**, 0 falhas).
+3. Abra o **JAR recém-compilado** na RX 580:
+   `java -Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+4. Teste os dois jogos:
+   - **Pokémon X (3DS):** abra o jogo e confirme o papel de parede 3D em mosaico, a criação automática de SaveData/ExtData, o Pikachu e o menu **Play Pokémon X in (English / Spanish / French / German)** respondendo ao D-Pad e ao botão `A`.
+   - **Luigi's Mansion (GameCube):** na tela título (`PRESS START !`), pressione `START` e confirme que o jogo não trava mais em tela preta e avança para a tela **New Game / File Select** com o Prof. E. Gadd.
+
+**Commit sugerido:** `fix(3ds,gamecube,ui): corrige VFPv2/PICA200/FSUSER no 3DS e DI TCINT assincrono no GameCube destravando Pokemon X e Luigi's Mansion`
+
+## Marco 6 (Otimização 3D: Cutscenes e Mapa/Mundo) — Resultados consolidados, perfil `i3 + RX 580`, Android leve, Vulkan nativo V1 e instaladores (verificado)
+
+Concluímos o **Marco 6** consolidando os resultados antes e depois de todo o ciclo (Marcos 1 a 6), implementando os perfis automáticos de hardware (incluindo **`i3 + RX 580`** e perfis leves no Android), atualizando as opções otimizadas nos instaladores desktop/Android e entregando a **Fase V1 nativa do backend Vulkan 1.1+** (biblioteca JNI C11 limpa compilada no Maven e no Gradle):
+
+- **Tabela consolidada antes e depois (Marco 1 `1×` → Marco 6 `2×`) na RX 580 + i3-8100 ([DESEMPENHO.md](DESEMPENHO.md#011-otimização-3d-cutscenes-e-mapamundo--marco-6-tabela-consolidada-antes-e-depois-marco-1--marco-6-perfil-i3--rx-580-android-e-vulkan-nativo-v1)):**
+  - **GameCube · *Luigi's Mansion*:** `86,76` → **`184,06 FPS` (+112,1%!, Bloco 2 `380,40 FPS`)**, `1% low` `20,60` → **`24,00 FPS` (= 80% de 30 FPS)**, picos `>2×` `6` → **`4/240`**, `Cmd GPU` `4,01` → **`0,436 ms/q` (9,2× menor)**, `GPU real 0,249 ms/q`.
+  - **N64 · *Zelda: Ocarina of Time*:** `76,29` → **`86,63 FPS` (`144,5%` nativo em `2×`; M4 atingiu `97,96–101,37`)**, `1% low` `16,72` → **`17,72 FPS` (88,6% de 20 FPS)**, picos `>2×` `41` → **`8/600` (-80%)**, `Texturas` `1,01` → **`0,041 ms/q` (24,6× menor)**, underruns `115` → **`17` (-85%)**, **`0 GC`**, artefatos e piscadas corrigidos.
+  - **3DS · *Pokémon X*:** `132,50` (0 px em GL no M1) → **`125,06 FPS` (M5 `246,80 FPS`, `66.240 px` + ETC1)**, `1% low` **`26,02 FPS` (86,7% de 30 FPS)**, **`0` underruns**, `GPU real 0,108 ms/q`.
+  - **DS · *Metroid Prime Hunters*:** `203,98` → **`181,75 FPS` (`303,8%` nativo em `2×` sem piscadas 3D)**, `p99 23,69 ms`, `2/600` picos `>2×`, **`0 GC`**, `GPU real 0,033 ms/q`.
+- **Base nativa Vulkan 1.1+ limpa em C11 + JNI ([touemu_vk.c](../core/src/main/native/touemu_vk.c), [NativeVulkan.java](../core/src/main/java/org/example/touemu/core/NativeVulkan.java), [CMakeLists.txt](../core/src/main/native/CMakeLists.txt), [core/pom.xml](../core/pom.xml), [android/app/build.gradle](../android/app/build.gradle)):**
+  - Carrega `libvulkan.so.1` (Linux/Android) ou `vulkan-1.dll` (Windows) dinamicamente em tempo de execução (zero dependência de SDK em tempo de build), cria `VkInstance`, escolhe a GPU discreta e reporta versão, VRAM, famílias de fila gráfica/transferência e extensões críticas (`VK_KHR_dynamic_rendering`, `VK_EXT_graphics_pipeline_library`, `VK_EXT_descriptor_indexing`).
+  - **Verificado ao vivo na RX 580:** `Vulkan 1.4.318 · AMD Radeon RX 580 2048SP (RADV POLARIS10) [DISCRETE, 8192 MiB VRAM, gfxQ=0, xferQ=1, dynRender, GPL, bindless]`.
+- **Perfil automático `"i3 + RX 580"`, perfis genéricos e Android leve ([HardwareProfile.java](../core/src/main/java/org/example/touemu/core/HardwareProfile.java), [GpuRendererConfig.java](../core/src/main/java/org/example/touemu/core/GpuRendererConfig.java), [OpenGlBackendFactory.java](../ui/src/main/java/org/example/touemu/ui/gl/OpenGlBackendFactory.java), [AndroidSettings.java](../android/app/src/main/java/org/example/touemu/android/AndroidSettings.java), [Benchmark.java](../ui/src/main/java/org/example/touemu/ui/Benchmark.java)):**
+  - `HardwareProfile` classifica `I3_RX580_DISCRETE_GPU`, `DESKTOP_HIGH`, `DESKTOP_BALANCED`, `DESKTOP_LOW`, `ANDROID_BALANCED` e `ANDROID_LITE`, fornecendo `ConsoleTuning` por console (DS, N64, GameCube, 3DS).
+  - No Android, `AndroidSettings.applyLightweightMobileDefaultsIfFirstRun()` aplica `1×`, `adaptiveFrameSkip=true`, `antiAliasing=false` e `n64.doubleResolution=false` na primeira execução.
+- **Instaladores, `README.md` e documentação ([ui/pom.xml](../ui/pom.xml), [README.md](../README.md), [DESEMPENHO.md](DESEMPENHO.md), [FONTES-E-INSPIRACOES.md](FONTES-E-INSPIRACOES.md)):**
+  - Launchers `jpackage` (`.deb` e `.exe`) atualizados com `-Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true` + flag GPU de plataforma; `android/app/build.gradle` inclui `touemu_vk` no build NDK.
+  - `README.md` atualizado com a seção de desempenho 3D, perfis de hardware, telemetria (`F8`/`Ctrl+Shift+M`) e sondagem Vulkan nativa.
+
+**Verificação e itens não verificados / parciais (Otimização 3D · Marco 6):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **227/227 testes aprovados** (0 falhas, 0 erros), incluindo os **3 novos testes** de [Marco6FinalProfileTest.java](../ui/src/test/java/org/example/touemu/ui/Marco6FinalProfileTest.java) (perfil `i3 + RX 580`, perfis desktop genéricos e Android leves, e sondagem JNI ao vivo de `NativeVulkan.probe()` na RX 580).
+  - Build CMake de `libtouemu_vk.so` empacotado em `ui/target/ui-0.1.0-jar-with-dependencies.jar` e testado ao vivo sobre Mesa RADV (`Vulkan 1.4.318`).
+  - Android: compilação limpa em `--release 17` de todos os fontes Java de `core/`, dos 7 módulos de console e de `AndroidSettings.java`, com **0 imports `org.lwjgl.*`** fora de `ui/`.
+  - Auditoria do fat JAR: `org/example/touemu/core/native/libtouemu_vk.so` presente; **0 ROMs, BIOS, chaves, saves ou arquivos do SDK Vulkan**.
+- **Parcial / Não verificado (registro honesto):**
+  - **Empacotamento final de instaladores e Android real:** a geração dos pacotes `.deb` (`mvn -Pinstaller verify`), `.exe` (Windows) e APK/instalação em aparelho Android real não foi executada neste ambiente e permanece **não verificada** (as configurações de `ui/pom.xml` e `android/app/build.gradle` e a compilação `--release 17` foram verificadas).
+  - **Cenas marcadas pelo usuário (`~/.emulador/cenas-problematicas/`):** nenhuma cena havia sido gravada pelo usuário até o fechamento do Marco 6; a tabela consolidada usa os 4 jogos 3D reais medidos desde o Marco 1.
+  - **Sessão Swing interativa no monitor**, **pipelines de renderização Vulkan Fases V2–V4** (Fase V1 nativa concluída; renderização ativa ainda via OpenGL 3.3+/4.4), **GameCube pós-`START`** (*Luigi's Mansion* `OSPanic`/`PPCHalt 0x801D9FB8`) e **imagem comercial completa de *Pokémon X*** (PICA200 + serviços HLE 3DS) seguem **parciais / não verificados**.
+
+### Como validar o Marco 6 (Otimização 3D)
+
+1. Compile e rode toda a suíte unitária (incluindo o build nativo `libtouemu_vk.so` e sondagem Vulkan):
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**227 testes**, 0 falhas).
+2. Abra o **JAR recém-compilado** na RX 580 com as flags dos launchers:
+   `java -Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Teste um benchmark no terminal e confirme o cabeçalho com `Perfil hardware: i3 + RX 580`, `Ajuste console` (`2×`) e `Vulkan nativo: Vulkan 1.4.318 · AMD Radeon RX 580`:
+   `java -Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -Dtouemu.dualcore.gpu=true -jar ui/target/ui-0.1.0-jar-with-dependencies.jar --benchmark --warmup 120 --frames 600 --bios-dir BIOS "/caminho/para/ROM"`
+4. (Opcional) Para gerar o pacote `.deb` no Linux Mint com as novas flags JVM e `libtouemu_vk.so` embutida:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -DskipTests package`
+
+**Commit sugerido:** `perf(core,ui,android,docs): conclui Marco 6 com perfil i3 + RX 580, perfis leves Android, base nativa Vulkan V1 e resultados consolidados`
+
+## Marco 5 (Otimização 3D: Cutscenes e Mapa/Mundo) — CPU e threads em 4 núcleos + correção definitiva das piscadas N64/DS (verificado)
+
+Concluímos o **Marco 5** separando a thread de comandos da GPU da thread da CPU emulada (modo de dois núcleos), adicionando ligação direta de blocos no JIT, *idle skipping* validado diferencialmente, invalidação por página em bitset L1 com supressão de overlays, orçamento estrito de 4 núcleos e corrigindo as piscadas reportadas em *Zelda: Ocarina of Time* e *Metroid Prime Hunters*:
+
+- **Correção definitiva das piscadas em *Zelda OoT* (N64) e *Metroid Prime Hunters* (DS) ([GlPersistentRingBuffer.java](../ui/src/main/java/org/example/touemu/ui/gl/GlPersistentRingBuffer.java), [NdsGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/NdsGlBackend.java)):**
+  - **Causa raiz #1 (Zelda + Metroid):** `GlPersistentRingBuffer` usava regiões de `2 MiB` (N64, `2.097.152 % 48 = 32`) e `1 MiB` (DS, `1.048.576 % 40 = 16`), desalinhando os vértices nas regiões 1 e 2 do anel persistente quando `firstVertex = byteOffset / stride` truncava o resto. Corrigido com `REGION_ALIGN = 23.040` (múltiplo exato de `256, 48, 40, 36, 32, 16`) + alinhamento global em `writeFloats`.
+  - **Causa raiz #2 (Metroid Prime Hunters — 3D em tela dupla):** `NdsGlBackend.finishFrame` usava PBO assíncrono com 1 quadro de atraso, trocando a imagem da tela superior com a inferior nas alternâncias de `POWCNT1` + `DISPCAPCNT`. Alterado para leitura exata no mesmo quadro (`fbo.readPixelsTopDownArgb`, 192 KiB em `0,36 ms/q`), eliminando as piscadas mantendo **190,87 FPS** e **0 GC / 0 underruns**.
+- **Modo de dois núcleos GPU com fila SPSC sem bloqueio e `parkNanos` ([GlCommandQueue.java](../ui/src/main/java/org/example/touemu/ui/gl/GlCommandQueue.java), [GlContext.java](../ui/src/main/java/org/example/touemu/ui/gl/GlContext.java), [N64GlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N64GlBackend.java), [GameCubeGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/GameCubeGlBackend.java), [N3dsGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N3dsGlBackend.java), [NdsGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/NdsGlBackend.java)):**
+  - Fila SPSC lock-free de 256 slots (`acquire`/`release`) + espera adaptativa `LockSupport.parkNanos` (zero busy-spin) + pools pré-alocados de 16 pacotes assíncronos por backend com barreira FIFO estrita em readbacks (`drainAsync`/`runSync`).
+  - Reduziu `Comandos GPU` para **`0,551 ms/q`** no GameCube (**7,3×** menor que Marco 1) e **`0,944 ms/q`** no 3DS (**5,1×** menor que Marco 1).
+- **JIT com ligação direta de blocos, medição de acerto, invalidação L1 + supressão de overlays e *idle skipping* ([JitStats.java](../core/src/main/java/org/example/touemu/core/JitStats.java), [CodePageInvalidator.java](../core/src/main/java/org/example/touemu/core/CodePageInvalidator.java), [GekkoJit.java](../gamecube/src/main/java/org/example/touemu/gamecube/GekkoJit.java), [GekkoCpu.java](../gamecube/src/main/java/org/example/touemu/gamecube/GekkoCpu.java), [MipsJit.java](../n64/src/main/java/org/example/touemu/n64/MipsJit.java), [MipsCpu.java](../n64/src/main/java/org/example/touemu/n64/MipsCpu.java), [Arm11Jit.java](../3ds/src/main/java/org/example/touemu/n3ds/Arm11Jit.java), [Arm11Cpu.java](../3ds/src/main/java/org/example/touemu/n3ds/Arm11Cpu.java), [ArmJit.java](../nds/src/main/java/org/example/touemu/nds/ArmJit.java), [ArmCpu.java](../nds/src/main/java/org/example/touemu/nds/ArmCpu.java), [GameCubeMemory.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeMemory.java), [N64Memory.java](../n64/src/main/java/org/example/touemu/n64/N64Memory.java)):**
+  - Ligação direta entre blocos (`linkedNext` + `linkedBranch`): **`95,3%`** dos saltos no GameCube (`17,1M` links) e **`91,9%`** no 3DS (`3,44M` links).
+  - *Idle skipping* em PowerPC Gekko (**`54,5M` ciclos economizados** em *Luigi's Mansion*), MIPS VR4300 (**`430,3M` ciclos economizados** em *Zelda OoT*) e ARM11 (`WFI` / `b .` / loops de polling validados).
+  - `CodePageInvalidator` compactado em bitset `long[]` (cabe inteiro no cache L1) + `onOverlayWriteRange` por `FastHash` 64 bits para evitar tempestades de invalidação durante DMAs de overlay (`≥ 4 KiB`) em cutscenes.
+  - Calibração empírica de `MAX_COMPILED_CLASSES` (`512` no 3DS ARM11 → **`246,80 FPS`**; `128` em GC/N64/DS → **`175,38 FPS`** em *Luigi's Mansion*, Bloco 2 **`343,84 FPS`**).
+- **Orçamento de 4 núcleos e avaliação do SDK Vulkan local ([CoreThreadPolicy.java](../core/src/main/java/org/example/touemu/core/CoreThreadPolicy.java), [EmulationLoop.java](../ui/src/main/java/org/example/touemu/ui/EmulationLoop.java), [AudioOutput.java](../ui/src/main/java/org/example/touemu/ui/AudioOutput.java), [ShaderDiskCache.java](../core/src/main/java/org/example/touemu/core/ShaderDiskCache.java), [.gitignore](../.gitignore), [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md)):**
+  - Prioridades calibradas (Emulação `NORM+1`, Áudio `NORM+2`, GPU `NORM`, helpers `MIN+1` limitados a `1` worker em `≤ 4` núcleos) e `/Vulkan/` protegido no `.gitignore` com orientação de uso do SDK `1.4.363.1` em [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md).
+
+**Verificação e itens não verificados / parciais (Otimização 3D · Marco 5):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **224/224 testes aprovados** (0 falhas, 0 erros), incluindo os **6 novos testes** de [Marco5CpuThreadsTest.java](../ui/src/test/java/org/example/touemu/ui/Marco5CpuThreadsTest.java) (fila SPSC lock-free, FIFO ao vivo `submitAsync`+`runSync`, regressão de alinhamento de stride nas 3 regiões de `GlPersistentRingBuffer`, bitset L1 + supressão de overlay em `CodePageInvalidator`, testes diferenciais Interpretador vs. JIT + block linking + idle skip em PowerPC Gekko e ARM11, e `CoreThreadPolicy`).
+  - Benchmarks Marco 5 (`2×`) na **RX 580 + i3-8100** ([DESEMPENHO.md](DESEMPENHO.md#010-otimização-3d-cutscenes-e-mapamundo--marco-5-cpu-e-threads-em-4-núcleos--correção-das-piscadas-n64ds)): *Luigi's Mansion* **`175,38 FPS`** (Bloco 2 `343,84 FPS`, `+102,1%` vs M1), *Pokémon X* **`246,80 FPS`** (Bloco 2 `755,66 FPS`, `0 GC`), *Zelda OoT* **`85,86 FPS`** (`430,3M` ciclos idle skipped), *Metroid Prime Hunters* **`190,87 FPS`** (`0 GC`, `0 underruns`).
+  - Android: todos os fontes Java de `core/` e dos 7 módulos de console compilaram em `--release 17` com **0 imports `org.lwjgl.*`** fora de `ui/`.
+  - Auditoria do fat JAR: **0 ROMs, BIOS, chaves, saves ou arquivos do SDK Vulkan**.
+- **Parcial / Não verificado (registro honesto):**
+  - Sessão interativa manual no monitor confirmando a ausência total de piscadas em *Zelda: Ocarina of Time* e *Metroid Prime Hunters* (causas raiz provadas e corrigidas em teste automatizado).
+  - *Luigi's Mansion* pós-`START` (`OSPanic` → `PPCHalt 0x801D9FB8`) e imagem comercial de *Pokémon X* (tela inferior/superior) seguem **parciais**.
+  - Backend Vulkan nativo (aguarda conclusão do Marco 6 e sua confirmação), Windows, instaladores `.deb`/`.exe` e APK em aparelho Android real permanecem **não verificados**.
+
+### Como validar o Marco 5 (Otimização 3D)
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**224 testes**, 0 falhas).
+2. Abra o **JAR recém-compilado** na RX 580:
+   `java -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Confira os 3 pontos do Marco 5:
+   - **Zelda: Ocarina of Time (N64):** confirme que tanto os artefatos de textura quanto as piscadas desapareceram em `2×`.
+   - **Metroid Prime Hunters (DS):** confirme que a abertura/3D em tela dupla não pisca nem troca as telas superior/inferior.
+   - **Terminal (`--benchmark`):** rode em qualquer jogo 3D e confira as novas linhas `JIT / Blocos` (`hit%`, `links%`, `idleSkips`) e `Política threads: cores=4, dualCoreGpu=ON, bgWorkers=1`. (Opcional: compare com `-Dtouemu.dualcore.gpu=false`.)
+
+**Commit sugerido:** `perf(core,n64,gamecube,3ds,nds,ui): implementa Marco 5 com modo dual-core GPU, block linking JIT, idle skipping, bitset L1 e corrige piscadas N64/DS`
+
+## Marco 4 (Otimização 3D: Cutscenes e Mapa/Mundo) — Renderização do mapa/mundo, correções de artefatos no N64, perfil 2× RX 580 e estudo Vulkan (verificado)
+
+Concluímos o **Marco 4** reduzindo o custo por chamada de desenho na CPU nos quatro backends 3D, corrigindo os artefatos visuais de mistura de texturas e blocos pretos no N64 (*Zelda: Ocarina of Time*), ativando o perfil `2×` automático para GPUs dedicadas como a RX 580 e entregando o estudo técnico de um futuro backend Vulkan (sem implementação):
+
+- **Redução do custo por chamada de desenho nos 4 backends 3D ([GlPipelineState.java](../ui/src/main/java/org/example/touemu/ui/gl/GlPipelineState.java), [GlPersistentRingBuffer.java](../ui/src/main/java/org/example/touemu/ui/gl/GlPersistentRingBuffer.java), [GlShaderLibrary.java](../ui/src/main/java/org/example/touemu/ui/gl/GlShaderLibrary.java), [N64GlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N64GlBackend.java), [GameCubeGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/GameCubeGlBackend.java), [N3dsGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N3dsGlBackend.java), [NdsGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/NdsGlBackend.java)):**
+  - **`GlPipelineState`:** cacheia programa, VAO, 8 unidades de textura, depth, blend, cull, scissor e polygon offset para eliminar chamadas redundantes ao driver OpenGL.
+  - **`GlPersistentRingBuffer`:** anel *triple-buffered* mapeado persistentemente via OpenGL 4.4 (`glBufferStorage` + `GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT` + `glFenceSync`, com fallback automático em GL < 4.4) substituindo `glBufferSubData` em **N64, GameCube, 3DS e DS**.
+  - **Cache de localizações de uniformes e agrupamento de chamadas (batching):** `GlShaderLibrary.uniformLocation` elimina `glGetUniformLocation` por desenho; `N64GlBackend` agrupa até 4.096 vértices consecutivos de mesmo estado em uma única chamada `glDrawArrays` (derrubando `Comandos GPU` no N64 de `2,77` / `máx 75,8 ms` no Marco 1 para **`1,017 ms/q` / `máx 9,54 ms`**).
+- **Correção dos artefatos visuais no N64 (*Zelda: Ocarina of Time*, Kokiri Forest) ([RdpTextures.java](../n64/src/main/java/org/example/touemu/n64/RdpTextures.java), [Rdp.java](../n64/src/main/java/org/example/touemu/n64/Rdp.java), [RdpShaderGen.java](../n64/src/main/java/org/example/touemu/n64/RdpShaderGen.java), [N64GlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N64GlBackend.java)):**
+  - Corrigida a **causa raiz da mistura de texturas** em Kokiri Forest: `SetTile (0x35)` e `SetTileSize (0x32)` não invalidavam `cachedTileVersion[tileIdx]`, fazendo o cache de texturas devolver o hash antigo quando o jogo trocava de textura/paleta já residente na TMEM sem novo `LoadBlock`, somado à correção de paleta `CI4` (`t.bits == 4` + base/stride no seed).
+  - Adicionados: correção de perspectiva real por hardware (`1/w`), amostrador `TEXEL1` real (`uTex1`/`vUv1`) em combiners de 2 ciclos, descarte alfa `CVG_X_ALPHA` (`uAlphaCutout`) removendo caixas pretas em cercas e folhas, dimensões exatas `1 << mask` em `tileWrapWidth`/`tileWrapHeight` e `GL_POLYGON_OFFSET_FILL` em decalques (`ZMODE == 3`).
+- **Transformação de vértices na GPU, tradutor PICA200, cache de geometria e streaming sem stalls ([N64HleGfx.java](../n64/src/main/java/org/example/touemu/n64/N64HleGfx.java), [FlipperShaderGen.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperShaderGen.java), [PicaShaderTranslator.java](../3ds/src/main/java/org/example/touemu/n3ds/PicaShaderTranslator.java), [Pica200VertexShader.java](../3ds/src/main/java/org/example/touemu/n3ds/Pica200VertexShader.java), [GeometryCache.java](../core/src/main/java/org/example/touemu/core/GeometryCache.java), [GlContext.java](../ui/src/main/java/org/example/touemu/ui/gl/GlContext.java)):**
+  - `N64HleGfx` (pilha de matrizes S15.16 + decodificador `G_VTX` para `uMvpMatrix` no vertex shader), `FlipperShaderGen` (`uUseGpuTransform`/`uPosMtx`/`uProjMtx`/`uViewport`), `PicaShaderTranslator` (tradutor limpo DVLE Vertex + Geometry Shader → GLSL 330 validado ao vivo na RX 580), `GeometryCache` (LRU por `FastHash` + decodificação assíncrona em thread `TouEmu-Geom-Worker` de baixa prioridade, Android-safe) e contexto OpenGL compartilhado (`GlContext.ensureSharedUploadContext()` + `submitSharedUpload()`) sem `glFinish`.
+- **Perfil automático `2×` na RX 580 e estudo Vulkan ([GpuRendererConfig.java](../core/src/main/java/org/example/touemu/core/GpuRendererConfig.java), [OpenGlBackendFactory.java](../ui/src/main/java/org/example/touemu/ui/gl/OpenGlBackendFactory.java), [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md)):**
+  - GPUs desktop dedicadas (como RX 580) passam a usar resolução interna **`2×`** com filtro leve e MSAA desligado por padrão na GUI desktop.
+  - Estudo técnico completo e proposta incremental para um futuro backend **Vulkan 1.1+** registrados em [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md) (sem implementação até aprovação do usuário).
+
+**Verificação e itens não verificados / parciais (Otimização 3D · Marco 4):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **218/218 testes aprovados** (0 falhas, 0 erros), incluindo os **6 novos testes** de [Marco4WorldRenderTest.java](../ui/src/test/java/org/example/touemu/ui/Marco4WorldRenderTest.java) (`GeometryCache`, `N64HleGfx`, `RdpTextures` wrap/CI4/invalidação `SetTile` + `TEXEL1`/`uAlphaCutout`, `PicaShaderTranslator`, perfil RX 580 `2×` e teste OpenGL ao vivo na RX 580 de `GlPersistentRingBuffer`, `GlPipelineState`, compilação+ligação VS+GS PICA200 e contexto EGL compartilhado).
+  - Benchmarks Marco 4 na **RX 580 + i3-8100** em `1×` e `2×` ([DESEMPENHO.md](DESEMPENHO.md#09-otimização-3d-cutscenes-e-mapamundo--marco-4-renderização-do-mapa-e-do-mundo-1-e-2-na-rx-580)):
+    - *Zelda: Ocarina of Time* (N64): **`101,37 FPS` (`1×`)** / **`97,96 FPS` (`2×`, `1% low 31,60 FPS`, picos >2× `-95%` de `41` → `2/600`, underruns `-96,5%` de `115` → `4`, `GPU real 0,127 ms/q`)**;
+    - *Luigi's Mansion* (GameCube): **`139,39 FPS` (`1×`)** / **`149,38 FPS` (`2×`, `1% low 28,58 FPS`, `0` underruns, `GPU real 0,249 ms/q`)**;
+    - *Pokémon X* (3DS): **`179,89 FPS` (`1×`)** / **`176,50 FPS` (`2×`, `1% low 33,63 FPS`, `0/180` picos >2×, `0` underruns)**;
+    - *Metroid Prime Hunters* (DS): **`211,23 FPS` (`1×`)** / **`211,47 FPS` (`2×`, `1% low 40,96 FPS`, `0` GC, `0` underruns)**.
+  - Android: todos os fontes Java de `core/` e dos 7 módulos de console compilaram em `--release 17` com **0 imports `org.lwjgl.*`** fora de `ui/`.
+  - Auditoria do fat JAR (`ui/target/ui-0.1.0-jar-with-dependencies.jar`): **0 ROMs, BIOS, chaves, saves ou save states**.
+- **Parcial / Não verificado (registro honesto):**
+  - **GameCube (*Luigi's Mansion* pós-`START`):** após reconhecer `START` e carregar arquivos da seleção de perfil (`/kawano/dmman/pressed/hakase_icon.bti`, `"SCRNblo1"`), o jogo aciona `OSPanic` → `PPCHalt()` em `0x801D9FB8` (`LR=0x801E1B0C`), mantendo tela preta após `START`. Segue **parcial**.
+  - **3DS (*Pokémon X*):** o tradutor DVLE→GLSL (`PicaShaderTranslator`) está testado e linka ao vivo na RX 580, mas a imagem comercial de *Pokémon X* (bandas diagonais na tela inferior + tela superior preta) ainda requer cobertura adicional de atributos/viewport PICA200 e serviços HLE do 3DS; segue **parcial**.
+  - Sessão interativa manual na janela Swing no monitor inspecionando Kokiri Forest em *Zelda: Ocarina of Time* a `2×`, Windows, instaladores `.deb`/`.exe` e APK em aparelho Android real permanecem **não verificados**.
+
+### Como validar o Marco 4 (Otimização 3D)
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**218 testes**, 0 falhas).
+2. Abra o **JAR recém-compilado** na sua RX 580 (a escala interna `2×` agora liga automaticamente em GPUs dedicadas):
+   `java -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Confira os avanços do Marco 4:
+   - **Zelda: Ocarina of Time (N64):** entre em Kokiri Forest e observe o fim da mistura de texturas (`SetTile` hash + `TEXEL1`), o fim das caixas pretas em cercas/folhas (`CVG_X_ALPHA`), a nitidez em **`2×`** e a queda drástica de picos em **`F8`**.
+   - **Benchmark rápido em `2×` no terminal:** adicione `-Dtouemu.gl.scale=2` ao comando `--benchmark` ou `--benchmark-scene` e confira o tempo de `Comandos GPU` e `GPU real`.
+   - **Estudo Vulkan:** leia [docs/ESTUDO-VULKAN.md](ESTUDO-VULKAN.md) e diga se deseja aprovar o backend Vulkan após os Marcos 5–6.
+
+**Commit sugerido:** `perf(core,n64,gamecube,3ds,nds,ui): implementa Marco 4 com batching, buffers persistentes, correções visuais N64, perfil 2x RX 580 e estudo Vulkan`
+
+## Marco 3 (Otimização 3D: Cutscenes e Mapa/Mundo) — Cutscenes + correções de tremedeira no Zelda e controles GC/3DS (verificado)
+
+Concluímos o **Marco 3** (FMV assíncrono + GPU YUV→RGB, leitura de disco/cartucho mapeada com prefetch, áudio de cutscene sem estalos e efeitos de cutscene em N64/GameCube) e corrigimos diretamente os pontos reportados na validação do Marco 2:
+
+- **Correção definitiva da tremedeira de tela em *Zelda: Ocarina of Time* ([N64GlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N64GlBackend.java)):**
+  - **Causa raiz:** o PBO assíncrono do Marco 2 ficava em cada `Surface` individual do N64; ao alternar `VI_ORIGIN` entre os buffers duplos/triplos do jogo, o primeiro VBlank após cada troca devolvia um quadro velho de 2 ciclos atrás armazenado no PBO daquela superfície, criando vaivém temporal (`N → N-1 → N+1`).
+  - **Correção:** introduzido um único `presentFbo` cronológico em `N64GlBackend` onde a superfície VI ativa é copiada antes do PBO assíncrono — garantindo ordem temporal estritamente monotônica sem perder desempenho (validado em teste automatizado OpenGL ao vivo e no benchmark de *Zelda OoT*, que saltou para **`86,22 FPS`** com **`1% mais lento 25,06 FPS` (+49,9% vs Marco 1)** e pior quadro reduzido de `108,4` → **`49,3 ms`**).
+- **Correção dos controles no GameCube (*Luigi's Mansion*) e no 3DS (*Pokémon X*) ([GameCubeMemory.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeMemory.java), [N3dsInput.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsInput.java), [N3dsKernelHle.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsKernelHle.java), [InputController.java](../ui/src/main/java/org/example/touemu/ui/InputController.java), [InputBindings.java](../ui/src/main/java/org/example/touemu/ui/InputBindings.java), [EmulatorWindow.java](../ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java)):**
+  - **GameCube (`SI_SR` / `SI_COMCSR`):** corrigidos `SI_SR.RDST0..3` de bit 31 (`0x80`) para **bit 29 (`0x2000_0000`, conforme YAGCD §5.7.7)** e `SI_COMCSR.RDSTINT` / `RDSTINTMSK` para **bits 28 / 27 (`0x1000_0000` / `0x0800_0000`, YAGCD §5.7.6)**, além de Joybus `0x42` (Recalibrate) e analógico principal no teclado (`WASD`). **Verificado ao vivo em *Luigi's Mansion*:** pressionar `START` na tela título agora é reconhecido pelo jogo, altera a tela (`CRC 9466EC90 → FD15E9AA`) e dispara o carregamento DVD `#472`!
+  - **3DS (`hid:USER` / `N3dsInput`):** corrigido o preenchimento de `pressed_pad_state` (`+0x04`), `released_pad_state` (`+0x08`) e `prevTick` (`+0x08`) na memória compartilhada HID (antes gravava `0`, impedindo detecção de borda de clique), criados 5 handles de evento HID dedicados em `N3dsKernelHle` (sem colidir com `gspEventHandle`), mapeado `WASD` → Circle Pad no teclado e trocado o aquecimento inicial de `EmulatorWindow` para `console.reset()` limpo (evitando corrupção de handles HLE na abertura).
+- **Vídeo FMV assíncrono + conversão YUV→RGB na GPU + HLE 3DS/GameCube ([FmvVideoPipeline.java](../core/src/main/java/org/example/touemu/core/FmvVideoPipeline.java), [GlYuvConverter.java](../ui/src/main/java/org/example/touemu/ui/gl/GlYuvConverter.java), [N3dsMvdVideoHle.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsMvdVideoHle.java), [GameCubeThpHle.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeThpHle.java), [GameCubeGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/GameCubeGlBackend.java)):**
+  - Pipeline FMV em thread própria de baixa prioridade (`TouEmu-FMV-*`) com fila limitada de lookahead, medição de tempo de decodificação por quadro e **pulo automático de quadros atrasados mantendo o áudio sincronizado**, sem nunca bloquear a thread de emulação.
+  - Shaders GLSL 330 BT.601 dedicados na GPU para **`YUV420P`** e **`YUY2 4:2:2`** (ligados ao `presentXfbYuy2Gpu` do GameCube para FMVs escritos diretamente no XFB).
+  - HLE de serviço **`mvd:STD`** no 3DS (`Initialize`, `Shutdown`, `CalculateWorkBufSize`, `CalculateImageSize`, `ProcessNALUnit`, `RenderVideoFrame`, `GetStatus`, `SetConfig`) e parser/fila HLE de vídeos **`THP`** no GameCube. *(Nota honesta: decodificação completa de macroblocos H.264 CABAC/CAVLC e JPEG DCT de quadros THP comprimidos ainda é pendente; quadros comprimidos produzem quadro neutro seguro sem travar a CPU.)*
+- **Leitura de disco e cartucho mapeada em memória com prefetch em segundo plano ([AsyncDiscReader.java](../core/src/main/java/org/example/touemu/core/AsyncDiscReader.java), [GameCubeDvd.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeDvd.java), [N3dsFileSystem.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsFileSystem.java)):**
+  - Elimina `FileChannel.open()/close()` por leitura DMA: mantém canal persistente mapeado via `MappedByteBuffer` em janelas de 256 MiB (com fallback `pread`), cache LRU de 8 MiB (blocos de 256 KiB), 1 thread de prefetch sequencial em segundo plano (`hintPrefetch` em leituras e `DI Seek 0xAB`), buffer `dmaScratch` reutilizável e mapa CISO O(1).
+- **Áudio de cutscene e efeitos N64/GameCube sem leitura de framebuffer ([DynamicRateControl.java](../core/src/main/java/org/example/touemu/core/DynamicRateControl.java), [AudioOutput.java](../ui/src/main/java/org/example/touemu/ui/AudioOutput.java), [FlipperShaderGen.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperShaderGen.java), [GameCubeGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/GameCubeGlBackend.java), [N64GlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N64GlBackend.java)):**
+  - Colchão de áudio ampliado para ~42 ms com crossfade sem estalos na recuperação de underrun e alargamento suave do DRC (±0,75% sob pressão extrema abaixo de 25% do alvo).
+  - **GameCube:** neblina linear/exponencial do Flipper (`BP 0xEE..0xF2`) e blend subtrativo direto nos shaders GLSL (zero leitura de EFB) + pré-compilação assíncrona expandida.
+  - **N64:** `glClear` em hardware para preenchimentos pesados de tela inteira em `cycleType == 3`, blend aditivo para feixes de luz/brilho de cutscenes e 10 variantes previsíveis pré-compiladas assincronamente.
+
+**Verificação e itens não verificados (Otimização 3D · Marco 3):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **212/212 testes aprovados** (0 falhas, 0 erros), incluindo os **5 novos testes** de [Marco3CutsceneTest.java](../ui/src/test/java/org/example/touemu/ui/Marco3CutsceneTest.java) (FMV pipeline + frame-skip sincronizado ao áudio, `AsyncDiscReader`, THP/MVD HLE + DRC, `SI_SR.RDST0` + 3DS HID edges, e testes OpenGL ao vivo de GPU YUV420P/YUY2 + Flipper Fog + apresentação cronológica N64 na RX 580).
+  - Teste real de controle em *Luigi's Mansion*: `START` confirmado alterando estado de CPU, framebuffer e disparando DVD #472.
+  - Benchmarks Marco 3 na **RX 580 + i3-8100** registrados em [DESEMPENHO.md](DESEMPENHO.md#08-otimização-3d-cutscenes-e-mapamundo--marco-3-cutscenes--correções-de-estabilidade-e-controles): *Luigi's Mansion* **`149,02 FPS`** (0 underruns), *Zelda OoT* **`86,22 FPS`** (`1% low 25,06 FPS`, picos -54%), *Pokémon X* **`169,23 FPS`** (0 underruns), *Metroid Prime Hunters* **`196,93 FPS`** (0 GC, 0 underruns).
+  - Android: **14 classes Java puras** compiladas em `--release 17`, **0 imports `org.lwjgl.*`** fora de `ui/`.
+  - Auditoria do fat JAR (`ui/target/ui-0.1.0-jar-with-dependencies.jar`, 2.803 entradas): **0 ROMs, BIOS, chaves, saves ou save states**.
+- **Não verificado:**
+  - Sessão interativa manual na janela Swing no monitor testando a ausência de tremedeira no *Zelda*, o avanço pós-`START` no *Luigi's Mansion* e o novo comportamento de controles no 3DS.
+  - Distorção geométrica na tela inferior e tela superior preta em *Pokémon X* (permanecem **parciais**, alvo do tradutor de Vertex/Geometry Shaders PICA200 no Marco 4) e decodificação completa de macroblocos H.264/JPEG-THP.
+  - Windows, instaladores `.deb`/`.exe` e APK em aparelho Android real.
+
+### Como validar o Marco 3 (Otimização 3D)
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**212 testes**, 0 falhas).
+2. Abra o **JAR recém-compilado** diretamente (garantindo que não esteja rodando um instalador/atalho antigo):
+   `java -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Confira os 3 pontos corrigidos + melhorias do Marco 3:
+   - **Zelda: Ocarina of Time (N64):** verifique que a tremedeira de tela desapareceu completamente e que cutscenes/transições estão bem mais fluidas (`F8`).
+   - **Luigi's Mansion (GameCube):** na tela de título (`PRESS START !`), pressione **`Enter`** (ou `Start` no controle) e `Z`/`A` + `WASD` (analógico) para confirmar a resposta real dos controles (e note que o rodapé não mostra mais a mensagem do NES).
+   - **Pokémon X (3DS):** verifique que o rodapé não mostra mais a mensagem do NES e que em OpenGL a tela inferior exibe atividade gráfica (sendo a correção geométrica/tela superior foco do Marco 4).
+
+**Commit sugerido:** `perf(core,gamecube,3ds,n64,ui): implementa Marco 3 com FMV assíncrono, GPU YUV->RGB, AsyncDiscReader, efeitos de cutscene e corrige jitter N64 e controles GC/3DS`
+
+## Marco 2 (Otimização 3D: Cutscenes e Mapa/Mundo) — Eliminar travadas e picos + correções de vídeo em Luigi's Mansion e Pokémon X (verificado)
+
+Concluímos o **Marco 2** atacando travadas, leituras síncronas da GPU, uploads de textura, compilação de shaders, coleta de lixo em 4 núcleos e aquecimento do JIT, além de investigar e corrigir as duas telas pretas reportadas em *Luigi's Mansion* (GameCube) e *Pokémon X* (3DS):
+
+- **Correção da tela preta na abertura de *Luigi's Mansion* e EFB→XFB 100% na GPU ([FlipperGpu.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperGpu.java), [FlipperShaderGen.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperShaderGen.java), [FlipperGlBackend.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperGlBackend.java), [GameCubeConsole.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeConsole.java), [GameCubeGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/GameCubeGlBackend.java)):**
+  - **Causa raiz encontrada:** `GENMODE` estava sendo lido do registrador `BP 0xF6` (`TEV_KSEL0`) em vez de **`BP 0x00`**, fazendo `numStages` saltar para `15` e sobrescrever toda a cena 3D (mansão, logo *Luigi's Mansion™* e `©2001 Nintendo`) com preto, deixando apenas `PRESS START !` visível. Somado a isso, faltavam os registradores `KONST` (bit 23 de `BP 0xE0..0xE7` + `TEV_KSEL`), o pipeline TEV de canal alfa (`BP 0xC1+2s`) e a replicação de luminância no alfa de texturas `I4`/`I8` (que causava caixas pretas atrás de `PRESS START !` e `©2001 Nintendo`).
+  - **Resultado medido:** o quadro de título passou de `3.562` para **`189.609` pixels ativos** exibindo a mansão completa, o logo iluminado, `©2001 Nintendo` e `PRESS START !`. Além disso, a cópia **EFB→XFB agora ocorre na GPU** (`glBlitFramebuffer` + PBO assíncrono), eliminando os 33,0% de CPU (`executeEfbCopy` + `presentXfbYuy2`) e elevando *Luigi's Mansion* de `86,76` para **`122,98–138,01 FPS` (+42% a +59%)**, `Vídeo` de `5,37` → **`1,52 ms/q` (3,5×)** e `Readback FB` de `1,21` → **`0,29 ms/q`** com **0 pausas de GC** no JFR.
+  - **Status honesto:** o rodapé incorreto `"O NES inicia pelo cartucho."` em GameCube/3DS também foi corrigido em [EmulatorWindow.java](../ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java). Avançar além de `PRESS START !` para a seleção de arquivo ainda depende de aprofundamento de compatibilidade do GameCube (`EXI`/DSP/PAD) e permanece **parcial**.
+- **Correção da tela preta no OpenGL de *Pokémon X* + ETC1/ETC1A4 ([Pica200Gpu.java](../3ds/src/main/java/org/example/touemu/n3ds/Pica200Gpu.java), [PicaShaderGen.java](../3ds/src/main/java/org/example/touemu/n3ds/PicaShaderGen.java), [N3dsGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N3dsGlBackend.java)):**
+  - **Causa raiz encontrada:** o jogo executa `SetDisplayTransfer(0x180A0800 -> 0x18000000)` a partir de uma sub-região dentro da superfície FBO `0x18070800 (256×512)`, deslocamento de 192 linhas. Como o backend OpenGL só procurava correspondência exata de endereço base, o blit falhava silenciosamente deixando a tela 100% preta (`0 px`).
+  - **Resultado medido:** adicionado casamento por faixa de endereço (`findContainingSurface`) com recorte UV na GPU (`uniform vec4 uUvRect`) e decodificador limpo de texturas comprimidas **ETC1 (`0xC`) e ETC1A4 (`0xD`)**. No OpenGL, *Pokémon X* saiu de **`0` pixels** para **`66.240` pixels ativos** na tela inferior (mesma cobertura do modo Software) rodando a **`179,40 FPS`** (+35,4%, **0 picos >2×**, **0 underruns**, **0 GC** com cache de shaders quente).
+  - **Status honesto:** a geometria da tela inferior ainda apresenta distorção de coordenadas/viewport, a tela superior segue preta (`0 px`) e o avanço comercial completo no *Pokémon X* continua **parcial** (depende de melhorias futuras no interpretador VSH/Geometry Shader e serviços HLE do 3DS).
+- **Eliminação de travadas e picos em todos os 4 consoles 3D ([FastHash.java](../core/src/main/java/org/example/touemu/core/FastHash.java), [ShaderDiskCache.java](../core/src/main/java/org/example/touemu/core/ShaderDiskCache.java), [GlFramebuffer.java](../ui/src/main/java/org/example/touemu/ui/gl/GlFramebuffer.java), [GlTextureCache.java](../ui/src/main/java/org/example/touemu/ui/gl/GlTextureCache.java), [GlShaderLibrary.java](../ui/src/main/java/org/example/touemu/ui/gl/GlShaderLibrary.java), [GlContext.java](../ui/src/main/java/org/example/touemu/ui/gl/GlContext.java), [RdpTextures.java](../n64/src/main/java/org/example/touemu/n64/RdpTextures.java), [N64GlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/N64GlBackend.java), [NdsGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/NdsGlBackend.java), [ui/pom.xml](../ui/pom.xml)):**
+  - **Readback assíncrono por PBO (triple buffering):** substituiu `glReadPixels` síncrono em GameCube, 3DS, N64 e DS (`Readback FB` reduzido em **2,4× a 4,1×**; opt-out `-Dtouemu.gl.syncReadback=true`).
+  - **Texturas com hash rápido + staging persistente:** `FastHash` 64 bits via `VarHandle` (escrito do zero, MIT, Android-safe) + hash de conteúdo real da TMEM/paleta no N64 + buffer persistente mapeado `GL44.glBufferStorage` com triple buffering (3 × 4 MiB) + cache de parâmetros de sampler derrubaram o tempo de **Texturas no N64 em 20×–30×** (`1,01` → **`0,03–0,05 ms/q`**, picos >2× reduzidos em **-44%**, de `41` → `23`).
+  - **Shaders:** pool assíncrono em prioridade baixa (`MIN_PRIORITY + 1`, máx. 2 threads em 4 núcleos), `lookupCached` sem alocação por *draw call* e pré-compilação assíncrona de variantes previsíveis ao abrir o jogo.
+  - **`glGetError()` fora do caminho normal:** auditados todos os arquivos `ui/gl/*.java` (0 chamadas no caminho quente; disponível apenas sob `-Dtouemu.gl.debug=true`).
+  - **GC em 4 núcleos e aquecimento do JIT:** após comparação empírica G1GC vs. ZGC Geracional na RX 580 + i3-8100 ([DESEMPENHO.md](DESEMPENHO.md#07-otimização-3d-cutscenes-e-mapamundo--marco-2-eliminar-travadas-e-picos)), launchers ajustados para `-XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation`; aquecimento silencioso limitado (até 12 quadros / 250 ms com restauração exata do quadro 0) adicionado ao abrir jogos 3D no desktop (redução medida de 11,1× no pior quadro frio de *Luigi's Mansion*).
+
+**Verificação e itens não verificados (Otimização 3D · Marco 2):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **207/207 testes aprovados** (0 falhas, 0 erros), incluindo os **5 novos testes** de [Marco2StutterTest.java](../ui/src/test/java/org/example/touemu/ui/Marco2StutterTest.java) (FastHash, Flipper GENMODE/TEV/KONST/I4-alfa/GPU-XFB, PICA200 ETC1A4/`uUvRect`, `RdpTextures`/debug `glGetError`, e teste OpenGL ao vivo de PBO assíncrono + staging persistente na RX 580).
+  - Benchmarks antes/depois, JFR pós-Marco 2, comparativo G1GC vs. ZGC Geracional e aquecimento JIT medidos na **RX 580 + i3-8100** registrados em [DESEMPENHO.md](DESEMPENHO.md#07-otimização-3d-cutscenes-e-mapamundo--marco-2-eliminar-travadas-e-picos) e técnicas limpas registradas em [FONTES-E-INSPIRACOES.md](FONTES-E-INSPIRACOES.md).
+  - Inspeção visual offscreen em PNG da tela de título de *Luigi's Mansion* (`189.609` px: mansão + logo + `©2001 Nintendo` + `PRESS START !`) e tela inferior de *Pokémon X* em OpenGL (`66.240` px).
+  - Android: **14 classes Java puras** compiladas em `--release 17` sem nenhum import `org.lwjgl.*` em `core/` ou nos 7 módulos de console.
+  - Auditoria do fat JAR (`ui/target/ui-0.1.0-jar-with-dependencies.jar`, 2.793 entradas): **0 ROMs, BIOS, chaves, saves ou save states**.
+- **Não verificado:**
+  - Sessão interativa manual na janela Swing no monitor abrindo *Luigi's Mansion* (confirmando a mansão + logo + rodapé corrigido), *Pokémon X* (tela inferior no OpenGL) e testando suavidade em cutscenes/mapas com `F8`.
+  - Avanço completo pós-`PRESS START !` em *Luigi's Mansion* e progressão comercial completa em *Pokémon X* (seguem parciais).
+  - Windows, instaladores `.deb`/`.exe` e APK em aparelho Android real.
+
+### Como validar o Marco 2 (Otimização 3D)
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**207 testes**, 0 falhas).
+2. Abra o TouEmu no desktop com as novas flags G1GC para 4 núcleos:
+   `java -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Teste os pontos do Marco 2:
+   - **Luigi's Mansion (GameCube):** abra a ISO — a tela de título deve mostrar a mansão inteira, o logo iluminado, `©2001 Nintendo` e `PRESS START !` (sem fundo preto nem mensagem `"O NES inicia pelo cartucho."`), com `F8` exibindo queda forte em `Readback FB` e FPS bem acima de 60.
+   - **Pokémon X (3DS):** abra em modo OpenGL — a tela inferior sai do preto total (`66.240` px ativos, mesmo ponto do modo Software) rodando acima de 150 FPS sem picos `> 2×`.
+   - **N64 (*Zelda OoT*) e DS (*Metroid* / *NSMB*):** abra com `F8` e observe a barra de `Texturas` quase zerada no N64 e `Readback FB` reduzido em todos os consoles 3D.
+   - *(Opcional)* Se você já tiver cenas marcadas em `~/.emulador/cenas-problematicas/`, rode `--benchmark-scene` nelas e compare o antes/depois no `benchmark_report.txt`.
+
+**Commit sugerido:** `perf(core,gamecube,3ds,n64,ui): implementa Marco 2 com PBO assíncrono, staging persistente, FastHash, TEV/EFB na GPU e ETC1`
+
+## Marco 1 (Otimização 3D: Cutscenes e Mapa/Mundo) — Reproduzir e medir as cenas problemáticas (verificado)
+
+Concluímos o **Marco 1** da frente de otimização de cutscenes e mapa/mundo nos consoles 3D (**DS, N64, GameCube e 3DS**) sem alterar o layout padrão da interface (o painel gráfico é opcional e começa oculto) e sem regredir nenhum dos testes existentes:
+
+- **Ação "Marcar cena problemática" (menu e atalho `Ctrl+Shift+M`) ([ProblematicSceneStore.java](../ui/src/main/java/org/example/touemu/ui/ProblematicSceneStore.java), [EmulatorWindow.java](../ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java), [.gitignore](../.gitignore)):**
+  - Acessível em **Emulação → Desempenho → Marcar cena problemática…** (`Ctrl+Shift+M`).
+  - Pausa a emulação, solicita uma descrição curta e grava em `~/.emulador/cenas-problematicas/<data>_<console>_<slug>/` (pasta de dados do usuário fora do repositório; `cenas-problematicas/`, `*.touemu-scene` e `*.jfr` também adicionados ao `.gitignore`):
+    - `state.bin` (save state exato);
+    - `scene.properties` (metadados da ROM, console, renderizador, métricas dos últimos 10s e culpado automático);
+    - `last10s_frames.csv` (os últimos 10 segundos de tempo por quadro nas 9 etapas);
+    - `inputs.csv` (sequência de entradas capturadas na janela, quando houver).
+- **Benchmark sem interface a partir de cenas marcadas ([SceneBenchmark.java](../ui/src/main/java/org/example/touemu/ui/SceneBenchmark.java), [Benchmark.java](../ui/src/main/java/org/example/touemu/ui/Benchmark.java), [Main.java](../ui/src/main/java/org/example/touemu/ui/Main.java)):**
+  - Novo modo CLI `TouEmu --benchmark-scene PASTA_CENA [--rom ROM] [--frames N] [--warmup N] [--csv ARQUIVO] [--out ARQUIVO] [--bios-dir DIRETÓRIO]`.
+  - Aquece JIT/shaders opcionalmente e **re-restaura o `state.bin` exato** antes dos `N` quadros medidos (repetindo as entradas de `inputs.csv` se houver), gerando automaticamente o relatório **CSV** (`benchmark_frames.csv`), o relatório em **texto** (`benchmark_report.txt`) e o diagnóstico **"Principal culpado por cena"**. O modo `--benchmark` também passou a imprimir a tabela das 9 etapas, picos `> 2×`, o culpado automático e aceitar `--csv`/`--out`.
+- **Instrumentação de 9 etapas por quadro + consultas de tempo OpenGL + painel gráfico opcional ([FrameStageMetrics.java](../core/src/main/java/org/example/touemu/core/FrameStageMetrics.java), [FrameStageCollector.java](../ui/src/main/java/org/example/touemu/ui/FrameStageCollector.java), [GlContext.java](../ui/src/main/java/org/example/touemu/ui/gl/GlContext.java), [GlFramebuffer.java](../ui/src/main/java/org/example/touemu/ui/gl/GlFramebuffer.java), [GlShaderLibrary.java](../ui/src/main/java/org/example/touemu/ui/gl/GlShaderLibrary.java), [GlTextureCache.java](../ui/src/main/java/org/example/touemu/ui/gl/GlTextureCache.java), [OpenGlBackendFactory.java](../ui/src/main/java/org/example/touemu/ui/gl/OpenGlBackendFactory.java), [N64Memory.java](../n64/src/main/java/org/example/touemu/n64/N64Memory.java), [N64Console.java](../n64/src/main/java/org/example/touemu/n64/N64Console.java), [EmulationLoop.java](../ui/src/main/java/org/example/touemu/ui/EmulationLoop.java), [PerformancePanel.java](../ui/src/main/java/org/example/touemu/ui/PerformancePanel.java)):**
+  - Mede por quadro (sem alocações no laço quente): **CPU**, **Comandos GPU**, **GPU real** (via anel assíncrono de 4 consultas OpenGL `GL_TIME_ELAPSED`, sem stalls), **Texturas**, **Shaders**, **Readback FB**, **Áudio**, **GC** e **Apresentação**.
+  - **Painel opcional:** **Emulação → Desempenho → Painel de desempenho (gráfico por etapa)** (atalho **`F8`**), exibindo gráfico empilhado por quadro das etapas, linha de tempo real da GPU, linhas de referência `1×` e `2×`, FPS, 1% mais lento, picos `> 2×` e o principal culpado ao vivo.
+- **Linha de base 9 etapas + JFR medida na RX 580 + guia de GPU Linux ([DESEMPENHO.md](DESEMPENHO.md#06-otimização-3d-cutscenes-e-mapamundo--marco-1-telemetria-de-9-etapas-cenas-problemáticas-e-linha-de-base-jfr)):**
+  - Comprovou via `GL_TIME_ELAPSED` que a **RX 580 fica 96,7% a 99,7% ociosa** (`0,02` a `0,42 ms/q`), enquanto os maiores culpados estão na CPU (`i3-8100`), na tradução de comandos gráficos, em `executeEfbCopy` + `presentXfbYuy2` (**33,0% da CPU no GameCube** + `Readback FB` `1,21 ms/q`, máx `5,59 ms`), no interpretador RSP + uploads de textura no N64 (**41 picos >2×**, `1% low 16,72 FPS`) e em `Pica200Gpu`/`N3dsMemory` no 3DS.
+  - Documentados comandos prontos para `GALLIUM_HUD`, `radeontop`, `amdgpu_top` e `sysfs` no Linux Mint.
+
+**Verificação e itens não verificados (Otimização 3D · Marco 1):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **202/202 testes aprovados** (0 falhas, 0 erros), incluindo os **4 novos testes** de [Marco1SceneProfilerTest.java](../ui/src/test/java/org/example/touemu/ui/Marco1SceneProfilerTest.java) (telemetria 9 etapas/culpado/CSV, ida e volta `ProblematicSceneStore` + `SceneBenchmark`, renderização offscreen de `PerformancePanel`, e integração com `Benchmark`).
+  - Benchmarks ao vivo com **9 etapas + `GL_TIME_ELAPSED` + JFR** executados na **RX 580** para **GameCube** (*Luigi's Mansion*), **3DS** (*Pokémon X*), **N64** (*Zelda: Ocarina of Time*) e **DS** (*Metroid Prime Hunters* e *New Super Mario Bros.*) registrados em [DESEMPENHO.md](DESEMPENHO.md#06-otimização-3d-cutscenes-e-mapamundo--marco-1-telemetria-de-9-etapas-cenas-problemáticas-e-linha-de-base-jfr).
+  - Android: as **14 classes Java puras** compilaram em `--release 17` sem LWJGL (e `FrameStageMetrics` em `core/` é 100% livre de LWJGL/Swing).
+  - Auditoria do fat JAR (`ui/target/ui-0.1.0-jar-with-dependencies.jar`): **0 ROMs, BIOS, chaves, saves ou save states**.
+- **Não verificado:**
+  - Sessão interativa manual na janela Swing no monitor testando o atalho `Ctrl+Shift+M` e o painel `F8` durante cutscenes/mapas reais dos seus jogos (aguardando suas marcações de cenas para o Marco 2!).
+  - `async-profiler` (não instalado neste sistema; substituído por **JFR do OpenJDK 27**).
+  - Windows, instaladores `.deb`/`.exe` e APK em aparelho Android real.
+
+### Como validar o Marco 1 (Otimização 3D)
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**202 testes**, 0 falhas).
+2. Abra o TouEmu no desktop (opcionalmente com HUD do Mesa):
+   `GALLIUM_HUD="fps,GPU-load,VRAM-usage,shader-compilations,draw-calls" java -Xmx2g -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Abra qualquer jogo de DS, N64, GameCube ou 3DS:
+   - Pressione **`F8`** (ou **Emulação → Desempenho → Painel de desempenho (gráfico por etapa)**) para conferir o gráfico empilhado das 9 etapas, FPS, 1% mais lento, picos `> 2×` e o principal culpado ao vivo.
+   - Em uma cutscene ou mapa pesado, pressione **`Ctrl+Shift+M`** (ou **Emulação → Desempenho → Marcar cena problemática…**), dê uma descrição curta e confirme a gravação em `~/.emulador/cenas-problematicas/`.
+4. Rode o benchmark sem interface na cena gravada:
+   `java -Xmx2g -Djava.awt.headless=true -jar ui/target/ui-0.1.0-jar-with-dependencies.jar --benchmark-scene ~/.emulador/cenas-problematicas/PASTA_DA_CENA --bios-dir BIOS --frames 300`
+   e confira os arquivos `benchmark_frames.csv` e `benchmark_report.txt` gerados, além da linha de base completa em [DESEMPENHO.md](DESEMPENHO.md#06-otimização-3d-cutscenes-e-mapamundo--marco-1-telemetria-de-9-etapas-cenas-problemáticas-e-linha-de-base-jfr).
+
+**Commit sugerido:** `feat(core,n64,ui): implementa Marco 1 com telemetria de 9 etapas, GL_TIME_ELAPSED, painel gráfico, marcação de cenas problemáticas e benchmark headless`
 
 ## Marco 6 (Plano de Jogabilidade) — Metas por console, preenchimento de tela, correção do save do DS e GameCube/3DS na janela principal (verificado)
 

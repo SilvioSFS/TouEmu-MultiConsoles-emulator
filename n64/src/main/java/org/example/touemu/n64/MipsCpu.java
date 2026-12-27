@@ -160,8 +160,11 @@ final class MipsCpu {
         execute(instruction, address);
     }
 
+    org.example.touemu.core.JitStats.Snapshot jitStats() { return jit.statsSnapshot(); }
+
     /** Event-bounded execution batching VI scanlines and RSP steps between hardware boundaries. */
     void run(int budget) {
+        MipsJit.CachedBlock prevBlock = null;
         while (budget > 0) {
             if (bus.interruptPending()) cp0[13] |= 0x400;
             else cp0[13] &= ~0x400;
@@ -183,12 +186,14 @@ final class MipsCpu {
                         irqPossible = false;
                     }
                     if (blockCacheEnabled && !irqPossible && nextPc == pc + 4 && (pc & 0xc0000003) == 0x80000000) {
-                        MipsJit.CachedBlock block = jit.lookupOrDecode(pc);
+                        MipsJit.CachedBlock block = jit.lookupLinkedOrDecode(prevBlock, pc);
                         if (block != null && ran + block.length <= slice) {
                             int executed;
                             try {
                                 executed = jit.executeBlock(block, this, r);
+                                prevBlock = block;
                             } catch (Fault fault) {
+                                prevBlock = null;
                                 int done = faultStepOffset;
                                 ran += done;
                                 cp0[9] += done;
@@ -216,6 +221,7 @@ final class MipsCpu {
                             continue;
                         }
                     }
+                    prevBlock = null;
                     int address = pc;
                     int following = nextPc;
                     try {
@@ -255,6 +261,7 @@ final class MipsCpu {
                             int skipped = bus.idle((int) Math.min(budget, Math.max(0, remCompare - 1)));
                             cp0[9] += skipped;
                             budget -= skipped;
+                            jit.stats().recordIdleSkip(skipped);
                             break;
                         }
                     }

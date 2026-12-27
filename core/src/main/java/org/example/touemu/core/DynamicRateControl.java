@@ -49,7 +49,9 @@ public final class DynamicRateControl {
         double normalizedError = (currentFillFrames - targetFillFrames) / halfRange;
         if (normalizedError > 1.0) normalizedError = 1.0;
         else if (normalizedError < -1.0) normalizedError = -1.0;
-        double desired = 1.0 + maxSkew * normalizedError;
+        // Gently widen protective skew up to 1.5x when cutscene spikes push buffer below 25% of target
+        double effectiveSkew = (currentFillFrames < targetFillFrames / 4) ? Math.min(0.015, maxSkew * 1.5) : maxSkew;
+        double desired = 1.0 + effectiveSkew * normalizedError;
         smoothedRatio += (desired - smoothedRatio) * SMOOTHING_ALPHA;
         return smoothedRatio;
     }

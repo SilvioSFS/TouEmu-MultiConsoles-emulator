@@ -110,13 +110,14 @@ public final class GameCubeMemory {
     }
 
     public void pollControllers() {
-        int sr = siSr & ~0x8888_0000;
+        // YAGCD §5.7.7 SI_SR: per-channel byte = [7:0] = {0, 0, RDST(0x20), WRST(0x10), NOREP(0x08), COLL(0x04), OVR(0x02), UND(0x01)}
+        int sr = siSr & ~0x3030_3030;
         boolean anyReady = false;
         for (int i = 0; i < 4; i++) {
             if (controllers[i].isConnected()) {
                 siInBufH[i] = controllers[i].pollWordHigh();
                 siInBufL[i] = controllers[i].pollWordLow();
-                sr |= (0x8000_0000 >>> (i * 8)); // RDSTi = ready
+                sr |= (0x2000_0000 >>> (i * 8)); // RDSTi (bit 29 - i*8) = new response ready
                 sr &= ~(0x0800_0000 >>> (i * 8)); // clear NOREP for connected port
                 anyReady = true;
             } else {
@@ -126,7 +127,7 @@ public final class GameCubeMemory {
         }
         siSr = sr;
         if (anyReady && (siPoll & 0xF0) != 0) {
-            siComCsr |= 0x0800_0000; // RDSTINT
+            siComCsr |= 0x1000_0000; // RDSTINT (bit 28 per YAGCD §5.7.6)
             updateSiPiIrq();
         }
     }
@@ -237,7 +238,7 @@ public final class GameCubeMemory {
 
     private void updateSiPiIrq() {
         boolean tc = (siComCsr & 0x8000_0000) != 0 && (siComCsr & 0x4000_0000) != 0;
-        boolean rdst = (siComCsr & 0x0800_0000) != 0 && (siComCsr & 0x0400_0000) != 0;
+        boolean rdst = (siComCsr & 0x1000_0000) != 0 && (siComCsr & 0x0800_0000) != 0;
         setPiInterrupt(PI_IRQ_SI, tc || rdst);
     }
 
@@ -326,11 +327,17 @@ public final class GameCubeMemory {
         if (phys >= 0 && phys < MEM1_SIZE) {
             int count = Math.min(length, MEM1_SIZE - phys);
             System.arraycopy(src, srcOff, mem1, phys, count);
-            codePages.onWriteRange(phys, count);
+            if (count >= 4096) {
+                codePages.onOverlayWriteRange(mem1, phys, count);
+            } else {
+                codePages.onWriteRange(phys, count);
+            }
             return;
         }
         for (int i = 0; i < length; i++) write8(address + i, src[srcOff + i]);
     }
+
+    byte[] rawMem1() { return mem1; }
 
     public void zeroRange(int address, int length) {
         int phys = toMem1Offset(address);
@@ -606,7 +613,11 @@ public final class GameCubeMemory {
                 case 0 -> siOutBuf[ch];
                 case 4 -> siInBufH[ch];
                 case 8 -> {
-                    siSr &= ~(0x8000_0000 >>> (ch * 8));
+                    siSr &= ~(0x2000_0000 >>> (ch * 8)); // Clear RDSTi (bit 29 - ch*8) on INBUFL read
+                    if ((siSr & 0x2020_2020) == 0 && (siComCsr & 0x1000_0000) != 0) {
+                        siComCsr &= ~0x1000_0000; // Clear RDSTINT once all ready statuses are read
+                        updateSiPiIrq();
+                    }
                     yield siInBufL[ch];
                 }
                 default -> 0;
@@ -637,10 +648,11 @@ public final class GameCubeMemory {
             siPoll = value;
             pollControllers();
         } else if (off == 0x34) {
-            // Clear TCINT (bit 31) if written 1; execute Joybus transfer if TSTART (bit 0) == 1
+            // YAGCD §5.7.6 SICOMCSR: bit 31 TCINT (W1C), bit 30 TCINTMSK, bit 29 COMERR (RO),
+            // bit 28 RDSTINT (W1C), bit 27 RDSTINTMSK, bits 22..16 OUTLNGTH, bits 14..8 INLNGTH, bits 2..1 CH, bit 0 TSTART
             if ((value & 0x8000_0000) != 0) siComCsr &= ~0x8000_0000;
-            if ((value & 0x0800_0000) != 0) siComCsr &= ~0x0800_0000;
-            siComCsr = (siComCsr & 0x8800_0000) | (value & 0x77FF_FFFE);
+            if ((value & 0x1000_0000) != 0) siComCsr &= ~0x1000_0000;
+            siComCsr = (siComCsr & 0xB000_0000) | (value & 0x4FFF_FFFE);
             if ((value & 1) != 0) {
                 executeJoybusTransfer((value >>> 1) & 3);
                 siComCsr |= 0x8000_0000; // TCINT
@@ -674,7 +686,7 @@ public final class GameCubeMemory {
                 BE_INT.set(siBuffer, 0, c.pollWordHigh());
                 BE_INT.set(siBuffer, 4, c.pollWordLow());
             }
-            case 0x41 -> { // Get Origins (neutral 128,128,128,128,0,0)
+            case 0x41, 0x42 -> { // Get Origins / Recalibrate (neutral 128,128,128,128,0,0)
                 BE_INT.set(siBuffer, 0, 0x0080_8080);
                 BE_INT.set(siBuffer, 4, 0x8080_0000);
                 BE_INT.set(siBuffer, 8, 0x0000_0000);

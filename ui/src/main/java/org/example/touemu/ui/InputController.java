@@ -391,18 +391,27 @@ final class InputController implements AutoCloseable {
                 long now = System.nanoTime();
                 applyButtons(target, sent, turbo.buttons(gameplay ? actions : Set.of(), now));
                 applyButtons(secondTarget, secondSent, secondTurbo.buttons(gameplay ? secondActions : Set.of(), now));
-                deliverNextGenAnalogsLocked(gameplay);
+                deliverNextGenAnalogsLocked(gameplay, actions);
                 return;
             }
         }
         ports.deliverBeforeFrame();
     }
 
-    private void deliverNextGenAnalogsLocked(boolean gameplay) {
+    private void deliverNextGenAnalogsLocked(boolean gameplay, EnumSet<ControlAction> actions) {
+        float kbStickX = (gameplay && actions.contains(STICK_RIGHT) ? 1f : 0f)
+                - (gameplay && actions.contains(STICK_LEFT) ? 1f : 0f);
+        float kbStickY = (gameplay && actions.contains(STICK_UP) ? 1f : 0f)
+                - (gameplay && actions.contains(STICK_DOWN) ? 1f : 0f);
         if (n3dsTarget != null) {
             var in = n3dsTarget.n3dsInput();
-            if (!gameplay || gamepads.isEmpty()) {
+            if (!gameplay) {
                 in.setCirclePad(0, 0);
+                in.setCStick(0, 0);
+                in.setZl(false);
+                in.setZr(false);
+            } else if (gamepads.isEmpty()) {
+                in.setCirclePadNormalized(kbStickX, kbStickY);
                 in.setCStick(0, 0);
                 in.setZl(false);
                 in.setZr(false);
@@ -411,6 +420,7 @@ final class InputController implements AutoCloseable {
                 float[] ax = pad.axes();
                 float lx = ax.length > 0 ? applyDeadZone(ax[0], 0.15f) : 0f;
                 float ly = ax.length > 1 ? -applyDeadZone(ax[1], 0.15f) : 0f;
+                if (lx == 0f && ly == 0f) { lx = kbStickX; ly = kbStickY; }
                 float rx = ax.length > 2 ? applyDeadZone(ax[2], 0.15f) : 0f;
                 float ry = ax.length > 3 ? -applyDeadZone(ax[3], 0.15f) : 0f;
                 in.setCirclePadNormalized(lx, ly);
@@ -423,8 +433,16 @@ final class InputController implements AutoCloseable {
                 GameCubeController port = gameCubeTarget.port(p);
                 boolean hasPad = p - 1 < gamepads.size();
                 port.setConnected(p == 1 || hasPad);
-                if (!gameplay || !hasPad) {
+                if (!gameplay) {
                     port.setMainStick(GameCubeController.CENTER, GameCubeController.CENTER);
+                    port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
+                    port.setTriggers(0, 0);
+                } else if (!hasPad) {
+                    if (p == 1) {
+                        port.setMainStickNormalized(kbStickX, kbStickY);
+                    } else {
+                        port.setMainStick(GameCubeController.CENTER, GameCubeController.CENTER);
+                    }
                     port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
                     port.setTriggers(0, 0);
                 } else {
@@ -432,6 +450,7 @@ final class InputController implements AutoCloseable {
                     float[] ax = pad.axes();
                     float lx = ax.length > 0 ? applyDeadZone(ax[0], 0.15f) : 0f;
                     float ly = ax.length > 1 ? -applyDeadZone(ax[1], 0.15f) : 0f;
+                    if (p == 1 && lx == 0f && ly == 0f) { lx = kbStickX; ly = kbStickY; }
                     float rx = ax.length > 2 ? applyDeadZone(ax[2], 0.15f) : 0f;
                     float ry = ax.length > 3 ? -applyDeadZone(ax[3], 0.15f) : 0f;
                     float lt = ax.length > 4 ? Math.max(0f, ax[4]) : 0f;
@@ -443,8 +462,12 @@ final class InputController implements AutoCloseable {
                 }
             }
         } else if (target instanceof GameCubeController port) {
-            if (!gameplay || gamepads.isEmpty()) {
+            if (!gameplay) {
                 port.setMainStick(GameCubeController.CENTER, GameCubeController.CENTER);
+                port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
+                port.setTriggers(0, 0);
+            } else if (gamepads.isEmpty()) {
+                port.setMainStickNormalized(kbStickX, kbStickY);
                 port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
                 port.setTriggers(0, 0);
             } else {
@@ -452,6 +475,7 @@ final class InputController implements AutoCloseable {
                 float[] ax = pad.axes();
                 float lx = ax.length > 0 ? applyDeadZone(ax[0], 0.15f) : 0f;
                 float ly = ax.length > 1 ? -applyDeadZone(ax[1], 0.15f) : 0f;
+                if (lx == 0f && ly == 0f) { lx = kbStickX; ly = kbStickY; }
                 float rx = ax.length > 2 ? applyDeadZone(ax[2], 0.15f) : 0f;
                 float ry = ax.length > 3 ? -applyDeadZone(ax[3], 0.15f) : 0f;
                 float lt = ax.length > 4 ? Math.max(0f, ax[4]) : 0f;

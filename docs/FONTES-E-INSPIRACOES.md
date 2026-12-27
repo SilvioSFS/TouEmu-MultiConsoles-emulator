@@ -284,6 +284,133 @@ Esta política vale para **toda nova integração de console** e para **toda gra
 
 ---
 
+## Instrumentação por etapa, consultas de tempo OpenGL e benchmark de cenas (Otimização 3D · Marco 1 — implementação limpa MIT)
+
+- **Escopo:** `FrameStageMetrics` em `core/` (Java 17 puro, compatível com Android, zero alocações no laço quente), `GlContext` (`GL_TIME_ELAPSED` assíncrono + contadores de upload de texturas, compilação de shaders e readback de framebuffer), `FrameStageCollector`, `ProblematicSceneStore`, `SceneBenchmark`, `PerformancePanel` e extensão de `Benchmark`/`Main`/`EmulationLoop`/`EmulatorWindow` em `ui/`, além de temporização de RDP em `N64Memory`/`N64Console`.
+- **Documentação pública consultada:**
+  - [OpenGL 3.3 Core Specification — Timer Queries (`GL_TIME_ELAPSED`, `GL_QUERY_RESULT_AVAILABLE`, `glGetQueryObjectui64v`)](https://registry.khronos.org/OpenGL/specs/gl/) para medir tempo real na GPU sem bloquear a pipeline gráfica.
+  - [Mesa 3D `GALLIUM_HUD` Documentation](https://docs.mesa3d.org/envvars.html) e documentação pública do driver kernel `amdgpu` (`gpu_busy_percent` / `radeontop`) para correlação de carga de GPU no Linux (`radeonsi`).
+  - [Java Flight Recorder (JFR) & `GarbageCollectorMXBean` (JDK 17–27)](https://docs.oracle.com/en/java/javase/21/jfapi/).
+- **Emuladores / ferramentas usadas como inspiração (apenas ideias públicas, zero cópia de código):**
+  - **Dolphin** (overlay de desempenho com tempo de quadro e identificação de gargalos CPU vs. GPU, além de reprodução determinística por estado/entradas) e **RenderDoc / Mesa HUD** (separação de estágios por quadro com consultas assíncronas de tempo de GPU).
+- **Técnicas adotadas:**
+  - **Anel assíncrono de 4 timer queries (`GL_TIME_ELAPSED`)** na thread dedicada `TouEmu-GL-N`: inicia e encerra uma consulta por quadro e coleta somente resultados já sinalizados com `GL_QUERY_RESULT_AVAILABLE != 0`, evitando stalls de `glFinish`/`glGetQueryObject` síncrono.
+  - **Ring buffer primitivo zero-alocação de 10 segundos (`FrameStageMetrics`)** separando as 9 etapas (CPU, Comandos GPU, GPU real, Texturas, Shaders, Readback FB, Áudio, GC, Apresentação), classificando picos `> 2×` o orçamento do quadro e gerando diagnóstico automático de **principal culpado na média e nos picos**.
+  - **Captura e reprodução headless de cenas problemáticas (`ProblematicSceneStore` + `SceneBenchmark`):** gravação fora do repositório em `~/.emulador/cenas-problematicas/` (`state.bin`, `scene.properties`, `last10s_frames.csv`, `inputs.csv`) com aquecimento opcional seguido de re-restauração exata do save state antes da medição.
+
+---
+
+## Eliminação de travadas, PBO assíncrono, staging persistente, TEV/EFB e ETC1 (Otimização 3D · Marco 2 — implementação limpa MIT)
+
+- **Escopo:** `FastHash` e `ShaderDiskCache` (pool de baixa prioridade, máx. 2 threads) em `core/`; `GlFramebuffer` (anel PBO assíncrono com triple buffering), `GlTextureCache` (staging persistente `glBufferStorage` com triple buffering + cache de parâmetros de sampler), `GlShaderLibrary` (`lookupCached` zero-alocação + pré-compilação assíncrona), `GlContext` (`glGetError` restrito a `-Dtouemu.gl.debug=true`), `GameCubeGlBackend`, `N3dsGlBackend`, `N64GlBackend`, `NdsGlBackend`, `EmulatorWindow` (aquecimento JIT limitado) e `ui/pom.xml` (flags G1GC para 4 núcleos) em `ui/`; `FlipperGpu`, `FlipperShaderGen`, `FlipperGlBackend` e `GameCubeConsole` em `gamecube/`; `Pica200Gpu` e `PicaShaderGen` em `3ds/`; `RdpTextures` em `n64/`.
+- **Documentação técnica pública consultada:**
+  - [OpenGL 4.4 Core / `GL_ARB_buffer_storage` & `GL_ARB_pixel_buffer_object`](https://registry.khronos.org/OpenGL/specs/gl/) (`GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT`, sincronização por cerca `GL32.glFenceSync` e leitura assíncrona `GL_PIXEL_PACK_BUFFER` sem bloqueio do pipeline).
+  - [YAGCD — Flipper BP Registers (`GENMODE` `0x00`, `TEV_ALPHA_ENV` `0xC1+2s`, `TEV_REGISTERL/H` bit 23 `KONST` `0xE0..0xE7`, `TEV_KSEL` `0xF6..0xFD`, formatos `I4`/`I8` com replicação de alfa e cópia EFB→XFB)](https://www.gc-forever.com/yagcd/).
+  - [Khronos `OES_compressed_ETC1_RGB8_texture` Specification](https://registry.khronos.org/OpenGL/extensions/OES/OES_compressed_ETC1_RGB8_texture.txt) e [3dbrew — GPU Texture Formats (ETC1 `0xC` / ETC1A4 `0xD` tiled 8×8 → 4×4) & GSP `DisplayTransfer`](https://www.3dbrew.org/wiki/GPU/Internal_Registers).
+  - [n64brew wiki — TMEM / CI4-CI8 Palette Hashing](https://n64brew.dev/wiki/Reality_Display_Processor).
+  - [OpenJDK HotSpot GC Tuning Guide (G1GC `ParallelGCThreads`/`ConcGCThreads` e Generational ZGC)](https://docs.oracle.com/en/java/javase/21/gctuning/).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (cópia EFB→XFB mantida na GPU via blit de framebuffer sem `glReadPixels`/YUY2 na CPU, pipeline TEV cor+alfa+KONST em uber-shader + shaders especializados pré-compilados em baixa prioridade e staging buffer persistente para uploads de textura).
+  - **Citra / Azahar** (casamento por intervalo de endereços de sub-superfícies em `DisplayTransfer` com recorte UV na GPU e decodificação de texturas comprimidas ETC1/ETC1A4 em blocos 4×4 dentro de tiles 8×8).
+  - **GLideN64 / Mupen64Plus** (hash rápido sobre o conteúdo real da TMEM + paleta CI ativa para evitar re-decodificações e re-uploads redundantes a cada carga de tile).
+- **Técnicas adotadas:**
+  - **Readback assíncrono por PBO com triple buffering (`GlFramebuffer`):** substitui `glReadPixels` síncrono em GameCube, 3DS, N64 e DS por anel de 3 PBOs (`GL_PIXEL_PACK_BUFFER`), mantendo leitura síncrona apenas no quadro frio 0 (evitando quadro preto inicial) e permitindo fallback síncrono via `-Dtouemu.gl.syncReadback=true`.
+  - **Upload de texturas sem bloqueio (`GlTextureCache` + `FastHash`):** hash 64 bits em blocos via `VarHandle` escrito do zero (MIT, zero alocações, compatível com Android) + buffer de staging persistente mapeado (`glBufferStorage`, 3 slots × 4 MiB sincronizados por `glFenceSync`, fallback automático em GL < 4.4) + cache de filtro/wrap por textura.
+  - **EFB→XFB na GPU e correções de registradores Flipper (`FlipperGpu`, `FlipperShaderGen`, `GameCubeGlBackend`):** `GENMODE` corrigido de `BP 0xF6` para `BP 0x00`, separação de `tevKonstArgb` (bit 23 = 1) e `tevRegArgb`, estágios TEV alfa completos, replicação de luminância no canal alfa de `I4`/`I8` e `glBlitFramebuffer` EFB→XFB na GPU.
+  - **Sub-superfícies `DisplayTransfer` e ETC1/ETC1A4 no 3DS (`Pica200Gpu`, `PicaShaderGen`, `N3dsGlBackend`):** `findContainingSurface` com recorte `uniform vec4 uUvRect` e decodificador limpo de blocos 4×4 ETC1/ETC1A4 (modos individual/diferencial + flip + tabela de modificadores + alfa 4 bits).
+  - **Zero `glGetError()` no caminho normal e GC para 4 núcleos:** `GlContext.checkErrorDebug` fica ativo apenas com `-Dtouemu.gl.debug=true`; launchers ajustados para G1GC com `-XX:ParallelGCThreads=2 -XX:ConcGCThreads=1` após teste empírico contra ZGC Geracional.
+
+---
+
+## Cutscenes: FMV assíncrono, GPU YUV→RGB, disco mapeado/prefetch e efeitos N64/GC (Otimização 3D · Marco 3 — implementação limpa MIT)
+
+- **Escopo:** `FmvVideoPipeline` e `AsyncDiscReader` em `core/` (Java 17 puro, Android-safe, zero LWJGL); `GlYuvConverter` (shaders GLSL 330 BT.601 para `YUV420P` e `YUY2 4:2:2`), `GameCubeGlBackend` (Flipper Fog + GPU YUY2→RGB + pré-compilação de cutscenes), `N64GlBackend` (`presentFbo` cronológico único sem tremedeira + `glClear` fast-path + blend aditivo + 10 shaders pré-compilados), `AudioOutput` (colchão de cutscene ~42 ms + recuperação sem estalos) e `InputController`/`InputBindings` (analógicos pelo teclado) em `ui/`; `GameCubeThpHle`, `GameCubeDvd` (mapeamento + prefetch + CISO O(1)), `GameCubeMemory` (`SI_SR.RDST` bit 29 / `SI_COMCSR.RDSTINT` bit 28 / Joybus `0x42`) e `FlipperShaderGen` (neblina `BP 0xEE..0xF2`) em `gamecube/`; `N3dsMvdVideoHle`, `N3dsKernelHle` (`mvd:STD` + eventos HID dedicados), `N3dsInput` (`pressed_pad_state`/`released_pad_state`) e `N3dsFileSystem` (`AsyncDiscReader` no RomFS) em `3ds/`.
+- **Documentação técnica pública consultada:**
+  - [ITU-R BT.601](https://www.itu.int/rec/R-REC-BT.601/) (matriz padrão de conversão YCbCr → RGB em estúdio para `YUV420P` e `YUY2 4:2:2`).
+  - [3dbrew — `MVD_Services` (`mvd:STD`)](https://www.3dbrew.org/wiki/MVD_Services) e [3dbrew — HID Shared Memory](https://www.3dbrew.org/wiki/HID_Shared_Memory) (`curr_pad_state`, `pressed_pad_state`, `released_pad_state`, `prev_tick` e handles de eventos HID).
+  - [YAGCD — GameCube SI (`SI_COMCSR` §5.7.6, `SI_SR` §5.7.7), Flipper Fog (`BP 0xEE..0xF2` §5.4) e formato público de vídeo `THP`](https://www.gc-forever.com/yagcd/).
+  - [n64brew wiki — RDP Blender (`P/A/M/B`) & Fill Mode](https://n64brew.dev/wiki/Reality_Display_Processor).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (leitura de disco em segundo plano/mapeada sem stalls no DMA DI, neblina do Flipper direto no fragment shader sem leitura de EFB e conversão YUY2→RGB na GPU).
+  - **Citra / Azahar** (emulação HLE de `mvd:STD` desacoplada da CPU ARM11 e eventos HID dedicados na memória compartilhada).
+  - **GLideN64 / Mupen64Plus** (uso de `glClear` para clears de tela inteira em modo FILL, decodificação de modos aditivos de mistura e apresentação cronológica única para evitar jitter em troca de framebuffers VI).
+- **Técnicas adotadas:**
+  - **FMV assíncrono + sincronia por áudio (`FmvVideoPipeline`):** thread daemon dedicada de baixa prioridade com fila limitada de lookahead (`4` quadros), pools de buffers reutilizáveis, medição exata de `decodeNanos` por quadro e descarte automático de quadros atrasados em relação ao relógio de áudio (`pollForAudioPts`), nunca bloqueando a emulação.
+  - **Mapeamento em memória + leitura antecipada (`AsyncDiscReader`):** canal persistente mapeado em janelas `MappedByteBuffer` de 256 MiB (com fallback `pread`), cache LRU de 32 blocos de 256 KiB (8 MiB) e 1 thread de prefetch sequencial de baixa prioridade (`hintPrefetch` em leituras e `DI Seek 0xAB`), eliminando chamadas repetidas `open()/close()` por DMA.
+  - **Conversão YUV→RGB e efeitos de cutscene 100% na GPU (`GlYuvConverter`, `FlipperShaderGen`, `N64GlBackend`):** shaders pré-gerados para `YUV420P`, `YUY2`, neblina linear/exponencial do Flipper e misturas/fills do N64 sem leitura do framebuffer.
+
+---
+
+## Renderização de mapa e mundo: batching, buffers persistentes, shaders de vértice/geometria e streaming GL (Otimização 3D · Marco 4 — implementação limpa MIT)
+
+- **Escopo:** `GeometryCache` (cache de geometria entre quadros + thread trabalhadora de baixa prioridade em Java 17 puro, Android-safe) e perfil de GPU dedicada (`GpuRendererConfig.isDedicatedDesktopGpu` / `recommended3dInternalScale`) em `core/`; `GlPipelineState` (cache de estado de pipeline OpenGL), `GlPersistentRingBuffer` (anel triple-buffered persistente mapeado `GL44.glBufferStorage` + `glFenceSync`), cache de localizações de uniformes + suporte a Geometry Shaders em `GlShaderLibrary`, contexto EGL compartilhado para envios assíncronos em `GlContext`, e atualização dos quatro backends 3D (`N64GlBackend`, `GameCubeGlBackend`, `N3dsGlBackend`, `NdsGlBackend`) em `ui/gl/`; `N64HleGfx` (pilha de matrizes S15.16 e decodificador `G_VTX` para GPU) + correções de precisão RDP (`Rdp`, `RdpTextures`, `RdpShaderGen`) em `n64/`; uniforms de transformação GPU em `FlipperShaderGen` em `gamecube/`; tradutor limpo PICA200 DVLE Vertex/Geometry Shader → GLSL 330 (`PicaShaderTranslator`) em `3ds/`; e estudo arquitetural do futuro backend Vulkan em [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md).
+- **Documentação técnica pública consultada:**
+  - [OpenGL 4.4 / `ARB_buffer_storage` (`glBufferStorage`, `GL_MAP_PERSISTENT_BIT`, `GL_MAP_COHERENT_BIT`, `glFenceSync`)](https://registry.khronos.org/OpenGL/specs/gl/) e [EGL 1.5 Shared Contexts (`eglCreateContext` com `share_context`)](https://registry.khronos.org/EGL/).
+  - [n64brew wiki — Fast3D / F3DEX2 / F3DZEX `G_MTX` (S15.16 split) & `G_VTX` + RDP `SetTile`/`SetTileSize`/`CVG_X_ALPHA`/`ZMODE_DEC`/`TEXEL1`](https://n64brew.dev/wiki/Reality_Display_Processor).
+  - [3dbrew — PICA200 Shader Instruction Set (DVLE opcodes, `SH_OUTMAP`, `SETEMIT`/`EMIT`)](https://www.3dbrew.org/wiki/Shader_Instruction_Set).
+  - [YAGCD — Flipper XF Position/Projection Matrix & Viewport](https://www.gc-forever.com/yagcd/).
+  - [Vulkan 1.3 Specification & `VK_EXT_graphics_pipeline_library` / Mesa RADV](https://registry.khronos.org/vulkan/) (apenas para o estudo técnico em [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md), sem implementação).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **GLideN64 / Mupen64Plus / ParaLLEl-RDP** (agrupamento de triângulos por estado, correção de perspectiva `1/w`, `TEXEL1` real de 2 ciclos, descarte `CVG_X_ALPHA`, período exato `1 << mask` de TMEM e invalidação de cache em `SetTile`/`SetTileSize`, além de *polygon offset* em `ZMODE_DEC`).
+  - **Dolphin** (cache de estado de pipeline eliminando chamadas redundantes ao driver, *ring buffer* de vértices mapeado persistentemente sem `glBufferSubData`/`glFinish` e transformação de vértices na GPU via `uPosMtx`/`uProjMtx`).
+  - **Citra / Azahar** (tradução de instruções DVLE do PICA200 para GLSL Vertex/Geometry Shaders no lugar do interpretador por vértice na CPU).
+- **Técnicas adotadas:**
+  - **Redução do custo por chamada de desenho:** `GlPipelineState` suprime trocas redundantes de programa, VAO, texturas, depth, blend, cull, scissor e polygon offset; `GlShaderLibrary.uniformLocation` elimina `glGetUniformLocation` por desenho; `GlPersistentRingBuffer` grava vértices diretamente em memória mapeada coerente triple-buffered com `glFenceSync`; `N64GlBackend` e `NdsGlBackend` agrupam triângulos consecutivos de mesmo estado em um único `glDrawArrays`.
+  - **Streaming sem sincronização:** zero `glFinish()` e zero leituras bloqueantes no caminho de renderização; `GlContext.ensureSharedUploadContext()` + `submitSharedUpload(...)` criam contexto OpenGL 3.3 Core compartilhado em thread de baixa prioridade (`TouEmu-GL-Upload`) para envios assíncronos de recursos de mapa.
+  - **Transformação na GPU e cache de geometria:** `N64HleGfx` + `RdpShaderGen` (`uUseGpuMvp`, `uMvpMatrix`), `FlipperShaderGen` (`uUseGpuTransform`, `uPosMtx`, `uProjMtx`, `uViewport`), `PicaShaderTranslator` (DVLE → GLSL 330 Vertex + Geometry Shader validado ao vivo na RX 580) e `GeometryCache` (LRU por `FastHash` + decodificação assíncrona em `TouEmu-Geom-Worker`).
+  - **Perfil RX 580 (`2×`):** detecção automática de GPUs desktop dedicadas em `GpuRendererConfig` elevando a escala interna padrão dos consoles 3D para `2×` com filtragem leve e MSAA desligado.
+
+---
+
+## CPU, threads em 4 núcleos, Dual-Core GPU, Block Linking e Idle Skipping (Otimização 3D · Marco 5 — implementação limpa MIT)
+
+- **Escopo:** `CoreThreadPolicy`, `JitStats` e `CodePageInvalidator` (bitset L1 `long[] hasCodeBits` + supressão de invalidações de overlay por hash 64 bits `onOverlayWriteRange`) em `core/` (Java 17 puro, Android-safe, zero LWJGL); `GlCommandQueue` (fila SPSC lock-free) + `GlContext.submitAsync`/`drainAsync` com `LockSupport.parkNanos` + pool de 16 pacotes assíncronos nos 4 backends 3D (`N64GlBackend`, `GameCubeGlBackend`, `N3dsGlBackend`, `NdsGlBackend`) + alinhamento `REGION_ALIGN = 23.040` em `GlPersistentRingBuffer` + prioridades em `EmulationLoop`/`AudioOutput`/`ShaderDiskCache` em `ui/`; ligação direta de blocos (`linkedNext`/`linkedBranch`), telemetria `JitStats` e *idle skipping* em `GekkoJit`/`GekkoCpu`/`GameCubeMemory`, `MipsJit`/`MipsCpu`/`N64Memory`, `Arm11Jit`/`Arm11Cpu` e `ArmJit`/`ArmCpu`.
+- **Documentação técnica pública consultada:**
+  - [Java Memory Model & `java.util.concurrent.atomic.AtomicLong` (`getPlain`/`setRelease`/`getAcquire`) + `LockSupport.parkNanos`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html) (fila SPSC sem bloqueio e espera sem busy-spin).
+  - [IBM PowerPC 750CL / Gekko User's Manual](https://wiibrew.org/wiki/Hardware/Broadway) (semântica de `b .`, `bc` sem decremento de CTR e `DEC`/`MSR_EE` para *idle skipping* exato).
+  - [ARMv6K Architecture Reference Manual](https://developer.arm.com/) (`WFI` `0xE320F003`, `b .` `0xEAFFFFFE` e loops de polling sem escrita).
+  - [GBATEK — DS Dual-Screen 3D (`POWCNT1` + `DISPCAPCNT`)](https://mgba-emu.github.io/gbatek/#ds3dvideo) (sincronismo no mesmo quadro entre motor 3D e captura de tela).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (modo Dual Core separando thread de CPU da thread de comandos GPU via fila FIFO, ligação direta entre blocos básicos no JIT, detecção de laços ociosos e invalidação por página sem varrer cada escrita de dados).
+  - **Mupen64Plus / ares / Citra / melonDS** (supressão de invalidações redundantes durante cargas de sobreposições/overlays em cutscenes comparando o conteúdo real da página de 4 KiB).
+- **Técnicas adotadas:**
+  - **Dual-Core GPU lock-free (`GlCommandQueue` + `GlContext.submitAsync`):** fila SPSC de 256 entradas com índices `acquire`/`release`, espera adaptativa via `LockSupport.parkNanos` (evitando espera ocupada em 4 núcleos) e anéis de 16 pacotes pré-alocados por backend com drenagem FIFO estrita em readbacks.
+  - **Ligação direta de blocos (*Block Linking*) e `JitStats`:** cada `CachedBlock` mantém até 2 ponteiros diretos validados por versão de página (`linkedNext` + `linkedBranch`), atingindo **`95,3%`** de saltos diretos no GameCube e **`91,9%`** no 3DS; limites `MAX_COMPILED_CLASSES` calibrados empiricamente (`512` no 3DS ARM11, `128` em GC/N64/DS) para evitar megamorfismo no HotSpot C2.
+  - **Invalidação L1 + supressão de overlay:** `hasCodeBits` em `long[]` (128 B no N64, 768 B no GameCube) + verificação `FastHash` em `onOverlayWriteRange` para DMAs `≥ 4 KiB`.
+  - **Idle skipping validado diferencialmente:** acelera `b .`, `WFI` e loops puros de leitura sem escritas cuja assinatura de registradores permanece idêntica entre iterações, validado bit a bit contra o interpretador em `Marco5CpuThreadsTest`.
+
+---
+
+## Perfil automático de hardware, perfis leves Android e base nativa Vulkan 1.1+ (Otimização 3D · Marco 6 — implementação limpa MIT)
+
+- **Escopo:** ponte JNI nativa C11 limpa `core/src/main/native/touemu_vk.c` + integração CMake/Maven/Gradle (`core/src/main/native/CMakeLists.txt`, `core/pom.xml`, `android/app/build.gradle`) + `NativeVulkan`, `HardwareProfile` (`ProfilePreset`, `ConsoleTuning`, `I3_RX580_DISCRETE_GPU`, perfis desktop genéricos e `ANDROID_LITE`/`ANDROID_BALANCED`) e `GpuRendererConfig` (`Backend.VULKAN`) em `core/`; integração automática em `OpenGlBackendFactory`, `Benchmark` e flags otimizadas nos launchers `jpackage` (`ui/pom.xml`); perfis leves na primeira execução em `android/app/src/main/java/org/example/touemu/android/AndroidSettings.java`.
+- **Documentação técnica pública consultada:**
+  - [Khronos Vulkan 1.3 / 1.4 C ABI Specification](https://registry.khronos.org/vulkan/) (`vkGetInstanceProcAddr`, `vkCreateInstance`, `vkEnumeratePhysicalDevices`, `vkGetPhysicalDeviceProperties`, `vkGetPhysicalDeviceMemoryProperties`, `vkGetPhysicalDeviceQueueFamilyProperties`, `vkEnumerateDeviceExtensionProperties`, `VK_KHR_dynamic_rendering`, `VK_EXT_graphics_pipeline_library`, `VK_EXT_descriptor_indexing`).
+  - [Mesa RADV (AMD Polaris10 / RX 580)](https://docs.mesa3d.org/drivers/radv.html) e [Android NDK Vulkan Guide](https://developer.android.com/ndk/guides/graphics/getting-started) (carregamento dinâmico de `libvulkan.so.1` via `dlopen`/`dlsym` no Linux/Android e `vulkan-1.dll` via `LoadLibraryA`/`GetProcAddress` no Windows, evitando dependência rígida em tempo de compilação).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin / DuckStation / PCSX2** (carregamento dinâmico do loader Vulkan em tempo de execução para fallback automático limpo em máquinas sem Vulkan, detecção de `VK_EXT_graphics_pipeline_library` e `VK_KHR_dynamic_rendering` para reduzir travadas de pipeline e perfis automáticos calibrados por classe de CPU+GPU).
+- **Técnicas adotadas:**
+  - **Zero dependência de SDK em tempo de build (`touemu_vk.c`):** declara apenas os structs e ponteiros de função mínimos da ABI C pública da Khronos e resolve `vkGetInstanceProcAddr` dinamicamente em runtime, compilando no desktop (Linux/Windows) e no Android NDK com o mesmo código C11.
+  - **Perfis por nível de hardware (`HardwareProfile.tuningFor`):** seleciona `2×` interno + dual-core GPU + `bgWorkers=1` em CPUs 4C com GPU dedicada (`i3 + RX 580`) e perfis mais leves (`1×`, `adaptiveFrameSkip=true`, MSAA desligado) em desktops integrados e aparelhos Android.
+
+---
+
+## Compatibilidade GameCube e Nintendo 3DS: VFPv2, PICA200, FSUSER e DI TCINT assíncrono (Pós-Marco 6 · Parte 1 — implementação limpa MIT)
+
+- **Escopo:** correções de decodificação ARMv6 VFPv2 em `Arm11Cpu`, acessos concorrentes lock-free em `N3dsMemory`, tabela `GPU_TEXCOLOR` + cópia RAM obrigatória em `RequestDma`/`SetTextureCopy` em `Pica200Gpu`, operandos alfa TEV + alpha test + orientação em `PicaShaderGen`, registradores `GPUREG_COLOR_OPERATION (0x100)` / `GPUREG_BLEND_FUNC (0x101)` e wrap modes em `N3dsGlBackend`/`GlTextureCache`, ciclo de vida SaveData/ExtData/`OpenDirectory` + carga opcional de `shared_font.bin` em `N3dsKernelHle`/`N3dsFirmware` (`3ds/`), latência assíncrona proporcional de `DI TCINT` em `GameCubeDvd`/`GameCubeConsole` e detecção opcional de `dsp_rom.bin`/`dsp_coef.bin` em `GameCubeFirmware` (`gamecube/`).
+- **Documentação técnica pública consultada:**
+  - [ARMv6 Architecture Reference Manual — VFPv2](https://developer.arm.com/) (codificação de `VMOV`/`VABS`/`VNEG`/`VSQRT` e `VCVT` pelo bit 7 `opc2`/sinal, `VMOV` de dois registradores `0xEC4`/`0xEC5` com `P=0, U=0, D=1, W=0` e modo Short Vector via `FPSCR.LEN`/`STRIDE`).
+  - [3dbrew — PICA200 GPU Internal Registers](https://www.3dbrew.org/wiki/GPU/Internal_Registers) (`GPUREG_TEXUNIT0_TYPE 0x08E` formatos `0..13` com `RGB=0` em `A4`/`A8`, `GPUREG_TEXENVi_OPERAND 0x0C1` shifts `12/15/18`, `GPUREG_COLOR_OPERATION 0x100`, `GPUREG_BLEND_FUNC 0x101`, `GPUREG_FRAGOP_ALPHA_TEST 0x104`) e [3dbrew — `FSUSER` / `FSDir` IPC & Error Codes](https://www.3dbrew.org/wiki/Filesystem_services) (`0xC8A04554` `ERR_NOT_FORMATTED`, `0xC8804478` `ERR_NOT_FOUND`, `0x0845 GetFormatInfo`, `0x080F`/`0x084C FormatSaveData`, `0x0851 CreateExtSaveData`, `0x080B OpenDirectory`).
+  - [YAGCD — GameCube DVD Interface (DI)](https://www.gc-forever.com/yagcd/) (interrupção assíncrona `DI TCINT` / `TCINTMSK` em `DISR` e temporização de transferências DMA frente ao escalonador de threads `OSThread`/`JKRHeap`).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Citra / Azahar** (ciclo de vida real de SaveData não formatado → formatação pelo jogo → criação de ExtData sob demanda, comportamento `RGB=0` em texturas somente-alfa `A4`/`A8` e isolamento de leitura concorrente de memória no renderizador assíncrono).
+  - **Dolphin** (adiamento da interrupção `DI TCINT` proporcional ao volume lido para preservar a ordenação entre `DVDReadAsync`, restauração de heap na thread chamadora e execução do callback de conclusão).
+- **Técnicas adotadas:**
+  - **Leitura concorrente sem trava (`N3dsMemory.read*Concurrent`):** a thread OpenGL lê diretamente a tabela de 2 níveis `pageDir` sem tocar o cache MRU `lastPageKey`/`lastPageData` da thread ARM11, zerando corridas de dados sem custo de sincronização no caminho quente da CPU.
+  - **Latência DI assíncrona escalonada (`GameCubeDvd.tickSlice`):** adia `DI TCINT` em `2..18` fatias quando `TCINTMSK` está ativo, permitindo que o escalonador do jogo conclua a restauração de `JKRHeap::sCurrentHeap` antes do callback de leitura.
+
+---
+
 ## Suítes públicas de precisão usadas na validação (Marco 1)
 
 Nenhuma ROM de teste é armazenada no repositório; todas são executadas externamente via `TouEmu --accuracy`:

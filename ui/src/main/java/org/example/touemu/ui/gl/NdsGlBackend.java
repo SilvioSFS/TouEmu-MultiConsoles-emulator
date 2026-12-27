@@ -2,15 +2,12 @@ package org.example.touemu.ui.gl;
 
 import org.example.touemu.nds.DsGlBackend;
 import org.example.touemu.nds.DsShaderGen;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
-
-import java.nio.FloatBuffer;
 
 /**
  * OpenGL 3.3 Core backend for Nintendo DS 3D Geometry/Rasterizer engine.
@@ -23,14 +20,16 @@ public final class NdsGlBackend implements DsGlBackend {
     private static final int FLOATS_PER_VERTEX = 10; // x, y, z, invW, r, g, b, a, s/w, t/w
     private static final int MAX_BATCH_TRIS = 512;
     private static final int MAX_BATCH_VERTS = MAX_BATCH_TRIS * 3;
+    private static final int ASYNC_SLOTS = 16;
 
     private final GlContext ctx;
     private final GlShaderLibrary shaders;
+    private final GlPipelineState pipelineState = new GlPipelineState();
     private final GlTextureCache texCache = new GlTextureCache(512);
     private final GlFramebuffer fbo;
     private final int program;
     private final int vao;
-    private final int vbo;
+    private final GlPersistentRingBuffer vertexRing;
     private final int locTex0;
     private final int locTextured;
     private final int locPolyMode;
@@ -42,8 +41,10 @@ public final class NdsGlBackend implements DsGlBackend {
     private final int locFogStart;
     private final int locFogScale;
 
-    private final FloatBuffer vertexBuf = BufferUtils.createFloatBuffer(MAX_BATCH_VERTS * FLOATS_PER_VERTEX);
     private final float[] batchData = new float[MAX_BATCH_VERTS * FLOATS_PER_VERTEX];
+    private final float[][] asyncVertPool = new float[ASYNC_SLOTS][];
+    private int asyncSlotCursor;
+    private int inFlightAsync;
     private int[] texScratch = new int[256 * 256];
 
     // Caller-side triangle batch state (flushed to TouEmu-GL thread on state change or finishFrame)
@@ -68,7 +69,8 @@ public final class NdsGlBackend implements DsGlBackend {
         this.ctx = ctx;
         GlShaderLibrary[] libBox = new GlShaderLibrary[1];
         GlFramebuffer[] fboBox = new GlFramebuffer[1];
-        int[] handles = new int[13]; // program, vao, vbo, 10 uniform locations
+        GlPersistentRingBuffer[] ringBox = new GlPersistentRingBuffer[1];
+        int[] handles = new int[12]; // program, vao, 10 uniform locations
         ctx.runSync(() -> {
             GlShaderLibrary lib = new GlShaderLibrary(ctx, "nds");
             int prog = lib.compileOrLoad("ds3d_main", DsShaderGen.vertexShader(), DsShaderGen.fragmentShader());
@@ -78,11 +80,10 @@ public final class NdsGlBackend implements DsGlBackend {
             }
             GlFramebuffer createdFbo = new GlFramebuffer(WIDTH, HEIGHT, internalScale, antiAliasing);
 
+            GlPersistentRingBuffer ring = new GlPersistentRingBuffer(GL15.GL_ARRAY_BUFFER, 1024 * 1024);
             int genVao = GL30.glGenVertexArrays();
-            int genVbo = GL15.glGenBuffers();
             GL30.glBindVertexArray(genVao);
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, genVbo);
-            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, (long) MAX_BATCH_VERTS * FLOATS_PER_VERTEX * Float.BYTES, GL15.GL_STREAM_DRAW);
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, ring.bufferId());
             int stride = FLOATS_PER_VERTEX * Float.BYTES;
             GL20.glEnableVertexAttribArray(0);
             GL20.glVertexAttribPointer(0, 4, GL11.GL_FLOAT, false, stride, 0);
@@ -94,35 +95,35 @@ public final class NdsGlBackend implements DsGlBackend {
 
             libBox[0] = lib;
             fboBox[0] = createdFbo;
+            ringBox[0] = ring;
             handles[0] = prog;
             handles[1] = genVao;
-            handles[2] = genVbo;
-            handles[3] = GL20.glGetUniformLocation(prog, "uTex0");
-            handles[4] = GL20.glGetUniformLocation(prog, "uTextured");
-            handles[5] = GL20.glGetUniformLocation(prog, "uPolyMode");
-            handles[6] = GL20.glGetUniformLocation(prog, "uPolyAlpha");
-            handles[7] = GL20.glGetUniformLocation(prog, "uAlphaTest");
-            handles[8] = GL20.glGetUniformLocation(prog, "uAlphaRef");
-            handles[9] = GL20.glGetUniformLocation(prog, "uFogEnabled");
-            handles[10] = GL20.glGetUniformLocation(prog, "uFogColor");
-            handles[11] = GL20.glGetUniformLocation(prog, "uFogStart");
-            handles[12] = GL20.glGetUniformLocation(prog, "uFogScale");
+            handles[2] = lib.uniformLocation(prog, "uTex0");
+            handles[3] = lib.uniformLocation(prog, "uTextured");
+            handles[4] = lib.uniformLocation(prog, "uPolyMode");
+            handles[5] = lib.uniformLocation(prog, "uPolyAlpha");
+            handles[6] = lib.uniformLocation(prog, "uAlphaTest");
+            handles[7] = lib.uniformLocation(prog, "uAlphaRef");
+            handles[8] = lib.uniformLocation(prog, "uFogEnabled");
+            handles[9] = lib.uniformLocation(prog, "uFogColor");
+            handles[10] = lib.uniformLocation(prog, "uFogStart");
+            handles[11] = lib.uniformLocation(prog, "uFogScale");
         });
         this.shaders = libBox[0];
         this.fbo = fboBox[0];
+        this.vertexRing = ringBox[0];
         this.program = handles[0];
         this.vao = handles[1];
-        this.vbo = handles[2];
-        this.locTex0 = handles[3];
-        this.locTextured = handles[4];
-        this.locPolyMode = handles[5];
-        this.locPolyAlpha = handles[6];
-        this.locAlphaTest = handles[7];
-        this.locAlphaRef = handles[8];
-        this.locFogEnabled = handles[9];
-        this.locFogColor = handles[10];
-        this.locFogStart = handles[11];
-        this.locFogScale = handles[12];
+        this.locTex0 = handles[2];
+        this.locTextured = handles[3];
+        this.locPolyMode = handles[4];
+        this.locPolyAlpha = handles[5];
+        this.locAlphaTest = handles[6];
+        this.locAlphaRef = handles[7];
+        this.locFogEnabled = handles[8];
+        this.locFogColor = handles[9];
+        this.locFogStart = handles[10];
+        this.locFogScale = handles[11];
     }
 
     public static NdsGlBackend tryCreate() {
@@ -141,8 +142,10 @@ public final class NdsGlBackend implements DsGlBackend {
         if (closed) return;
         batchVerts = 0;
         bDecoder = null;
+        inFlightAsync = 0;
         ctx.runSync(() -> {
             texCache.clear();
+            pipelineState.invalidate();
             clearOnGlThread(0, 1.0f);
         });
     }
@@ -153,7 +156,10 @@ public final class NdsGlBackend implements DsGlBackend {
         this.internalScale = Math.max(1, Math.min(2, internalScale));
         this.textureFiltering = textureFiltering;
         this.antiAliasing = antiAliasing;
-        ctx.runSync(() -> fbo.resize(WIDTH, HEIGHT, this.internalScale, this.antiAliasing));
+        ctx.runSync(() -> {
+            fbo.resize(WIDTH, HEIGHT, this.internalScale, this.antiAliasing);
+            pipelineState.invalidate();
+        });
     }
 
     @Override
@@ -161,7 +167,8 @@ public final class NdsGlBackend implements DsGlBackend {
         if (closed) return;
         batchVerts = 0;
         bDecoder = null;
-        ctx.runSync(() -> clearOnGlThread(clearArgb, clearDepthNdc));
+        inFlightAsync++;
+        ctx.submitAsync(() -> clearOnGlThread(clearArgb, clearDepthNdc));
     }
 
     private void clearOnGlThread(int clearArgb, float clearDepthNdc) {
@@ -177,7 +184,7 @@ public final class NdsGlBackend implements DsGlBackend {
         }
         double depth01 = Math.max(0.0, Math.min(1.0, (clearDepthNdc + 1.0) * 0.5));
         GL11.glClearDepth(depth01);
-        GL11.glDepthMask(true);
+        pipelineState.setDepth(false, GL11.GL_LEQUAL, true);
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
     }
 
@@ -247,22 +254,32 @@ public final class NdsGlBackend implements DsGlBackend {
         final int verts = batchVerts;
         if (verts == 0) return;
         batchVerts = 0;
-        ctx.runSync(() -> drawBatchOnGlThread(verts));
+        if (inFlightAsync >= ASYNC_SLOTS) {
+            ctx.drainAsync();
+            inFlightAsync = 0;
+        }
+        int floatCount = verts * FLOATS_PER_VERTEX;
+        int slot = (asyncSlotCursor++) & (ASYNC_SLOTS - 1);
+        float[] copy = asyncVertPool[slot];
+        if (copy == null || copy.length < floatCount) {
+            copy = new float[Math.max(floatCount, 1024)];
+            asyncVertPool[slot] = copy;
+        }
+        System.arraycopy(batchData, 0, copy, 0, floatCount);
+        final float[] vertsRef = copy;
+        final int attr = bAttributes, tParam = bTexParam, pParam = bPalParam, d3d = bDisp3dcnt;
+        final int aRef = bAlphaRef, fCol = bFogColor, fOff = bFogOffset, fSh = bFogShift;
+        final long tHash = bTexHash;
+        final TextureDecoder dec = bDecoder;
+        inFlightAsync++;
+        ctx.submitAsync(() -> drawBatchOnGlThread(vertsRef, verts, attr, tParam, pParam, d3d, aRef, fCol, fOff, fSh, tHash, dec));
     }
 
-    private void drawBatchOnGlThread(int verts) {
+    private void drawBatchOnGlThread(float[] vertsData, int verts,
+                                     int attributes, int texParam, int palParam, int disp3dcnt,
+                                     int alphaRef, int fogColor, int fogOffset, int fogShift,
+                                     long texContentHash, TextureDecoder decoder) {
         fbo.bindForDraw();
-
-        int attributes = bAttributes;
-        int texParam = bTexParam;
-        int palParam = bPalParam;
-        int disp3dcnt = bDisp3dcnt;
-        int alphaRef = bAlphaRef;
-        int fogColor = bFogColor;
-        int fogOffset = bFogOffset;
-        int fogShift = bFogShift;
-        long texContentHash = bTexHash;
-        TextureDecoder decoder = bDecoder;
 
         int polyAlpha = (attributes >>> 16) & 31;
         boolean translucent = polyAlpha > 0 && polyAlpha < 31;
@@ -273,17 +290,11 @@ public final class NdsGlBackend implements DsGlBackend {
         boolean fogEnabled = (disp3dcnt & 0x80) != 0 && (attributes & 0x8000) != 0;
         int format = (texParam >>> 26) & 7;
 
-        GL11.glEnable(GL11.GL_DEPTH_TEST);
-        GL11.glDepthFunc(depthEqual ? GL11.GL_EQUAL : GL11.GL_LEQUAL);
-        GL11.glDepthMask(writeDepth);
-        GL11.glDisable(GL11.GL_CULL_FACE); // Culling already performed accurately in DsGeometry
+        pipelineState.setDepth(true, depthEqual ? GL11.GL_EQUAL : GL11.GL_LEQUAL, writeDepth);
+        pipelineState.setCullFace(false); // Culling already performed accurately in DsGeometry
 
-        if (alphaBlend && (translucent || format == 1 || format == 6)) {
-            GL11.glEnable(GL11.GL_BLEND);
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        } else {
-            GL11.glDisable(GL11.GL_BLEND);
-        }
+        boolean useBlend = alphaBlend && (translucent || format == 1 || format == 6);
+        pipelineState.setBlend(useBlend, GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL14.GL_FUNC_ADD);
 
         if (format != 0 && decoder != null) {
             int texW = 8 << ((texParam >>> 20) & 7);
@@ -293,19 +304,22 @@ public final class NdsGlBackend implements DsGlBackend {
             int palBase = palParam * (format == 2 ? 8 : 16);
             long key = (((long) texBase) << 28) ^ (((long) palBase) << 12) ^ (((long) format) << 8)
                     ^ (texW ^ (texH << 4)) ^ (transparent0 ? 1L << 60 : 0L);
+            long missesBefore = texCache.misses();
             int texId = texCache.getOrUpload(key, texW, texH, texContentHash, textureFiltering, () -> {
                 int needed = texW * texH;
                 if (texScratch.length < needed) texScratch = new int[needed];
                 decoder.decode(format, texW, texH, texBase, palBase, transparent0, texScratch);
                 return texScratch;
             });
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
+            if (texCache.misses() != missesBefore) {
+                pipelineState.markTextureUnitDirty(0);
+            }
+            pipelineState.bindTexture2D(0, texId);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, mapWrap(texParam >>> 16));
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, mapWrap(texParam >>> 17));
         }
 
-        GL20.glUseProgram(program);
+        pipelineState.useProgram(program);
         if (locTex0 >= 0) GL20.glUniform1i(locTex0, 0);
         if (locTextured >= 0) GL20.glUniform1i(locTextured, format != 0 ? 1 : 0);
         if (locPolyMode >= 0) GL20.glUniform1i(locPolyMode, (attributes >>> 4) & 3);
@@ -324,28 +338,25 @@ public final class NdsGlBackend implements DsGlBackend {
             if (locFogScale >= 0) GL20.glUniform1f(locFogScale, (1 << fogShift) / 2.0f);
         }
 
-        vertexBuf.clear();
-        vertexBuf.put(batchData, 0, verts * FLOATS_PER_VERTEX);
-        vertexBuf.flip();
-
-        GL30.glBindVertexArray(vao);
-        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
-        GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, 0, vertexBuf);
-        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, verts);
-        GL30.glBindVertexArray(0);
+        int strideBytes = FLOATS_PER_VERTEX * Float.BYTES;
+        int byteOffset = vertexRing.writeFloats(vertsData, verts * FLOATS_PER_VERTEX, strideBytes);
+        int firstVertex = byteOffset / strideBytes;
+        pipelineState.bindVertexArray(vao);
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, firstVertex, verts);
     }
 
     @Override
     public void finishFrame(int[] frontBuffer) {
         if (closed) return;
-        final int pending = batchVerts;
-        batchVerts = 0;
+        if (batchVerts > 0) {
+            flushBatch();
+        }
         ctx.runSync(() -> {
-            if (pending > 0) {
-                drawBatchOnGlThread(pending);
-            }
+            // Exact same-frame readback (256x192 = 192 KiB, ~0.12 ms on RX 580): prevents 1-frame PBO
+            // lag from swapping top/bottom screens in DS dual-screen 3D games (e.g. Metroid Prime Hunters).
             fbo.readPixelsTopDownArgb(frontBuffer);
         });
+        inFlightAsync = 0;
         bDecoder = null;
         for (int i = 0; i < frontBuffer.length; i++) {
             if ((frontBuffer[i] >>> 24) == 0) {
@@ -353,6 +364,8 @@ public final class NdsGlBackend implements DsGlBackend {
             }
         }
     }
+
+    GlContext glContext() { return ctx; }
 
     @Override
     public String backendInfo() {
@@ -377,7 +390,7 @@ public final class NdsGlBackend implements DsGlBackend {
                 fbo.close();
                 texCache.clear();
                 shaders.close();
-                GL15.glDeleteBuffers(vbo);
+                vertexRing.close();
                 GL30.glDeleteVertexArrays(vao);
             });
             ctx.close();

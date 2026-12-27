@@ -1,6 +1,7 @@
 package org.example.touemu.n64;
 
 import org.example.touemu.core.CodePageInvalidator;
+import org.example.touemu.core.JitStats;
 import org.example.touemu.core.JvmBytecodeEmitter;
 
 import java.lang.invoke.MethodHandles;
@@ -58,6 +59,10 @@ final class MipsJit {
         int hits;
         Block compiled;
         boolean compileAttempted;
+        CachedBlock linkedNext;
+        int linkedNextPc;
+        CachedBlock linkedBranch;
+        int linkedBranchPc;
 
         CachedBlock(int startPc, int length, int[] insns, int startPage, int endPage,
                     int startVer, int endVer, int globalVer, boolean hasBranchDelay) {
@@ -81,6 +86,7 @@ final class MipsJit {
     private final byte[] rdram;
     private final int rdramLimit;
     private final CodePageInvalidator codePages;
+    private final JitStats stats = new JitStats();
     private boolean jitEnabled = JvmBytecodeEmitter.isJitSupported();
     private int compiledCount;
     private long jitExecutions;
@@ -97,6 +103,8 @@ final class MipsJit {
     int compiledBlockCount() { return compiledCount; }
     long jitExecutions() { return jitExecutions; }
     long cachedInterpExecutions() { return cachedInterpExecutions; }
+    JitStats stats() { return stats; }
+    JitStats.Snapshot statsSnapshot() { return stats.snapshot(compiledCount, jitExecutions, cachedInterpExecutions, codePages); }
 
     void clear() {
         Arrays.fill(cache, null);
@@ -104,6 +112,40 @@ final class MipsJit {
         Arrays.fill(profilePc, 0);
         Arrays.fill(rejectedPc, 0);
         compiledCount = 0;
+        stats.reset();
+    }
+
+    CachedBlock lookupLinkedOrDecode(CachedBlock prev, int startPc) {
+        if (prev != null) {
+            if (prev.linkedNextPc == startPc) {
+                CachedBlock next = prev.linkedNext;
+                if (next != null && codePages.isValid(next.startPage, next.endPage, next.startVer, next.endVer, next.globalVer)) {
+                    stats.recordLinkedHit();
+                    return next;
+                }
+                prev.linkedNext = null;
+                prev.linkedNextPc = 0;
+            } else if (prev.linkedBranchPc == startPc) {
+                CachedBlock br = prev.linkedBranch;
+                if (br != null && codePages.isValid(br.startPage, br.endPage, br.startVer, br.endVer, br.globalVer)) {
+                    stats.recordLinkedHit();
+                    return br;
+                }
+                prev.linkedBranch = null;
+                prev.linkedBranchPc = 0;
+            }
+        }
+        CachedBlock found = lookupOrDecode(startPc);
+        if (prev != null && found != null) {
+            if (prev.linkedNext == null) {
+                prev.linkedNext = found;
+                prev.linkedNextPc = startPc;
+            } else if (prev.linkedNextPc != startPc) {
+                prev.linkedBranch = found;
+                prev.linkedBranchPc = startPc;
+            }
+        }
+        return found;
     }
 
     CachedBlock lookupOrDecode(int startPc) {
@@ -114,12 +156,14 @@ final class MipsJit {
         CachedBlock entry = cache[slot];
         if (entry != null && entry.startPc == startPc) {
             if (codePages.isValid(entry.startPage, entry.endPage, entry.startVer, entry.endVer, entry.globalVer)) {
+                stats.recordHit();
                 return entry;
             }
             cache[slot] = null;
             profileHits[slot] = 0;
             rejectedPc[slot] = 0;
         }
+        stats.recordMiss();
         if (!jitEnabled || compiledCount >= MAX_COMPILED_CLASSES) return null;
         if (rejectedPc[slot] == startPc) return null;
         if (profilePc[slot] != startPc) {
@@ -205,8 +249,8 @@ final class MipsJit {
         int startPage = physStart >>> CodePageInvalidator.DEFAULT_PAGE_SHIFT;
         int endPage = (physStart + ((len - 1) << 2)) >>> CodePageInvalidator.DEFAULT_PAGE_SHIFT;
         int globalVer = codePages.globalVersion();
-        int startVer = codePages.markCodePage(startPage);
-        int endVer = endPage == startPage ? startVer : codePages.markCodePage(endPage);
+        int startVer = codePages.markCodePage(startPage, rdram);
+        int endVer = endPage == startPage ? startVer : codePages.markCodePage(endPage, rdram);
         int[] trimmed = Arrays.copyOf(buf, len);
         return new CachedBlock(startPc, len, trimmed, startPage, endPage, startVer, endVer, globalVer, hasBranchDelay);
     }

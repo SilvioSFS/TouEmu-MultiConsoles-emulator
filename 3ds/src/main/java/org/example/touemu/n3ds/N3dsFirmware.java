@@ -41,6 +41,7 @@ public final class N3dsFirmware {
     private static final List<String> BOOT9_NAMES = List.of("boot9.bin", "boot9_prot.bin");
     private static final List<String> BOOT11_NAMES = List.of("boot11.bin", "boot11_prot.bin");
     private static final List<String> SEEDDB_NAMES = List.of("seeddb.bin");
+    private static final List<String> SHARED_FONT_NAMES = List.of("shared_font.bin", "sharedfont.bin");
 
     private final Path directory;
     private final N3dsKeys keys;
@@ -48,19 +49,24 @@ public final class N3dsFirmware {
     private final Item boot9Item;
     private final Item boot11Item;
     private final Item seedDbItem;
+    private final Item sharedFontItem;
     private final byte[] boot9Bytes;
     private final byte[] boot11Bytes;
+    private final byte[] sharedFontBytes;
 
     private N3dsFirmware(Path directory, N3dsKeys keys, Item keysItem, Item boot9Item, Item boot11Item,
-                         Item seedDbItem, byte[] boot9Bytes, byte[] boot11Bytes) {
+                         Item seedDbItem, Item sharedFontItem, byte[] boot9Bytes, byte[] boot11Bytes,
+                         byte[] sharedFontBytes) {
         this.directory = directory;
         this.keys = keys;
         this.keysItem = keysItem;
         this.boot9Item = boot9Item;
         this.boot11Item = boot11Item;
         this.seedDbItem = seedDbItem;
+        this.sharedFontItem = sharedFontItem;
         this.boot9Bytes = boot9Bytes;
         this.boot11Bytes = boot11Bytes;
+        this.sharedFontBytes = sharedFontBytes;
     }
 
     public static N3dsFirmware inspect(Path directory) {
@@ -137,7 +143,22 @@ public final class N3dsFirmware {
         }
 
         Item seedDb = inspectSeedDb(directory);
-        return new N3dsFirmware(directory, mergedKeys, keysItem, boot9, boot11, seedDb, boot9Raw, boot11Raw);
+        Candidate fontCand = findFirst(directory, SHARED_FONT_NAMES, 4 * 1024 * 1024);
+        byte[] fontRaw = null;
+        Item sharedFont;
+        if (fontCand == null) {
+            sharedFont = new Item("Fonte Compartilhada (shared_font.bin)", null, Status.MISSING,
+                    "Opcional — ausente (usando fonte HLE embutida).");
+        } else if (fontCand.data.length >= 0x100 && fontCand.data.length <= 4 * 1024 * 1024) {
+            fontRaw = fontCand.data;
+            sharedFont = new Item("Fonte Compartilhada (shared_font.bin)", fontCand.container, Status.LOADED,
+                    "Aceito (" + fontCand.displayOrigin + ", " + (fontRaw.length / 1024) + " KiB).");
+        } else {
+            sharedFont = new Item("Fonte Compartilhada (shared_font.bin)", fontCand.container, Status.INVALID,
+                    "Tamanho inválido em " + fontCand.displayOrigin + " (" + fontCand.data.length + " bytes).");
+        }
+        return new N3dsFirmware(directory, mergedKeys, keysItem, boot9, boot11, seedDb, sharedFont,
+                boot9Raw, boot11Raw, fontRaw);
     }
 
     private static Item inspectSeedDb(Path directory) {
@@ -272,18 +293,22 @@ public final class N3dsFirmware {
     public Item boot9Item() { return boot9Item; }
     public Item boot11Item() { return boot11Item; }
     public Item seedDbItem() { return seedDbItem; }
+    public Item sharedFontItem() { return sharedFontItem; }
     public boolean hasAnyAsset() {
         return boot9Item.status() == Status.LOADED || boot11Item.status() == Status.LOADED
-                || keysItem.status() == Status.LOADED || seedDbItem.status() == Status.LOADED;
+                || keysItem.status() == Status.LOADED || seedDbItem.status() == Status.LOADED
+                || sharedFontItem.status() == Status.LOADED;
     }
     public byte[] boot9Bytes() { return boot9Bytes == null ? null : boot9Bytes.clone(); }
     public byte[] boot11Bytes() { return boot11Bytes == null ? null : boot11Bytes.clone(); }
+    public byte[] sharedFontBytes() { return sharedFontBytes == null ? null : sharedFontBytes.clone(); }
 
     public String summary() {
         return "Pasta 3DS: " + (directory == null ? "(não configurada)" : directory) + "\n"
                 + "• " + keysItem.label() + ": " + keysItem.detail() + "\n"
                 + "• " + boot9Item.label() + ": " + boot9Item.detail() + "\n"
                 + "• " + boot11Item.label() + ": " + boot11Item.detail() + "\n"
-                + "• " + seedDbItem.label() + ": " + seedDbItem.detail();
+                + "• " + seedDbItem.label() + ": " + seedDbItem.detail() + "\n"
+                + "• " + sharedFontItem.label() + ": " + sharedFontItem.detail();
     }
 }

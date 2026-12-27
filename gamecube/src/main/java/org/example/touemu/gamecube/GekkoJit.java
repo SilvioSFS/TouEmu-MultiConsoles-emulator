@@ -1,6 +1,7 @@
 package org.example.touemu.gamecube;
 
 import org.example.touemu.core.CodePageInvalidator;
+import org.example.touemu.core.JitStats;
 import org.example.touemu.core.JvmBytecodeEmitter;
 
 import java.lang.invoke.MethodHandles;
@@ -55,12 +56,17 @@ final class GekkoJit {
         final int endVer;
         final int globalVer;
         final boolean endsWithBranch;
+        final boolean idleCandidate;
         int hits;
         Block compiled;
         boolean compileAttempted;
+        CachedBlock linkedNext;
+        int linkedNextPc;
+        CachedBlock linkedBranch;
+        int linkedBranchPc;
 
         CachedBlock(int startPc, int length, int[] insns, int startPage, int endPage,
-                    int startVer, int endVer, int globalVer, boolean endsWithBranch) {
+                    int startVer, int endVer, int globalVer, boolean endsWithBranch, boolean idleCandidate) {
             this.startPc = startPc;
             this.length = length;
             this.insns = insns;
@@ -70,6 +76,7 @@ final class GekkoJit {
             this.endVer = endVer;
             this.globalVer = globalVer;
             this.endsWithBranch = endsWithBranch;
+            this.idleCandidate = idleCandidate;
         }
     }
 
@@ -77,6 +84,7 @@ final class GekkoJit {
     private final int[] decodeBuf = new int[MAX_BLOCK_INSNS];
     private final GameCubeMemory mem;
     private final CodePageInvalidator codePages;
+    private final JitStats stats = new JitStats();
     private boolean jitEnabled = JvmBytecodeEmitter.isJitSupported();
     private int compiledCount;
     private long jitExecutions;
@@ -92,10 +100,47 @@ final class GekkoJit {
     int compiledBlockCount() { return compiledCount; }
     long jitExecutions() { return jitExecutions; }
     long cachedInterpExecutions() { return cachedInterpExecutions; }
+    JitStats stats() { return stats; }
+    JitStats.Snapshot statsSnapshot() { return stats.snapshot(compiledCount, jitExecutions, cachedInterpExecutions, codePages); }
 
     void clear() {
         java.util.Arrays.fill(cache, null);
         compiledCount = 0;
+        stats.reset();
+    }
+
+    /** Fast direct-linked block lookup falling back to cache table and decoder. */
+    CachedBlock lookupLinkedOrDecode(CachedBlock prev, int startPc) {
+        if (prev != null) {
+            if (prev.linkedNextPc == startPc) {
+                CachedBlock next = prev.linkedNext;
+                if (next != null && codePages.isValid(next.startPage, next.endPage, next.startVer, next.endVer, next.globalVer)) {
+                    stats.recordLinkedHit();
+                    return next;
+                }
+                prev.linkedNext = null;
+                prev.linkedNextPc = 0;
+            } else if (prev.linkedBranchPc == startPc) {
+                CachedBlock br = prev.linkedBranch;
+                if (br != null && codePages.isValid(br.startPage, br.endPage, br.startVer, br.endVer, br.globalVer)) {
+                    stats.recordLinkedHit();
+                    return br;
+                }
+                prev.linkedBranch = null;
+                prev.linkedBranchPc = 0;
+            }
+        }
+        CachedBlock found = lookupOrDecode(startPc);
+        if (prev != null && found != null) {
+            if (prev.linkedNext == null) {
+                prev.linkedNext = found;
+                prev.linkedNextPc = startPc;
+            } else if (prev.linkedNextPc != startPc) {
+                prev.linkedBranch = found;
+                prev.linkedBranchPc = startPc;
+            }
+        }
+        return found;
     }
 
     /** Looks up or builds a valid cached basic block at {@code startPc}, or returns null if outside MEM1. */
@@ -106,8 +151,10 @@ final class GekkoJit {
         CachedBlock entry = cache[slot];
         if (entry != null && entry.startPc == startPc
                 && codePages.isValid(entry.startPage, entry.endPage, entry.startVer, entry.endVer, entry.globalVer)) {
+            stats.recordHit();
             return entry;
         }
+        stats.recordMiss();
         entry = decodeBlock(startPc, phys);
         cache[slot] = entry;
         return entry;
@@ -171,10 +218,37 @@ final class GekkoJit {
         int startPage = physStart >>> CodePageInvalidator.DEFAULT_PAGE_SHIFT;
         int endPage = (physStart + ((len - 1) << 2)) >>> CodePageInvalidator.DEFAULT_PAGE_SHIFT;
         int globalVer = codePages.globalVersion();
-        int startVer = codePages.markCodePage(startPage);
-        int endVer = endPage == startPage ? startVer : codePages.markCodePage(endPage);
+        byte[] ram = mem.rawMem1();
+        int startVer = codePages.markCodePage(startPage, ram);
+        int endVer = endPage == startPage ? startVer : codePages.markCodePage(endPage, ram);
         int[] trimmed = java.util.Arrays.copyOf(buf, len);
-        return new CachedBlock(startPc, len, trimmed, startPage, endPage, startVer, endVer, globalVer, endsWithBranch);
+        boolean idleCand = isPureIdleCandidate(trimmed, len, startPc);
+        return new CachedBlock(startPc, len, trimmed, startPage, endPage, startVer, endVer, globalVer, endsWithBranch, idleCand);
+    }
+
+    /**
+     * Detects side-effect-free PowerPC polling loops (loads + compare/test + conditional branch back
+     * to {@code startPc}, zero stores/calls/SPR/FPU ops) safe for state-verified idle skipping.
+     */
+    private static boolean isPureIdleCandidate(int[] insns, int len, int startPc) {
+        if (len < 2 || len > 5) return false;
+        int last = insns[len - 1];
+        int lastOp = last >>> 26;
+        if (lastOp != 16) return false; // Must end with conditional branch (bc) without LR/CTR decrement
+        if ((last & 1) != 0) return false; // LK=1 (call)
+        int bo = (last >>> 21) & 0x1F;
+        if ((bo & 4) == 0) return false; // Decrements CTR -> not a pure polling loop
+        int bd = ((short) (last & 0xFFFC));
+        int target = ((last & 2) != 0) ? bd : (startPc + ((len - 1) << 2) + bd);
+        if (target != startPc) return false;
+        for (int i = 0; i < len - 1; i++) {
+            int op = insns[i] >>> 26;
+            // Allow only pure loads (lwz=32, lbz=34, lhz=40), cmpi=11, cmpli=10, andi.=28, ori=24, rlwinm=21, addi/addis=14/15
+            if (op != 32 && op != 34 && op != 40 && op != 10 && op != 11 && op != 28 && op != 24 && op != 21 && op != 14 && op != 15) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isBlockTerminator(int op, int insn) {

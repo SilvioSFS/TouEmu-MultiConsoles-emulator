@@ -1,5 +1,6 @@
 package org.example.touemu.ui.gl;
 
+import org.example.touemu.core.CoreThreadPolicy;
 import org.example.touemu.core.GpuRendererConfig;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.egl.EGL;
@@ -12,6 +13,8 @@ import org.lwjgl.egl.EXTPlatformBase;
 import org.lwjgl.egl.EXTPlatformDevice;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GL41;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.sdl.SDLInit;
@@ -40,34 +43,61 @@ import java.util.function.BooleanSupplier;
 public final class GlContext implements AutoCloseable {
     private enum Mode { SDL3, EGL }
 
+    public static final boolean DEBUG_GL = Boolean.getBoolean("touemu.gl.debug");
     private static final AtomicInteger THREAD_SEQ = new AtomicInteger(1);
+    private static final ThreadLocal<GlContext> CURRENT_ON_THREAD = new ThreadLocal<>();
+    private static final int TIMER_QUERY_RING = 4;
 
     private final Thread glThread;
     private volatile Mode mode;
     private volatile long sdlWindow;
     private volatile long sdlContext;
     private volatile long eglDisplay;
+    private volatile long eglConfig;
     private volatile long eglSurface;
     private volatile long eglContext;
+    private volatile long sharedUploadEglContext;
+    private Thread sharedUploadThread;
+    private final java.util.concurrent.ArrayBlockingQueue<Runnable> sharedUploadQueue =
+            new java.util.concurrent.ArrayBlockingQueue<>(64);
+    private volatile boolean sharedUploadReady;
+    private volatile boolean sharedUploadActive;
     private volatile GLCapabilities capabilities;
     private volatile String vendor = "";
     private volatile String renderer = "";
     private volatile String version = "";
     private volatile boolean programBinarySupported;
+    private volatile boolean timerQuerySupported;
     private volatile boolean initReady;
     private volatile boolean initSuccess;
     private volatile boolean closed;
 
-    // Zero-allocation single-slot handoff mailbox (protected by submitLock for multi-caller safety)
+    // Per-frame GL profiling state (mutated exclusively on glThread)
+    private final int[] timerQueries = new int[TIMER_QUERY_RING];
+    private final boolean[] queryInFlight = new boolean[TIMER_QUERY_RING];
+    private boolean timerQueriesCreated;
+    private boolean timerQueryActive;
+    private int timerWriteIdx;
+    private int timerReadIdx;
+    private long lastGpuRealNanos;
+    private long frameTextureUploadNanos;
+    private long frameShaderCompileNanos;
+    private volatile long frameReadbackNanos;
+
+    // Lock-free SPSC command ring for Dual-Core GPU execution + synchronous FIFO barrier
     private final Object submitLock = new Object();
-    private volatile Runnable pendingTask;
+    private final GlCommandQueue commandQueue = new GlCommandQueue(GlCommandQueue.DEFAULT_CAPACITY);
+    private volatile boolean glParked;
     private volatile Thread waitingCaller;
+    private volatile boolean syncDone;
     private volatile Throwable taskError;
     private volatile boolean shutdownRequested;
+    private long asyncCommandsSubmitted;
 
     private GlContext() {
         this.glThread = new Thread(this::glThreadMain, "TouEmu-GL-" + THREAD_SEQ.getAndIncrement());
         this.glThread.setDaemon(true);
+        CoreThreadPolicy.applyGpuPriority(this.glThread);
     }
 
     /**
@@ -121,24 +151,31 @@ public final class GlContext implements AutoCloseable {
         }
 
         // Dedicated GL command loop: context stays permanently current on this thread until close()!
-        while (!shutdownRequested) {
-            Runnable task = pendingTask;
+        int emptySpins = 0;
+        while (!shutdownRequested || !commandQueue.isEmpty()) {
+            Runnable task = commandQueue.poll();
             if (task == null) {
-                LockSupport.park();
+                if (shutdownRequested) break;
+                if (++emptySpins <= 16) {
+                    Thread.onSpinWait();
+                    continue;
+                }
+                glParked = true;
+                if (commandQueue.isEmpty() && !shutdownRequested) {
+                    LockSupport.parkNanos(500_000L);
+                }
+                glParked = false;
+                emptySpins = 0;
                 continue;
             }
-            Throwable err = null;
+            emptySpins = 0;
             try {
                 task.run();
             } catch (Throwable t) {
-                err = t;
-            }
-            taskError = err;
-            pendingTask = null;
-            Thread caller = waitingCaller;
-            waitingCaller = null;
-            if (caller != null) {
-                LockSupport.unpark(caller);
+                // Async task exception (sync tasks capture into taskError inside their wrapper)
+                if (DEBUG_GL) {
+                    t.printStackTrace(System.err);
+                }
             }
         }
 
@@ -146,8 +183,41 @@ public final class GlContext implements AutoCloseable {
     }
 
     /**
+     * Submits a non-blocking OpenGL command onto the dedicated GPU thread (Dual-Core GPU mode).
+     * Falls back to synchronous execution when dual-core GPU mode is disabled or when already on the GL thread.
+     */
+    public void submitAsync(Runnable task) {
+        if (closed || shutdownRequested || task == null) return;
+        if (Thread.currentThread() == glThread) {
+            task.run();
+            return;
+        }
+        if (!CoreThreadPolicy.isDualCoreGpuEnabled()) {
+            runSync(task);
+            return;
+        }
+        synchronized (submitLock) {
+            if (closed || shutdownRequested) return;
+            if (commandQueue.offerWithBackpressure(task, glThread)) {
+                asyncCommandsSubmitted++;
+                if (glParked) {
+                    LockSupport.unpark(glThread);
+                }
+            }
+        }
+    }
+
+    /** Blocks only until all previously submitted async GPU commands have completed in FIFO order. */
+    public void drainAsync() {
+        if (closed || Thread.currentThread() == glThread) return;
+        runSync(() -> {});
+    }
+
+    public long asyncCommandsSubmitted() { return asyncCommandsSubmitted; }
+
+    /**
      * Executes {@code task} synchronously on this context's dedicated OpenGL thread where the
-     * context is permanently current. If called from the GL thread itself, runs inline immediately.
+     * context is permanently current. Drains all preceding async commands in strict FIFO order.
      */
     public void runSync(Runnable task) {
         if (closed || task == null) return;
@@ -158,11 +228,34 @@ public final class GlContext implements AutoCloseable {
         synchronized (submitLock) {
             if (closed || shutdownRequested) return;
             taskError = null;
-            waitingCaller = Thread.currentThread();
-            pendingTask = task;
-            LockSupport.unpark(glThread);
-            while (pendingTask != null && !shutdownRequested && glThread.isAlive()) {
-                LockSupport.parkNanos(1_000_000L);
+            syncDone = false;
+            final Thread caller = Thread.currentThread();
+            waitingCaller = caller;
+            Runnable syncWrapper = () -> {
+                try {
+                    task.run();
+                } catch (Throwable t) {
+                    taskError = t;
+                } finally {
+                    syncDone = true;
+                    waitingCaller = null;
+                    LockSupport.unpark(caller);
+                }
+            };
+            if (!commandQueue.offerWithBackpressure(syncWrapper, glThread)) {
+                waitingCaller = null;
+                return;
+            }
+            if (glParked) {
+                LockSupport.unpark(glThread);
+            }
+            int waitSpins = 0;
+            while (!syncDone && !shutdownRequested && glThread.isAlive()) {
+                if (++waitSpins <= 8) {
+                    Thread.onSpinWait();
+                } else {
+                    LockSupport.parkNanos(200_000L);
+                }
             }
             Throwable err = taskError;
             taskError = null;
@@ -196,13 +289,239 @@ public final class GlContext implements AutoCloseable {
     public String renderer() { return renderer; }
     public String version() { return version; }
     public boolean isProgramBinarySupported() { return programBinarySupported; }
+    public boolean isTimerQuerySupported() { return timerQuerySupported; }
+    public long currentReadbackNanos() { return frameReadbackNanos; }
     public String driverCacheKey() { return vendor + "|" + renderer + "|" + version; }
+
+    /**
+     * Checks OpenGL error ONLY when {@code -Dtouemu.gl.debug=true} is enabled; complete no-op on
+     * normal execution paths so {@code glGetError()} never stalls the GL driver.
+     */
+    public static int checkErrorDebug(String site) {
+        if (!DEBUG_GL) return 0;
+        int err = GL11.glGetError();
+        if (err != GL11.GL_NO_ERROR) {
+            System.err.println("[TouEmu-GL-DEBUG] glGetError=0x" + Integer.toHexString(err) + " @ " + site);
+        }
+        return err;
+    }
+
+    /** Records CPU-side GL texture upload time on the active GL thread. */
+    static void recordTextureUploadNanos(long nanos) {
+        if (nanos <= 0L) return;
+        GlContext cur = CURRENT_ON_THREAD.get();
+        if (cur != null) cur.frameTextureUploadNanos += nanos;
+    }
+
+    /** Records CPU-side GL shader compile/link/binary-load time on the active GL thread. */
+    static void recordShaderCompileNanos(long nanos) {
+        if (nanos <= 0L) return;
+        GlContext cur = CURRENT_ON_THREAD.get();
+        if (cur != null) cur.frameShaderCompileNanos += nanos;
+    }
+
+    /** Records CPU-side GL framebuffer readback ({@code glReadPixels}/blit) time on the active GL thread. */
+    static void recordFramebufferReadbackNanos(long nanos) {
+        if (nanos <= 0L) return;
+        GlContext cur = CURRENT_ON_THREAD.get();
+        if (cur != null) cur.frameReadbackNanos += nanos;
+    }
+
+    /**
+     * Starts per-frame OpenGL hardware timer query ({@code GL_TIME_ELAPSED}) and resets
+     * per-frame GL counters without stalling the GPU pipeline.
+     */
+    public void beginFrameTiming() {
+        if (closed) return;
+        runSync(() -> {
+            frameTextureUploadNanos = 0L;
+            frameShaderCompileNanos = 0L;
+            frameReadbackNanos = 0L;
+            if (!timerQuerySupported) return;
+            ensureTimerQueriesOnGlThread();
+            pollCompletedQueriesOnGlThread();
+            if (!timerQueryActive && !queryInFlight[timerWriteIdx]) {
+                try {
+                    GL15.glBeginQuery(GL33.GL_TIME_ELAPSED, timerQueries[timerWriteIdx]);
+                    timerQueryActive = true;
+                } catch (Throwable ignored) {
+                    timerQuerySupported = false;
+                }
+            }
+        });
+    }
+
+    /**
+     * Ends the active {@code GL_TIME_ELAPSED} query (if any), polls completed GPU timer queries
+     * non-blockingly, and copies {@code [gpuRealNs, textureUploadNs, shaderCompileNs, fbReadbackNs]}
+     * into {@code out4} (zero allocations).
+     */
+    public void endFrameTiming(long[] out4) {
+        if (out4 == null || out4.length < 4) return;
+        if (closed) {
+            out4[0] = out4[1] = out4[2] = out4[3] = 0L;
+            return;
+        }
+        runSync(() -> {
+            if (timerQuerySupported && timerQueryActive) {
+                try {
+                    GL15.glEndQuery(GL33.GL_TIME_ELAPSED);
+                    queryInFlight[timerWriteIdx] = true;
+                    timerWriteIdx = (timerWriteIdx + 1) % TIMER_QUERY_RING;
+                } catch (Throwable ignored) {
+                    timerQuerySupported = false;
+                } finally {
+                    timerQueryActive = false;
+                }
+            }
+            if (timerQuerySupported) {
+                pollCompletedQueriesOnGlThread();
+            }
+            out4[0] = lastGpuRealNanos;
+            out4[1] = frameTextureUploadNanos;
+            out4[2] = frameShaderCompileNanos;
+            out4[3] = frameReadbackNanos;
+            frameTextureUploadNanos = 0L;
+            frameShaderCompileNanos = 0L;
+            frameReadbackNanos = 0L;
+        });
+    }
+
+    private void ensureTimerQueriesOnGlThread() {
+        if (timerQueriesCreated) return;
+        try {
+            GL15.glGenQueries(timerQueries);
+            timerQueriesCreated = true;
+        } catch (Throwable ignored) {
+            timerQuerySupported = false;
+        }
+    }
+
+    private void pollCompletedQueriesOnGlThread() {
+        if (!timerQueriesCreated) return;
+        for (int i = 0; i < TIMER_QUERY_RING; i++) {
+            if (!queryInFlight[timerReadIdx]) break;
+            int id = timerQueries[timerReadIdx];
+            if (GL15.glGetQueryObjecti(id, GL15.GL_QUERY_RESULT_AVAILABLE) == 0) {
+                break;
+            }
+            long elapsed = GL33.glGetQueryObjectui64(id, GL15.GL_QUERY_RESULT);
+            if (elapsed >= 0L) {
+                lastGpuRealNanos = elapsed;
+            }
+            queryInFlight[timerReadIdx] = false;
+            timerReadIdx = (timerReadIdx + 1) % TIMER_QUERY_RING;
+        }
+    }
+
+    public boolean isSharedUploadContextActive() { return sharedUploadActive; }
+
+    /**
+     * Lazily creates a shared OpenGL 3.3 Core context on a low-priority background upload thread
+     * ({@code TouEmu-GL-Upload}) sharing textures and buffer objects with the main context for
+     * lock-free map texture/geometry streaming without {@code glFinish}.
+     */
+    public synchronized boolean ensureSharedUploadContext() {
+        if (closed) return false;
+        if (sharedUploadReady) return sharedUploadActive;
+        sharedUploadReady = true;
+        if (mode != Mode.EGL || eglDisplay == 0L || eglContext == 0L) {
+            sharedUploadActive = false;
+            return false;
+        }
+        boolean[] ok = new boolean[1];
+        Object lock = new Object();
+        boolean[] done = new boolean[1];
+        sharedUploadThread = new Thread(() -> {
+            long shareCtx = EGL10.EGL_NO_CONTEXT;
+            long shareSurf = EGL10.EGL_NO_SURFACE;
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                if (EGL14.eglBindAPI(EGL14.EGL_OPENGL_API)) {
+                    IntBuffer ctxAttribs = stack.ints(
+                            EGL15.EGL_CONTEXT_MAJOR_VERSION, 3,
+                            EGL15.EGL_CONTEXT_MINOR_VERSION, 3,
+                            EGL15.EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL15.EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                            EGL10.EGL_NONE
+                    );
+                    shareCtx = EGL10.eglCreateContext(eglDisplay, eglConfig, eglContext, ctxAttribs);
+                    if (shareCtx != EGL10.EGL_NO_CONTEXT) {
+                        boolean cur = EGL10.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, shareCtx);
+                        if (!cur && eglConfig != 0L) {
+                            IntBuffer pbAttribs = stack.ints(EGL10.EGL_WIDTH, 16, EGL10.EGL_HEIGHT, 16, EGL10.EGL_NONE);
+                            shareSurf = EGL10.eglCreatePbufferSurface(eglDisplay, eglConfig, pbAttribs);
+                            cur = shareSurf != EGL10.EGL_NO_SURFACE
+                                    && EGL10.eglMakeCurrent(eglDisplay, shareSurf, shareSurf, shareCtx);
+                        }
+                        if (cur) {
+                            GL.createCapabilities();
+                            sharedUploadEglContext = shareCtx;
+                            ok[0] = true;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                ok[0] = false;
+            }
+            synchronized (lock) {
+                sharedUploadActive = ok[0];
+                done[0] = true;
+                lock.notifyAll();
+            }
+            if (!ok[0]) {
+                if (shareCtx != EGL10.EGL_NO_CONTEXT) {
+                    try { EGL10.eglDestroyContext(eglDisplay, shareCtx); } catch (Throwable ignored) { }
+                }
+                if (shareSurf != EGL10.EGL_NO_SURFACE) {
+                    try { EGL10.eglDestroySurface(eglDisplay, shareSurf); } catch (Throwable ignored) { }
+                }
+                return;
+            }
+            while (!shutdownRequested && !closed) {
+                Runnable job;
+                try {
+                    job = sharedUploadQueue.take();
+                } catch (InterruptedException e) {
+                    if (shutdownRequested || closed) break;
+                    continue;
+                }
+                try {
+                    job.run();
+                } catch (Throwable ignored) { }
+            }
+            try {
+                EGL10.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT);
+                if (shareSurf != EGL10.EGL_NO_SURFACE) EGL10.eglDestroySurface(eglDisplay, shareSurf);
+                if (shareCtx != EGL10.EGL_NO_CONTEXT) EGL10.eglDestroyContext(eglDisplay, shareCtx);
+            } catch (Throwable ignored) { }
+            sharedUploadEglContext = 0L;
+        }, "TouEmu-GL-Upload-" + THREAD_SEQ.getAndIncrement());
+        sharedUploadThread.setDaemon(true);
+        sharedUploadThread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2));
+        sharedUploadThread.start();
+        synchronized (lock) {
+            long deadline = System.nanoTime() + 1_000_000_000L;
+            while (!done[0] && System.nanoTime() < deadline) {
+                try { lock.wait(25L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+            }
+        }
+        return sharedUploadActive;
+    }
+
+    /** Submits a non-blocking async texture/geometry upload task to the shared GL context (no glFinish). */
+    public boolean submitSharedUpload(Runnable task) {
+        if (closed || task == null || !sharedUploadActive) return false;
+        return sharedUploadQueue.offer(task);
+    }
 
     @Override
     public void close() {
         if (closed) return;
         closed = true;
         shutdownRequested = true;
+        if (sharedUploadThread != null) {
+            sharedUploadThread.interrupt();
+            try { sharedUploadThread.join(1000L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
         LockSupport.unpark(glThread);
         if (Thread.currentThread() != glThread) {
             try {
@@ -348,6 +667,7 @@ public final class GlContext implements AutoCloseable {
                 return false;
             }
             finalizeOnGlThread(Mode.EGL, 0L, 0L, display, surface, context, caps);
+            this.eglConfig = config;
             return true;
         } catch (Throwable t) {
             if (display != EGL10.EGL_NO_DISPLAY) {
@@ -384,10 +704,21 @@ public final class GlContext implements AutoCloseable {
         this.version = safeStr(GL11.glGetString(GL11.GL_VERSION));
         this.programBinarySupported = (caps.OpenGL41 || caps.GL_ARB_get_program_binary)
                 && GL11.glGetInteger(GL41.GL_NUM_PROGRAM_BINARY_FORMATS) > 0;
+        this.timerQuerySupported = caps.OpenGL33 || caps.GL_ARB_timer_query;
+        CURRENT_ON_THREAD.set(this);
     }
 
     private void destroyNativeOnGlThread() {
         try {
+            if (timerQueryActive) {
+                try { GL15.glEndQuery(GL33.GL_TIME_ELAPSED); } catch (Throwable ignored) { }
+                timerQueryActive = false;
+            }
+            if (timerQueriesCreated) {
+                try { GL15.glDeleteQueries(timerQueries); } catch (Throwable ignored) { }
+                timerQueriesCreated = false;
+            }
+            CURRENT_ON_THREAD.remove();
             if (mode == Mode.SDL3) {
                 SDLVideo.SDL_GL_MakeCurrent(sdlWindow, 0L);
                 SDLVideo.SDL_GL_DestroyContext(sdlContext);

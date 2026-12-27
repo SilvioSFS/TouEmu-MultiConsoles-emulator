@@ -23,7 +23,7 @@ public final class PicaShaderGen {
 
                 void main() {
                     float ndcX = (aPosW.x / uFbSize.x) * 2.0 - 1.0;
-                    float ndcY = 1.0 - (aPosW.y / uFbSize.y) * 2.0;
+                    float ndcY = (aPosW.y / uFbSize.y) * 2.0 - 1.0;
                     float ndcZ = clamp(aPosW.z, 0.0, 1.0) * 2.0 - 1.0;
                     gl_Position = vec4(ndcX, ndcY, ndcZ, 1.0);
                     vColor = aColor;
@@ -46,16 +46,18 @@ public final class PicaShaderGen {
                 """;
     }
 
-    /** DisplayTransfer blit fragment shader with optional vertical flip. */
+    /** DisplayTransfer blit fragment shader with sub-rectangle UV crop and optional vertical flip. */
     public static String blitFragmentShader() {
         return """
                 #version 330 core
                 in vec2 vUv;
                 uniform sampler2D uTex;
                 uniform int uFlipY;
+                uniform vec4 uUvRect; // x=u0, y=v0, z=uScale, w=vScale
                 out vec4 fragColor;
                 void main() {
-                    vec2 uv = vec2(vUv.x, uFlipY != 0 ? (1.0 - vUv.y) : vUv.y);
+                    vec2 local = vec2(vUv.x, uFlipY != 0 ? (1.0 - vUv.y) : vUv.y);
+                    vec2 uv = uUvRect.xy + local * uUvRect.zw;
                     fragColor = texture(uTex, uv);
                 }
                 """;
@@ -78,7 +80,7 @@ public final class PicaShaderGen {
 
                 vec2 mapUv(vec2 uv) {
                     if (uRotate != 0) {
-                        return vec2(1.0 - uv.y, uv.x);
+                        return vec2(uv.y, 1.0 - uv.x);
                     }
                     return uv;
                 }
@@ -113,7 +115,7 @@ public final class PicaShaderGen {
      */
     public static String stateKey(int[] regs) {
         StringBuilder sb = new StringBuilder(128);
-        sb.append("pica_t").append(regs[0x080] & 1);
+        sb.append("pica2_t").append(regs[0x080] & 1);
         for (int s = 0; s < 6; s++) {
             int base = s < 4 ? (0x0C0 + s * 8) : (0x0F0 + (s - 4) * 8);
             sb.append('_').append(Integer.toHexString(regs[base]))
@@ -137,6 +139,7 @@ public final class PicaShaderGen {
                 uniform int uTex0Enabled;
                 uniform ivec4 uTevSrc[6];   // x=srcReg, y=combReg, z=opReg, w=scaleReg
                 uniform vec4 uTevConst[6];
+                uniform int uAlphaTest;     // GPUREG_FRAGOP_ALPHA_TEST (0x104)
 
                 out vec4 fragColor;
 
@@ -215,13 +218,23 @@ public final class PicaShaderGen {
                         vec3 rgb = clamp(combineRgb(combReg & 15, c0, c1, c2) * rgbScale, 0.0, 1.0);
 
                         float a0 = applyAlphaOp(selectSrc((srcReg >> 16) & 15, primary, tex0, kcol, prev), (opReg >> 12) & 7);
-                        float a1 = applyAlphaOp(selectSrc((srcReg >> 20) & 15, primary, tex0, kcol, prev), (opReg >> 16) & 7);
-                        float a2 = applyAlphaOp(selectSrc((srcReg >> 24) & 15, primary, tex0, kcol, prev), (opReg >> 20) & 7);
+                        float a1 = applyAlphaOp(selectSrc((srcReg >> 20) & 15, primary, tex0, kcol, prev), (opReg >> 15) & 7);
+                        float a2 = applyAlphaOp(selectSrc((srcReg >> 24) & 15, primary, tex0, kcol, prev), (opReg >> 18) & 7);
                         float alpScale = float(1 << min(2, (scaleReg >> 16) & 3));
                         float alp = clamp(combineAlpha((combReg >> 16) & 15, a0, a1, a2) * alpScale, 0.0, 1.0);
                         prev = vec4(rgb, alp);
                     }
-                    fragColor = anyCfg ? prev : (primary * tex0);
+                    vec4 outColor = anyCfg ? prev : (primary * tex0);
+                    if ((uAlphaTest & 1) != 0) {
+                        int fn = (uAlphaTest >> 4) & 7;
+                        int aByte = int(clamp(outColor.a, 0.0, 1.0) * 255.0 + 0.5);
+                        int ref = (uAlphaTest >> 8) & 255;
+                        bool pass = (fn == 1) || (fn == 2 && aByte == ref) || (fn == 3 && aByte != ref)
+                                || (fn == 4 && aByte < ref) || (fn == 5 && aByte <= ref)
+                                || (fn == 6 && aByte > ref) || (fn == 7 && aByte >= ref);
+                        if (!pass) discard;
+                    }
+                    fragColor = outColor;
                 }
                 """;
     }
@@ -234,6 +247,7 @@ public final class PicaShaderGen {
         sb.append("in vec4 vColor;\nin vec2 vUv;\n");
         sb.append("uniform sampler2D uTex0;\n");
         sb.append("uniform vec4 uTevConst[6];\n");
+        sb.append("uniform int uAlphaTest;\n");
         sb.append("out vec4 fragColor;\n");
         sb.append("void main() {\n");
         sb.append("  vec4 primary = clamp(vColor, 0.0, 1.0);\n");
@@ -256,16 +270,22 @@ public final class PicaShaderGen {
             String rgbExpr = combineExpr(combReg & 0xF, s0, s1, s2, "vec3(0.0)", "vec3(1.0)", true);
 
             String a0 = alphaOpExpr(srcExpr((srcReg >>> 16) & 0xF, s), (opReg >>> 12) & 7);
-            String a1 = alphaOpExpr(srcExpr((srcReg >>> 20) & 0xF, s), (opReg >>> 16) & 7);
-            String a2 = alphaOpExpr(srcExpr((srcReg >>> 24) & 0xF, s), (opReg >>> 20) & 7);
+            String a1 = alphaOpExpr(srcExpr((srcReg >>> 20) & 0xF, s), (opReg >>> 15) & 7);
+            String a2 = alphaOpExpr(srcExpr((srcReg >>> 24) & 0xF, s), (opReg >>> 18) & 7);
             String aExpr = combineExpr((combReg >>> 16) & 0xF, a0, a1, a2, "0.0", "1.0", false);
             sb.append("  prev = vec4(").append(rgbExpr).append(", ").append(aExpr).append(");\n");
         }
-        if (anyCfg) {
-            sb.append("  fragColor = prev;\n");
-        } else {
-            sb.append("  fragColor = primary * tex0;\n");
-        }
+        sb.append(anyCfg ? "  vec4 outColor = prev;\n" : "  vec4 outColor = primary * tex0;\n");
+        sb.append("  if ((uAlphaTest & 1) != 0) {\n");
+        sb.append("    int fn = (uAlphaTest >> 4) & 7;\n");
+        sb.append("    int aByte = int(clamp(outColor.a, 0.0, 1.0) * 255.0 + 0.5);\n");
+        sb.append("    int ref = (uAlphaTest >> 8) & 255;\n");
+        sb.append("    bool pass = (fn == 1) || (fn == 2 && aByte == ref) || (fn == 3 && aByte != ref)\n");
+        sb.append("        || (fn == 4 && aByte < ref) || (fn == 5 && aByte <= ref)\n");
+        sb.append("        || (fn == 6 && aByte > ref) || (fn == 7 && aByte >= ref);\n");
+        sb.append("    if (!pass) discard;\n");
+        sb.append("  }\n");
+        sb.append("  fragColor = outColor;\n");
         sb.append("}\n");
         return sb.toString();
     }

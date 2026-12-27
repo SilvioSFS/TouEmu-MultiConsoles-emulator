@@ -1,6 +1,7 @@
 package org.example.touemu.n3ds;
 
 import org.example.touemu.core.CodePageInvalidator;
+import org.example.touemu.core.JitStats;
 import org.example.touemu.core.JvmBytecodeEmitter;
 
 import java.lang.invoke.MethodHandles;
@@ -31,7 +32,7 @@ final class Arm11Jit {
     static final int CACHE_MASK = CACHE_SIZE - 1;
     static final int MAX_BLOCK_INSNS = 32;
     static final int COMPILE_THRESHOLD = 256;
-    private static final int MAX_COMPILED_CLASSES = 128;
+    private static final int MAX_COMPILED_CLASSES = 512;
     private static final int MIN_JIT_BLOCK_INSNS = 3;
 
     private static final String CPU_CLASS = "org/example/touemu/n3ds/Arm11Cpu";
@@ -54,12 +55,17 @@ final class Arm11Jit {
         final int startVer;
         final int endVer;
         final int globalVer;
+        final boolean idleCandidate;
         int hits;
         Block compiled;
         boolean compileAttempted;
+        CachedBlock linkedNext;
+        int linkedNextPc;
+        CachedBlock linkedBranch;
+        int linkedBranchPc;
 
         CachedBlock(int startPc, int length, int[] insns, int startPage, int endPage,
-                    int startVer, int endVer, int globalVer) {
+                    int startVer, int endVer, int globalVer, boolean idleCandidate) {
             this.startPc = startPc;
             this.length = length;
             this.insns = insns;
@@ -68,6 +74,7 @@ final class Arm11Jit {
             this.startVer = startVer;
             this.endVer = endVer;
             this.globalVer = globalVer;
+            this.idleCandidate = idleCandidate;
         }
     }
 
@@ -75,6 +82,7 @@ final class Arm11Jit {
     private final int[] decodeBuf = new int[MAX_BLOCK_INSNS];
     private final N3dsMemory mem;
     private final CodePageInvalidator codePages;
+    private final JitStats stats = new JitStats();
     private boolean jitEnabled = JvmBytecodeEmitter.isJitSupported();
     private int compiledCount;
     private long jitExecutions;
@@ -90,10 +98,46 @@ final class Arm11Jit {
     int compiledBlockCount() { return compiledCount; }
     long jitExecutions() { return jitExecutions; }
     long cachedInterpExecutions() { return cachedInterpExecutions; }
+    JitStats stats() { return stats; }
+    JitStats.Snapshot statsSnapshot() { return stats.snapshot(compiledCount, jitExecutions, cachedInterpExecutions, codePages); }
 
     void clear() {
         Arrays.fill(cache, null);
         compiledCount = 0;
+        stats.reset();
+    }
+
+    CachedBlock lookupLinkedOrDecode(CachedBlock prev, int startPc) {
+        if (prev != null) {
+            if (prev.linkedNextPc == startPc) {
+                CachedBlock next = prev.linkedNext;
+                if (next != null && codePages.isValid(next.startPage, next.endPage, next.startVer, next.endVer, next.globalVer)) {
+                    stats.recordLinkedHit();
+                    return next;
+                }
+                prev.linkedNext = null;
+                prev.linkedNextPc = 0;
+            } else if (prev.linkedBranchPc == startPc) {
+                CachedBlock br = prev.linkedBranch;
+                if (br != null && codePages.isValid(br.startPage, br.endPage, br.startVer, br.endVer, br.globalVer)) {
+                    stats.recordLinkedHit();
+                    return br;
+                }
+                prev.linkedBranch = null;
+                prev.linkedBranchPc = 0;
+            }
+        }
+        CachedBlock found = lookupOrDecode(startPc);
+        if (prev != null && found != null) {
+            if (prev.linkedNext == null) {
+                prev.linkedNext = found;
+                prev.linkedNextPc = startPc;
+            } else if (prev.linkedNextPc != startPc) {
+                prev.linkedBranch = found;
+                prev.linkedBranchPc = startPc;
+            }
+        }
+        return found;
     }
 
     CachedBlock lookupOrDecode(int startPc) {
@@ -103,8 +147,10 @@ final class Arm11Jit {
         CachedBlock entry = cache[slot];
         if (entry != null && entry.startPc == startPc
                 && codePages.isValid(entry.startPage, entry.endPage, entry.startVer, entry.endVer, entry.globalVer)) {
+            stats.recordHit();
             return entry;
         }
+        stats.recordMiss();
         entry = decodeBlock(startPc, startPage);
         cache[slot] = entry;
         return entry;
@@ -166,7 +212,30 @@ final class Arm11Jit {
         int startVer = codePages.markCodePage(startPage);
         int endVer = endPage == startPage ? startVer : codePages.markCodePage(endPage);
         int[] trimmed = Arrays.copyOf(buf, len);
-        return new CachedBlock(startPc, len, trimmed, startPage, endPage, startVer, endVer, globalVer);
+        boolean idleCand = isPureIdleCandidate(trimmed, len, startPc);
+        return new CachedBlock(startPc, len, trimmed, startPage, endPage, startVer, endVer, globalVer, idleCand);
+    }
+
+    private static boolean isPureIdleCandidate(int[] insns, int len, int startPc) {
+        if (len < 2 || len > 5) return false;
+        int last = insns[len - 1];
+        if (((last >>> 25) & 7) != 5 || (last & (1 << 24)) != 0) return false; // Must end with B (not BL)
+        int imm24 = (last << 8) >> 8;
+        int target = startPc + ((len - 1) << 2) + 8 + (imm24 << 2);
+        if (target != startPc) return false;
+        for (int i = 0; i < len - 1; i++) {
+            int ins = insns[i];
+            int op = (ins >>> 25) & 7;
+            // Allow only LDR (op=2, bit 20=1) and DataProc CMP/TST/MOV/AND (op=0 or 1, not writing PC)
+            if (op == 2) {
+                if ((ins & (1 << 20)) == 0) return false; // STR -> not pure idle
+            } else if (op == 0 || op == 1) {
+                if (((ins >>> 12) & 15) == 15) return false;
+            } else {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isBlockTerminator(int insn) {

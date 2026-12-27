@@ -1,25 +1,26 @@
 package org.example.touemu.gamecube;
 
+import org.example.touemu.core.AsyncDiscReader;
 import org.example.touemu.core.RomImage;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.channels.FileChannel;
-import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
 /**
- * Clean-room GameCube DVD Interface (DI 0xCC006000), disc stream reader (ISO/GCM, CISO, GCZ)
- * and DOL executable loader per public YAGCD documentation.
+ * Clean-room GameCube DVD Interface (DI 0xCC006000), memory-mapped disc stream reader with
+ * background sequential prefetch (ISO/GCM, CISO, GCZ) and DOL executable loader per public YAGCD.
  */
-public final class GameCubeDvd {
+public final class GameCubeDvd implements AutoCloseable {
     public record DolLoadResult(boolean loaded, int entryPoint, int bytesLoaded, String note) {}
 
     private final RomImage rom;
     private final GameCubeDisc disc;
+    private AsyncDiscReader reader;
+    private byte[] dmaScratch = new byte[65536];
 
     // DI hardware registers (0xCC006000..0xCC006024)
     private int disr;
@@ -33,9 +34,11 @@ public final class GameCubeDvd {
     private int diimmbuf;
     private int dicfg = 1;
     private int dmaReadCount;
+    private int pendingTransferSlices;
 
     // CISO / GCZ metadata cached on demand
     private byte[] cisoMap;
+    private int[] cisoPhysBlocks;
     private int cisoBlockSize;
     private int gczBlockSize;
     private long[] gczOffsets;
@@ -54,9 +57,26 @@ public final class GameCubeDvd {
         dimar = dilength = dicr = diimmbuf = 0;
         dicfg = 1;
         dmaReadCount = 0;
+        pendingTransferSlices = 0;
     }
 
     public int dmaReadCount() { return dmaReadCount; }
+    public AsyncDiscReader asyncReader() { return reader; }
+
+    private AsyncDiscReader ensureReader() throws IOException {
+        if (reader == null) {
+            reader = new AsyncDiscReader(rom);
+        }
+        return reader;
+    }
+
+    @Override
+    public void close() {
+        if (reader != null) {
+            reader.close();
+            reader = null;
+        }
+    }
 
     /**
      * Loads the main DOL executable from the disc (or directly if the image is a raw .dol)
@@ -183,21 +203,32 @@ public final class GameCubeDvd {
     private void executeCommand(GameCubeMemory mem) {
         int cmd = (dicmdbuf0 >>> 24) & 0xFF;
         boolean dma = (dicr & 2) != 0;
+        int readLen = 0;
         switch (cmd) {
-            case 0xA8 -> { // Read Disc (DMA)
+            case 0xA8 -> { // Read Disc (DMA) — memory-mapped + zero-alloc scratch + non-blocking prefetch
                 long discOff = Integer.toUnsignedLong(dicmdbuf1) << 2;
                 int len = Math.min(dilength, dicmdbuf2);
                 if (dma && len > 0) {
                     try {
-                        byte[] chunk = readDiscBytes(discOff, len);
-                        mem.writeBytes(0x8000_0000 | dimar, chunk, 0, chunk.length);
-                        dimar += chunk.length;
-                        dilength = Math.max(0, dilength - chunk.length);
-                        dmaReadCount++;
+                        readLen = readDiscIntoScratch(discOff, len);
+                        if (readLen > 0) {
+                            mem.writeBytes(0x8000_0000 | dimar, dmaScratch, 0, readLen);
+                            dimar += readLen;
+                            dilength = Math.max(0, dilength - readLen);
+                            dmaReadCount++;
+                        }
                     } catch (IOException ignored) {
                         disr |= 0x04; // DEINT
                     }
                 }
+            }
+            case 0xAB -> { // Seek -> trigger non-blocking background prefetch at target offset
+                long seekOff = Integer.toUnsignedLong(dicmdbuf1) << 2;
+                try {
+                    if (disc.format() == GameCubeDisc.Format.ISO_GCM) {
+                        ensureReader().hintPrefetch(seekOff);
+                    }
+                } catch (IOException ignored) { }
             }
             case 0x12 -> { // Inquiry -> write standard GC DVD drive revision info
                 if (dma && dilength >= 32) {
@@ -210,6 +241,24 @@ public final class GameCubeDvd {
             case 0xE0 -> diimmbuf = 0; // Request Error -> No Error
             default -> { }
         }
+        boolean deferIrq = cmd == 0xA8 && dma && (disr & 0x08) != 0;
+        if (deferIrq) {
+            // Defer DI TCINT proportionally to transfer size (2..18 slices ≈ 2..20 ms) so
+            // DVDReadAsync callers and OS threads finish post-submit state restoration
+            // (e.g., JKRHeap::sCurrentHeap in Luigi's Mansion) before DI completion fires.
+            pendingTransferSlices = Math.max(2, Math.min(18, 2 + (readLen >>> 14)));
+            return;
+        }
+        dicr &= ~1;     // Clear TSTART
+        disr |= 0x10;   // TCINT (transfer complete)
+        updatePiIrq(mem);
+    }
+
+    /** Completes any deferred async DI DMA transfer interrupt once its slice latency elapses. */
+    public void tickSlice(GameCubeMemory mem) {
+        if (pendingTransferSlices <= 0) return;
+        pendingTransferSlices--;
+        if (pendingTransferSlices > 0) return;
         dicr &= ~1;     // Clear TSTART
         disr |= 0x10;   // TCINT (transfer complete)
         updatePiIrq(mem);
@@ -224,6 +273,20 @@ public final class GameCubeDvd {
 
     private void updatePiIrq(GameCubeMemory mem) {
         mem.setPiInterrupt(GameCubeMemory.PI_IRQ_DI, isInterruptActive());
+    }
+
+    private int readDiscIntoScratch(long discOffset, int length) throws IOException {
+        if (length <= 0) return 0;
+        if (dmaScratch.length < length) {
+            dmaScratch = new byte[Math.max(length, dmaScratch.length * 2)];
+        }
+        if (disc.format() == GameCubeDisc.Format.ISO_GCM || disc.format() == GameCubeDisc.Format.DOL) {
+            return ensureReader().readInto(discOffset, dmaScratch, 0, length);
+        }
+        byte[] chunk = readDiscBytes(discOffset, length);
+        int n = Math.min(length, chunk.length);
+        System.arraycopy(chunk, 0, dmaScratch, 0, n);
+        return n;
     }
 
     public byte[] readDiscBytes(long discOffset, int length) throws IOException {
@@ -241,6 +304,12 @@ public final class GameCubeDvd {
             byte[] hdr = readRaw(0, 0x8000);
             cisoBlockSize = ByteBuffer.wrap(hdr, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
             cisoMap = Arrays.copyOfRange(hdr, 8, 0x8000);
+            cisoPhysBlocks = new int[cisoMap.length];
+            int phys = 0;
+            for (int i = 0; i < cisoMap.length; i++) {
+                cisoPhysBlocks[i] = phys;
+                if (cisoMap[i] == 1) phys++;
+            }
         }
         if (cisoBlockSize <= 0) return new byte[length];
         byte[] out = new byte[length];
@@ -251,11 +320,9 @@ public final class GameCubeDvd {
             int inBlock = (int) (off % cisoBlockSize);
             int chunk = Math.min(length - pos, cisoBlockSize - inBlock);
             if (blockIdx >= 0 && blockIdx < cisoMap.length && cisoMap[blockIdx] == 1) {
-                int physBlock = 0;
-                for (int i = 0; i < blockIdx; i++) if (cisoMap[i] == 1) physBlock++;
-                long physOff = 0x8000L + (long) physBlock * cisoBlockSize + inBlock;
-                byte[] part = readRaw(physOff, chunk);
-                System.arraycopy(part, 0, out, pos, Math.min(chunk, part.length));
+                long physOff = 0x8000L + (long) cisoPhysBlocks[blockIdx] * cisoBlockSize + inBlock;
+                int got = ensureReader().readInto(physOff, out, pos, chunk);
+                if (got < 0) break;
             }
             pos += chunk;
         }
@@ -317,19 +384,6 @@ public final class GameCubeDvd {
 
     private byte[] readRaw(long offset, int length) throws IOException {
         if (length <= 0) return new byte[0];
-        if (!rom.isStreamed()) {
-            byte[] all = rom.bytes();
-            if (offset >= all.length) return new byte[0];
-            int avail = (int) Math.min(length, all.length - offset);
-            return Arrays.copyOfRange(all, (int) offset, (int) offset + avail);
-        }
-        try (FileChannel ch = FileChannel.open(rom.path(), StandardOpenOption.READ)) {
-            if (offset >= ch.size()) return new byte[0];
-            int avail = (int) Math.min(length, ch.size() - offset);
-            ByteBuffer buf = ByteBuffer.allocate(avail);
-            ch.position(offset);
-            while (buf.hasRemaining() && ch.read(buf) >= 0) { }
-            return buf.array();
-        }
+        return ensureReader().readBytes(offset, length);
     }
 }

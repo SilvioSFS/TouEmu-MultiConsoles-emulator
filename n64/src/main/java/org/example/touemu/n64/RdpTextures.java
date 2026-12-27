@@ -1,5 +1,6 @@
 package org.example.touemu.n64;
 
+import org.example.touemu.core.FastHash;
 import org.example.touemu.core.StateCodec;
 
 import java.util.Arrays;
@@ -18,10 +19,15 @@ public final class RdpTextures {
         int left, top, right, bottom;
     }
 
+    public RdpTextures() {
+        reset();
+    }
+
     void reset() {
         Arrays.fill(memory, (byte) 0);
         Arrays.fill(palette, 0);
         for (int i = 0; i < tiles.length; i++) tiles[i] = new Tile();
+        Arrays.fill(cachedTileVersion, 0L);
         address = width = bits = 0;
         tmemVersion++;
     }
@@ -36,6 +42,24 @@ public final class RdpTextures {
         return Math.max(1, Math.min(256, t.bottom - t.top + 1));
     }
 
+    /** Hardware wrap period in S: {@code 1 << maskS} when masked and unclamped, else {@link #tileWidth}. */
+    public int tileWrapWidth(int index) {
+        Tile t = tiles[index & 7];
+        int mask = (t.flags >>> 4) & 15;
+        boolean clamp = (t.flags & 512) != 0;
+        if (mask > 0 && !clamp) return Math.max(1, Math.min(256, 1 << mask));
+        return tileWidth(index);
+    }
+
+    /** Hardware wrap period in T: {@code 1 << maskT} when masked and unclamped, else {@link #tileHeight}. */
+    public int tileWrapHeight(int index) {
+        Tile t = tiles[index & 7];
+        int mask = (t.flags >>> 14) & 15;
+        boolean clamp = (t.flags & (512 << 10)) != 0;
+        if (mask > 0 && !clamp) return Math.max(1, Math.min(256, 1 << mask));
+        return tileHeight(index);
+    }
+
     public int tileLeft(int index) { return tiles[index & 7].left; }
     public int tileTop(int index) { return tiles[index & 7].top; }
     public int tileFlags(int index) { return tiles[index & 7].flags; }
@@ -47,16 +71,54 @@ public final class RdpTextures {
                 ^ ((long) (modes & 0x4000) << 16);
     }
 
+    private final long[] cachedTileHash = new long[8];
+    private final long[] cachedTileVersion = new long[8];
+    private final int[] cachedTileModes = new int[8];
+
     public long tileContentHash(int index, int modes) {
-        Tile t = tiles[index & 7];
-        return tmemVersion * 0x9E3779B97F4A7C15L ^ tileCacheKey(index, modes) ^ ((long) t.flags << 32);
+        int idx = index & 7;
+        int modeBits = modes & 0x4000;
+        if (cachedTileVersion[idx] == tmemVersion && cachedTileModes[idx] == modeBits) {
+            return cachedTileHash[idx];
+        }
+        Tile t = tiles[idx];
+        int w = tileWrapWidth(idx);
+        int h = tileWrapHeight(idx);
+        int bpp = Math.max(4, t.bits);
+        int rowBytes = t.stride > 0 ? t.stride : Math.max(8, (w * bpp + 7) >>> 3);
+        int byteLen = Math.min(memory.length, Math.max(16, rowBytes * h));
+        int base = t.base & 4095;
+        int palStart = (t.format == 2 && t.bits == 4) ? ((t.flags >>> 16) & 0xF0) : 0;
+        long seed = (((long) t.format) << 48) ^ (((long) t.bits) << 40) ^ (((long) w) << 28)
+                ^ (((long) h) << 16) ^ (((long) palStart) << 8) ^ modeBits
+                ^ (((long) base) << 20) ^ (((long) t.stride) << 4) ^ (t.flags & 0x3FF_FF);
+        long h64;
+        if (base + byteLen <= memory.length) {
+            h64 = FastHash.hashBytes64(memory, base, byteLen, seed);
+        } else {
+            int first = memory.length - base;
+            h64 = FastHash.hashBytes64(memory, base, first, seed);
+            h64 = FastHash.hashBytes64(memory, 0, Math.min(memory.length, byteLen - first), h64);
+        }
+        if (t.format == 2) { // CI4/CI8 paletted: fold exact active palette slice into content hash
+            int palCount = t.bits == 4 ? 16 : 256;
+            long ph = h64;
+            for (int i = 0; i < palCount; i++) {
+                ph = FastHash.mix64(ph ^ palette[(palStart + i) & 255]);
+            }
+            h64 = ph;
+        }
+        cachedTileHash[idx] = h64;
+        cachedTileVersion[idx] = tmemVersion;
+        cachedTileModes[idx] = modeBits;
+        return h64;
     }
 
-    /** Decodes an N64 TMEM tile into linear ARGB8888 pixels for OpenGL texture cache upload. */
+    /** Decodes an N64 TMEM tile at its exact hardware wrap dimensions into linear ARGB8888 pixels. */
     public void decodeTileToArgb(int index, int modes, int[] outArgb) {
         Tile tile = tiles[index & 7];
-        int w = tileWidth(index);
-        int h = tileHeight(index);
+        int w = tileWrapWidth(index);
+        int h = tileWrapHeight(index);
         for (int y = 0; y < h; y++) {
             int row = y * w;
             for (int x = 0; x < w; x++) {
@@ -66,8 +128,9 @@ public final class RdpTextures {
         }
     }
 
-    void command(int op, int a, int b, byte[] ram) {
-        Tile tile = tiles[(b >>> 24) & 7];
+    public void command(int op, int a, int b, byte[] ram) {
+        int tileIdx = (b >>> 24) & 7;
+        Tile tile = tiles[tileIdx];
         int s = (a >>> 12) & 4095, t = a & 4095;
         int endS = (b >>> 12) & 4095, endT = b & 4095;
         switch (op) {
@@ -83,6 +146,7 @@ public final class RdpTextures {
                 tile.stride = ((a >>> 9) & 511) * 8;
                 if (tile.bits == 32) tile.stride *= 2; // RG and BA use separate banks on hardware.
                 tile.flags = b;
+                cachedTileVersion[tileIdx] = 0L;
             }
             case 0x30 -> {
                 int start = address + ((t >> 2) * width + (s >> 2)) * 2;
@@ -106,6 +170,7 @@ public final class RdpTextures {
                 tile.top = t >> 2;
                 tile.right = endS >> 2;
                 tile.bottom = endT >> 2;
+                cachedTileVersion[tileIdx] = 0L;
                 if (op == 0x34) {
                     int count = ((tile.right - tile.left + 1) * bits + 7) / 8;
                     for (int y = tile.top; y <= tile.bottom; y++) {

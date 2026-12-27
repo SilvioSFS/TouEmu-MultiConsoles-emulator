@@ -208,6 +208,19 @@ touemu_nes/fast:
 .PHONY : touemu_nes/fast
 
 #=============================================================================
+# Target rules for targets named touemu_vk
+
+# Build rule for target.
+touemu_vk: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 touemu_vk
+.PHONY : touemu_vk
+
+# fast build rule for target.
+touemu_vk/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_vk.dir/build.make CMakeFiles/touemu_vk.dir/build
+.PHONY : touemu_vk/fast
+
+#=============================================================================
 # Target rules for targets named mgba-version-info
 
 # Build rule for target.
@@ -377,6 +390,30 @@ nes_bridge.c.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_nes.dir/build.make CMakeFiles/touemu_nes.dir/nes_bridge.c.s
 .PHONY : nes_bridge.c.s
 
+touemu_vk.o: touemu_vk.c.o
+.PHONY : touemu_vk.o
+
+# target to build an object file
+touemu_vk.c.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_vk.dir/build.make CMakeFiles/touemu_vk.dir/touemu_vk.c.o
+.PHONY : touemu_vk.c.o
+
+touemu_vk.i: touemu_vk.c.i
+.PHONY : touemu_vk.i
+
+# target to preprocess a source file
+touemu_vk.c.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_vk.dir/build.make CMakeFiles/touemu_vk.dir/touemu_vk.c.i
+.PHONY : touemu_vk.c.i
+
+touemu_vk.s: touemu_vk.c.s
+.PHONY : touemu_vk.s
+
+# target to generate assembly for a file
+touemu_vk.c.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/touemu_vk.dir/build.make CMakeFiles/touemu_vk.dir/touemu_vk.c.s
+.PHONY : touemu_vk.c.s
+
 # Help Target
 help:
 	@echo "The following are some of the valid targets for this Makefile:"
@@ -395,6 +432,7 @@ help:
 	@echo "... mgba"
 	@echo "... touemu_mgba"
 	@echo "... touemu_nes"
+	@echo "... touemu_vk"
 	@echo "... binjnes-source/src/cartdb.o"
 	@echo "... binjnes-source/src/cartdb.i"
 	@echo "... binjnes-source/src/cartdb.s"
@@ -413,6 +451,9 @@ help:
 	@echo "... nes_bridge.o"
 	@echo "... nes_bridge.i"
 	@echo "... nes_bridge.s"
+	@echo "... touemu_vk.o"
+	@echo "... touemu_vk.i"
+	@echo "... touemu_vk.s"
 .PHONY : help
 
 

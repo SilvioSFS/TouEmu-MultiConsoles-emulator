@@ -27,11 +27,11 @@ public final class ShaderDiskCache {
     public record BinaryEntry(int format, byte[] bytes) { }
 
     private static final ExecutorService ASYNC_POOL = Executors.newFixedThreadPool(
-            Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() / 2)),
+            CoreThreadPolicy.maxBackgroundWorkers(),
             r -> {
                 Thread t = new Thread(r, "touemu-shader-async");
                 t.setDaemon(true);
-                t.setPriority(Thread.NORM_PRIORITY - 1);
+                CoreThreadPolicy.applyBackgroundPriority(t);
                 return t;
             });
 

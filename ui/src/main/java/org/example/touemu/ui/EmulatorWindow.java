@@ -126,6 +126,11 @@ final class EmulatorWindow extends JFrame {
     private final JMenuItem reset = new JMenuItem("Resetar");
     private final JMenuItem saveState = new JMenuItem("Salvar estado rápido");
     private final JMenuItem loadState = new JMenuItem("Carregar estado rápido");
+    private final JMenuItem markProblemScene = new JMenuItem("Marcar cena problemática…");
+    private final JCheckBoxMenuItem showPerfPanel = new JCheckBoxMenuItem("Painel de desempenho (gráfico por etapa)");
+    private final PerformancePanel perfPanel = new PerformancePanel();
+    private final ProblematicSceneStore sceneStore = new ProblematicSceneStore();
+    private final Timer perfPanelTimer = new Timer(125, event -> refreshPerfPanel());
     private final JMenuItem screenshot = new JMenuItem("Capturar imagem…");
     private final JMenuItem savedStates = new JMenuItem("Estados salvos…");
     private final JMenuItem cheatMenu = new JMenuItem("Códigos de trapaça…");
@@ -199,7 +204,17 @@ final class EmulatorWindow extends JFrame {
         scroll.getVerticalScrollBar().setUnitIncrement(24);
         scroll.getHorizontalScrollBar().setUnitIncrement(24);
         add(scroll, BorderLayout.CENTER);
-        add(createFooter(), BorderLayout.SOUTH);
+        JPanel southContainer = new JPanel(new BorderLayout());
+        southContainer.setOpaque(false);
+        boolean panelVisible = settings.flag("performance.panel", false);
+        perfPanel.setVisible(panelVisible);
+        showPerfPanel.setSelected(panelVisible);
+        southContainer.add(perfPanel, BorderLayout.NORTH);
+        southContainer.add(createFooter(), BorderLayout.SOUTH);
+        add(southContainer, BorderLayout.SOUTH);
+        if (panelVisible) {
+            perfPanelTimer.start();
+        }
         applyTheme();
 
         chooser.setDialogTitle(UiText.text("Abrir ROM"));
@@ -245,6 +260,7 @@ final class EmulatorWindow extends JFrame {
                     fullscreenDevice.setFullScreenWindow(null);
                 }
                 housekeeping.stop();
+                perfPanelTimer.stop();
                 if (themeTransition != null) {
                     themeTransition.stop();
                     themeTransition = null;
@@ -752,6 +768,17 @@ final class EmulatorWindow extends JFrame {
         detailedMetrics.addActionListener(event -> settings.set("performance.detailedMetrics", detailedMetrics.isSelected()));
         perf.add(detailedMetrics);
 
+        showPerfPanel.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F8, 0));
+        showPerfPanel.setToolTipText("Exibe o gráfico empilhado de tempo por quadro (9 etapas), FPS, 1% mais lento e picos >2x.");
+        showPerfPanel.addActionListener(event -> togglePerfPanel(showPerfPanel.isSelected()));
+        perf.add(showPerfPanel);
+
+        markProblemScene.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_M,
+                InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
+        markProblemScene.setToolTipText("Salva save state, descrição e últimos 10s de telemetria em ~/.emulador/cenas-problematicas/.");
+        markProblemScene.addActionListener(event -> markProblematicScene());
+        perf.add(markProblemScene);
+
         perf.addSeparator();
         JMenu gpuMenu = new JMenu("Renderizador 3D (N64, DS, GC, 3DS)");
         ButtonGroup gpuGroup = new ButtonGroup();
@@ -982,7 +1009,40 @@ final class EmulatorWindow extends JFrame {
             }
         };
         OpenGlBackendFactory.attachIfEnabled(opened);
+        warmup3dConsoleIfEnabled(opened);
         return opened;
+    }
+
+    /**
+     * Runs a brief bounded silent JIT/shader warmup (up to 12 frames / 250 ms) on 3D consoles
+     * during background loading and restores the exact frame-0 state before gameplay begins,
+     * cutting cold-start worst-frame spikes without skipping intros.
+     */
+    private static void warmup3dConsoleIfEnabled(Console console) {
+        if ("false".equalsIgnoreCase(System.getProperty("touemu.jit.warmup"))) return;
+        ConsoleType type = console.type();
+        if ((type != ConsoleType.NDS && type != ConsoleType.N64
+                && type != ConsoleType.GAMECUBE && type != ConsoleType.N3DS)
+                || !console.supportsSnapshots()) {
+            return;
+        }
+        try {
+            short[] pcmScratch = new short[4096];
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(250);
+            for (int i = 0; i < 12 && System.nanoTime() < deadline; i++) {
+                console.runFrame();
+                while (console.audio().drainSamples(pcmScratch) > 0) {
+                    // discard warmup audio
+                }
+            }
+            // Full reset guarantees HLE kernel handles, GPU FBO surfaces, DVD and audio start cleanly at frame 0.
+            console.reset();
+            while (console.audio().drainSamples(pcmScratch) > 0) {
+                // ensure clean audio FIFO at frame 0
+            }
+        } catch (RuntimeException ignored) {
+            // Best-effort warmup; never fail ROM open
+        }
     }
 
     private Console openLink(RomImage firstRom, RomImage secondRom) throws IOException {
@@ -1222,6 +1282,7 @@ final class EmulatorWindow extends JFrame {
         boolean snapshots = enabled && console.supportsSnapshots();
         saveState.setEnabled(snapshots);
         loadState.setEnabled(snapshots && quickState != null);
+        markProblemScene.setEnabled(snapshots);
         screenshot.setEnabled(enabled);
         savedStates.setEnabled(snapshots);
         boolean ds = enabled && console instanceof NdsConsole;
@@ -1499,6 +1560,71 @@ final class EmulatorWindow extends JFrame {
             }
         } catch (RuntimeException e) {
             showEmulationError(e);
+        } finally {
+            restartEmulation();
+        }
+    }
+
+    private void togglePerfPanel(boolean visible) {
+        settings.set("performance.panel", visible);
+        perfPanel.setVisible(visible);
+        if (visible) {
+            refreshPerfPanel();
+            perfPanelTimer.start();
+        } else {
+            perfPanelTimer.stop();
+        }
+        revalidate();
+        repaint();
+    }
+
+    private void refreshPerfPanel() {
+        if (!perfPanel.isVisible()) return;
+        var snap = emulation.stageMetricsSnapshot();
+        var summary = org.example.touemu.core.FrameStageMetrics.summarize(snap);
+        perfPanel.update(snap, summary);
+    }
+
+    private void markProblematicScene() {
+        if (console == null || !console.supportsSnapshots()) {
+            JOptionPane.showMessageDialog(this,
+                    UiText.text("O console atual não suporta save state para marcar cena problemática."),
+                    UiText.text("Marcar cena problemática"), JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        stopEmulation();
+        controls.setRumble(false);
+        try {
+            var last10s = emulation.stageMetricsSnapshot();
+            byte[] stateBytes = console.captureState();
+            String description = JOptionPane.showInputDialog(this,
+                    UiText.text("Descrição curta da cena (ex.: Cutscene inicial da mansão / Mapa Hyrule Field):"),
+                    UiText.text("Marcar cena problemática"),
+                    JOptionPane.QUESTION_MESSAGE);
+            if (description == null) {
+                return;
+            }
+            Path savedDir = sceneStore.save(
+                    console.rom(),
+                    console.frameRate(),
+                    OpenGlBackendFactory.activeBackendLabel(console),
+                    description,
+                    stateBytes,
+                    last10s
+            );
+            var summary = org.example.touemu.core.FrameStageMetrics.summarize(last10s);
+            String msg = "Cena problemática salva em:\n" + savedDir.toAbsolutePath() + "\n\n"
+                    + summary.culprit().headline() + "\n"
+                    + "Diagnóstico: " + summary.culprit().recommendation() + "\n\n"
+                    + "Para reproduzir no benchmark sem interface:\n"
+                    + "java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar --benchmark-scene \""
+                    + savedDir.toAbsolutePath() + "\" --frames 300";
+            JOptionPane.showMessageDialog(this, msg, UiText.text("Cena problemática salva"),
+                    JOptionPane.INFORMATION_MESSAGE);
+        } catch (IOException | RuntimeException e) {
+            JOptionPane.showMessageDialog(this,
+                    UiText.text("Não foi possível salvar a cena problemática: ") + e.getMessage(),
+                    UiText.text("Marcar cena problemática"), JOptionPane.ERROR_MESSAGE);
         } finally {
             restartEmulation();
         }
@@ -2072,7 +2198,7 @@ final class EmulatorWindow extends JFrame {
                     + boot.expectedBytes() + ")";
             case INVALID_ARCHIVE -> "ZIP de BIOS inválido em " + boot.path().orElseThrow() + ": usando inicialização direta";
             case INVALID_CONTENT -> "BIOS inválida em " + boot.path().orElseThrow() + ": usando inicialização direta";
-            case NOT_REQUIRED -> "O NES inicia pelo cartucho.";
+            case NOT_REQUIRED -> console.type() == ConsoleType.NES ? "O NES inicia pelo cartucho." : "";
         });
         bootStatus.setText(bootMessage);
         bootStatus.setToolTipText(bootMessage.isEmpty() ? null : bootMessage);

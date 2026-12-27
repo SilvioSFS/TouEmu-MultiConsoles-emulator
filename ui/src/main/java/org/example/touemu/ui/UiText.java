@@ -261,6 +261,10 @@ final class UiText {
             A gravação atingiu o limite de tamanho.|The recording reached the file size limit.
             A gravação foi interrompida.|The recording was interrupted.
             A gravação foi encerrada porque a fila de escrita ficou cheia.|Recording stopped because the write queue was full.
+            Painel de desempenho (gráfico por etapa)|Performance panel (per-stage chart)
+            Marcar cena problemática…|Mark problematic scene…
+            Marcar cena problemática|Mark problematic scene
+            Cena problemática salva|Problematic scene saved
             """);
     private static final Map<String, String> PREFIXES = read("""
             Carregando |Loading 

@@ -3,7 +3,9 @@ package org.example.touemu.ui;
 import org.example.touemu.core.Audio;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.CoreThreadPolicy;
 import org.example.touemu.core.ExperimentalConsole;
+import org.example.touemu.core.FrameStageMetrics;
 import org.example.touemu.core.FrameTripleBuffer;
 import org.example.touemu.nds.NdsConsole;
 
@@ -31,6 +33,8 @@ final class EmulationLoop implements AutoCloseable {
     private final Consumer<FrameSnapshot> presentFrame;
     private final Consumer<RuntimeException> onError;
     private final RewindHistory history = new RewindHistory(RewindHistory.DEFAULT_MIB);
+    private final FrameStageMetrics stageMetrics = new FrameStageMetrics(FrameStageMetrics.DEFAULT_CAPACITY);
+    private final FrameStageCollector stageCollector = new FrameStageCollector();
     private final Object stateLock = new Object();
     private final Thread worker;
     private volatile boolean closed;
@@ -50,6 +54,7 @@ final class EmulationLoop implements AutoCloseable {
         this.presentFrame = presentFrame;
         this.onError = onError;
         this.worker = new Thread(this::runLoop, "TouEmu emulação");
+        CoreThreadPolicy.applyEmulationPriority(this.worker);
         this.worker.setDaemon(true);
         this.worker.start();
     }
@@ -80,6 +85,14 @@ final class EmulationLoop implements AutoCloseable {
         return lastStats;
     }
 
+    FrameStageMetrics.Snapshot stageMetricsSnapshot() {
+        return stageMetrics.snapshot();
+    }
+
+    FrameStageMetrics.Summary stageMetricsSummary() {
+        return stageMetrics.summarize();
+    }
+
     void cartridgeCheats(ConsoleType type, List<String> codes) {
         synchronized (stateLock) {
             cartridgeCheats = codes.stream().map(code -> ExperimentalCheats.parse(type, code)).toList();
@@ -89,6 +102,8 @@ final class EmulationLoop implements AutoCloseable {
     void start(Console console) {
         synchronized (stateLock) {
             stopLocked();
+            stageMetrics.reset(console.frameRate());
+            stageCollector.attach(console, true);
             Session session = new Session(console, this::presentOnEdt);
             current = session;
             LockSupport.unpark(worker);
@@ -103,7 +118,11 @@ final class EmulationLoop implements AutoCloseable {
     }
 
     private void stopLocked() {
+        Session prev = current;
         current = null;
+        if (prev != null) {
+            stageCollector.detach(prev.console);
+        }
         LockSupport.unpark(worker);
         output.stop();
     }
@@ -196,6 +215,7 @@ final class EmulationLoop implements AutoCloseable {
             long workStart = System.nanoTime();
             boolean modeChanged = updatePlayback(session);
             boolean pictureChanged;
+            boolean profiledFrame = false;
             if (speed == EmulationSpeed.REWIND) {
                 pictureChanged = history.rewind(session.console);
             } else {
@@ -206,6 +226,9 @@ final class EmulationLoop implements AutoCloseable {
                 if (hook != null) {
                     hook.run();
                 }
+                stageCollector.beginFrame(session.console);
+                profiledFrame = true;
+                long runStart = System.nanoTime();
                 if (session.console instanceof NetplayConsole online) {
                     if (!online.advance()) {
                         return TimeUnit.MILLISECONDS.toNanos(2);
@@ -218,10 +241,13 @@ final class EmulationLoop implements AutoCloseable {
                     }
                     session.console.runFrame();
                 }
+                stageCollector.recordRunWall(System.nanoTime() - runStart);
                 if (recording != null) {
                     recording.video(session.console.video());
                 }
+                long audioStart = System.nanoTime();
                 drainAudio(session);
+                stageCollector.recordAudioDrain(System.nanoTime() - audioStart);
                 session.frames++;
                 pictureChanged = true;
             }
@@ -254,6 +280,8 @@ final class EmulationLoop implements AutoCloseable {
                     && (session.displayCounter++ % (effSkip + 1)) != 0;
             boolean canPaint = !skipDisplay && (!speed.isFast() || now - session.lastPaint >= session.framePeriod * 9 / 10);
             if (modeChanged || (pictureChanged && canPaint)) {
+                if (profiledFrame) stageCollector.beginPresent();
+                long presentStart = System.nanoTime();
                 if (session.console instanceof NdsConsole ds) ds.prepareVideoFrame();
                 var video = session.console.video();
                 int width = video.width();
@@ -265,6 +293,10 @@ final class EmulationLoop implements AutoCloseable {
                 if (session.paintScheduled.compareAndSet(false, true)) {
                     SwingUtilities.invokeLater(session.presentTask);
                 }
+                if (profiledFrame) stageCollector.endPresent(System.nanoTime() - presentStart);
+            }
+            if (profiledFrame) {
+                stageCollector.endFrame(session.console, stageMetrics);
             }
 
             return computeDelayNanos(session, now);

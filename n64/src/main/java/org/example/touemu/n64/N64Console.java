@@ -97,6 +97,7 @@ public final class N64Console extends ExperimentalConsole {
     public void setBlockCacheEnabled(boolean enabled) { cpu.setBlockCacheEnabled(enabled); }
     public int jitCompiledBlocks() { return cpu.jitCompiledBlocks(); }
     public long jitExecutions() { return cpu.jitExecutions(); }
+    public org.example.touemu.core.JitStats.Snapshot jitStats() { return cpu.jitStats(); }
 
     @Override public int width() { return memory.video.width(); }
     @Override public int height() { return memory.video.height(); }
@@ -168,12 +169,17 @@ public final class N64Console extends ExperimentalConsole {
     public void setComponentTiming(boolean enabled) {
         componentTiming = enabled;
         audioAdvanceNanos = 0;
+        memory.setComponentTiming(enabled);
     }
 
     public long takeAudioAdvanceNanos() {
         long nanos = audioAdvanceNanos;
         audioAdvanceNanos = 0;
         return nanos;
+    }
+
+    public long takeVideoRenderNanos() {
+        return memory.takeRdpRenderNanos();
     }
 
     public long cpuStateHash() {

@@ -18,6 +18,21 @@ final class AndroidSettings {
     AndroidSettings(Path file) {
         this.file = file;
         load();
+        applyLightweightMobileDefaultsIfFirstRun();
+    }
+
+    /** Applies lightweight mobile hardware profile defaults on first Android launch. */
+    private synchronized void applyLightweightMobileDefaultsIfFirstRun() {
+        if (props.containsKey("hardware.profile.initialized")) return;
+        org.example.touemu.core.HardwareProfile.Spec spec = org.example.touemu.core.HardwareProfile.detect();
+        props.setProperty("hardware.profile.initialized", "true");
+        props.setProperty("hardware.profile.preset", spec.preset().name());
+        props.putIfAbsent("emulation.adaptiveFrameSkip", Boolean.toString(spec.defaultAdaptiveFrameSkip()));
+        props.putIfAbsent("n64.doubleResolution", Boolean.toString(spec.defaultN64DoubleResolution()));
+        props.putIfAbsent("display.vsync", Boolean.toString(spec.defaultVsync()));
+        props.putIfAbsent("gpu.internalScale", Integer.toString(spec.recommended3dScale()));
+        props.putIfAbsent("gpu.antiAliasing", "false");
+        save();
     }
 
     private synchronized void load() {
