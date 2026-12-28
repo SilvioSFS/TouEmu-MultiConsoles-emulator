@@ -411,6 +411,88 @@ Esta política vale para **toda nova integração de console** e para **toda gra
 
 ---
 
+## Ferramentas de diagnóstico em Modo Desenvolvedor para GameCube e 3DS (Ciclo GC/3DS + Vulkan · Marco 1 — implementação limpa MIT)
+
+- **Escopo:** contrato `DeveloperDiagnostics` (`core/`), coleta de SVCs/IPCs/texturas/draw calls em `N3dsKernelHle`/`Pica200Gpu`/`N3dsConsole` (`3ds/`), coleta de opcodes GX, registradores CP/XF/BP não implementados, formatos de textura/TLUT e draw calls em `FlipperGpu`/`GameCubeConsole` (`gamecube/`), além de `DeveloperDiagnosticsDialog`, `FrameDumpExporter` e integração em `EmulatorWindow` (`ui/`).
+- **Documentação técnica pública consultada:**
+  - [3dbrew — SVC & IPC Services](https://www.3dbrew.org/wiki/SVC) (tabela de números SVC 0x01–0x7D, serviços `srv:`, `gsp::Gpu`, `hid:USER`, `apt:U`, `fs:USER`, `dsp::DSP`, `cfg:u`, `ldr:ro`, `mvd:STD` e cabeçalho `CFNU`/`CFNT` da `shared_font.bin`).
+  - [YAGCD — Flipper GX / CP / XF / BP & TLUT](https://www.gc-forever.com/yagcd/) (opcodes FIFO GX, registradores CP `0x50..0xBF`, XF, BP `0x00..0xFE`, `TX_SETIMAGE0/3`, `TX_LOADTLUT` / `BP 0x98` e formatos `I4..CMPR`).
+- **Emuladores e ferramentas usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin (FIFO Player / GX Debugger)** e **Citra / Azahar (PICA200 & HLE Service Logger)** e **RenderDoc** (avanço chamada a chamada com limite por quadro, inspetor de texturas decodificadas com fundo quadriculado para alfa e exportação de despejo de quadro com metadados CSV).
+- **Técnicas adotadas:**
+  - **Custo zero quando desligado:** um único `volatile boolean enabled` (e `drawCallLimit < 0`) evita alocações e sincronização no caminho normal de emulação.
+  - **Depurador não destrutivo de chamadas:** registra todas as chamadas do quadro na tabela do inspetor, mas interrompe a rasterização acima de `drawCallLimit`, restaurando automaticamente para `-1` (`Todas`) ao fechar a janela de diagnóstico.
+
+---
+
+## Nintendo 3DS: boot, descriptografia NCCH/RomFS, loader 3DSX, vídeo GSP e saves por metadados (Ciclo GC/3DS + Vulkan · Marco 2 — implementação limpa MIT)
+
+- **Escopo:** `N3dsKeys`, `N3dsCartridge`, `N3dsLoader`, `N3dsFileSystem`, `N3dsKernelHle`, `N3dsConsole` (`3ds/`), `ExperimentalConsole` (`core/`) e `EmulatorWindow` (`ui/`).
+- **Documentação técnica pública consultada:**
+  - [3dbrew — 3DSX Format](https://www.3dbrew.org/wiki/3DSX_Format) (offsets reais `0x10..0x1C`, tabela de realocação skip/patch e máscara `subType = word >>> 28`, `offset = word & 0x0FFF_FFFF`).
+  - [3dbrew — NCCH / Extended Header / ExeFS / RomFS / AES KeyScrambler](https://www.3dbrew.org/wiki/NCCH) (`SaveDataSize` no offset `0x1C0`, `CARD1`/`CARD2` no cabeçalho NCSD `0x200`, chave primária `0x2C` para ExHeader/cabeçalho ExeFS e chave secundária `flags[3]` para `.code` e RomFS em AES-128-CTR).
+  - [3dbrew — GSP Shared Memory & Services](https://www.3dbrew.org/wiki/GSP_Shared_Memory) (`FrameBufferInfo` com `framebuf0_vaddr` = olho esquerdo / 2D e `framebuf1_vaddr` = olho direito; registradores PDC0/PDC1 `0x400468..0x400594`; serviços `gsp::Gpu`, `apt:U`, `fs:USER`, `dsp::DSP`, `cfg:u`, `ldr:ro`, `ptm:u`, `ac:u`, `frd:u`, `y2r:u` e tabela de SVCs `0x01..0x3D`).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Citra / Azahar** (formato padrão `:AES` + `generatorConstant` do `aes_keys.txt`, decifragem CTR aleatória sob demanda em RomFS grande e comportamento HLE de `gsp::Gpu` / `fs:USER` / `y2r:u`).
+- **Técnicas adotadas:**
+  - **Decifragem AES-128-CTR sob demanda com deslocamento arbitrário (`N3dsKeys.decryptAesCtrAtOffset`):** soma `byteOffset >>> 4` ao contador IV de 128 bits e trata desalinhamento de 0..15 bytes sem carregar gigabytes de RomFS na RAM.
+  - **Save por metadados do cartucho (`CARD1`/`CARD2`):** determina o tamanho diretamente do ExHeader `0x1C0`, pré-cria o `.sav` no tamanho oficial quando inexistente e impede diálogos repetitivos em caso de falha de disco.
+
+---
+
+## GameCube: precisão de vídeo GX, cartão de memória virtual, formatos de disco e 3DS `y2r:u` (Ciclo GC/3DS + Vulkan · Marco 3 — implementação limpa MIT)
+
+- **Escopo:** `GameCubeDisc`, `GameCubeDvd`, `GameCubeMemoryCard`, `GameCubeMemory`, `GameCubeConsole`, `FlipperGpu`, `FlipperShaderGen`, `FlipperGlBackend` (`gamecube/`); `N3dsKernelHle`, `Pica200Gpu` (`3ds/`); `ExperimentalConsole` (`core/`); `GameCubeGlBackend`, `EmulatorWindow` (`ui/`).
+- **Documentação técnica pública consultada:**
+  - [YAGCD — GameCube SRAM / `OSSramEx` (§10.2) e Memory Card (§12.1–§12.3)](https://www.gc-forever.com/yagcd/): mapa EXI de SRAM (`0x2000_0100..0x2000_10FF`), offsets `OSSramEx.flashID[0..1]` (`sram[0x14..0x2B]`) e `flashIDCheckSum[0..1]` (`sram[0x3A..0x3B]`, `~sum`), estrutura do Bloco 0 do cartão (12 bytes de serial embaralhado via LCG duplo a partir de `formatTime`, preenchimento `0xFF` em `0x026..0x1FB`, somas de verificação aditivas de 16 bits em `0x1FC..0x1FF`), Diretório/Backup (Blocos 1–2), BAT/Backup (Blocos 3–4), comandos EXI (`0x00` GetID, `0x85` GetID2 `0xC221`, `0x83` GetStatus `0xC0`, `0x89` ClearStatus, `0x81` EnableInt, `0x87` Wakeup, `0x52` Read com 4 bytes dummy de latência, `0xF1` EraseSector, `0xF2` ProgramPage, `0xF4` ChipErase) e interrupção `EXIINT`.
+  - [YAGCD — Flipper GX / CP / XF / BP / TEV / TLUT / EFB](https://www.gc-forever.com/yagcd/): formatos de textura (`I4`, `I8`, `IA4`, `IA8`, `RGB565`, `RGB5A3`, `RGBA8`, `CI4`, `CI8`, `CI14X2`, `CMPR`), ladrilhamento em blocos 4×4/8×4/8×8, TMEM TLUT (`BP 0x64/0x65/0x66`, formatos `IA8`/`RGB565`/`RGB5A3`), mapas de textura 0..7 (`BP 0x80..0x9F` e `0xA0..0xBF`), `SU_SSIZE`/`SU_TSIZE` (`BP 0x30..0x3F`), Scissor (`BP 0x20`/`0x21`/`0x59`), `BP_MASK` (`BP 0xFE`), Alpha Compare (`BP 0xF3`), bias e canal raster do TEV, cópia `EFB → Textura` (`BP 0x52` bit 14 = 0), `MATIDX_REG_A/B` (`CP 0x30`/`0x40`) e iluminação `XF_MATERIAL0`/`XF_AMBIENT0`/`XF_COLOR0CNTRL`/`XF_ALPHA0CNTRL`.
+  - Especificações públicas de contêineres de disco GameCube: **ISO/GCM**, **NKit** (assinatura `"NKIT"` em `0x0200` com tamanho lógico original em `0x0210` e FST/offsets reescritos), **CISO** (mapa de blocos `0x8000`), **GCZ** (`0xB10BC001`, blocos zlib) e **RVZ** (`RVZ\x01`).
+  - [3dbrew — `Y2RU` (`y2r:u` IPC `0x0001..0x002C`)](https://www.3dbrew.org/wiki/Y2RU_Services) e [3dbrew — PICA200 `GEO_PRIM` & `GSP:SetTextureCopy`](https://www.3dbrew.org/wiki/GPU/Internal_Registers): conversão hardware YUV420/YUV422 → RGB (`RGBA8`/`RGB8`/`RGB5A1`/`RGB565`) linear ou em blocos Morton 8×8 com rotação e strides (`transferUnit`/`transferGap`), comando `0x002C DriverFinalize`, expansão de quads `GEO_PRIM` de 2 vértices e cópia de textura 2D com stride em unidades de 16 bytes.
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (autoformatação e persistência de cartões de memória virtuais Slots A e B, sincronização `OSSramEx.flashID` + `flashIDCheckSum`, adiamento leve de `EXIINT` para callbacks do SDK `CARD`, decodificação de todos os 11 formatos de textura + TLUT na TMEM, detecção/aviso claro de `.nkit.iso` e `.rvz`, e resolução determinística de texturas no instante do pacote GX para evitar corridas entre CPU e thread de renderização).
+  - **Citra / Azahar** (conversão real de planos YUV em `y2r:u` respeitando blocos Morton 8×8 e strides 2D em `SetTextureCopy`).
+- **Técnicas adotadas:**
+  - **Eliminação da corrida de texturas no backend OpenGL do GameCube (`GameCubeGlBackend`):** em vez de a thread GL ler `gpu.bpRegs` e `mem1` já sobrescritos por desenhos posteriores, o hash (`FastHash` incluindo TLUT) e a decodificação sob demanda acontecem deterministicamente na thread de emulação com mapa sombra por unidade (`emulTexState`), enviando pixels prontos apenas quando o hash muda (zero decodificação em acerto de cache e invalidação imediata quando CPU/DMA alteram RAM ou TLUT).
+  - **Auto-cura de cartões legados (`GameCubeMemoryCard`):** ao carregar um `.sav` antigo corrompido/em branco de versões anteriores do TouEmu sem arquivos de jogo válidos, o cartão é reformatado automaticamente conforme a especificação YAGCD e sincronizado com `OSSramEx`, preservando intactos cartões válidos já gravados.
+  - **Verificação por decodificador de referência (`Marco3GameCubeAccuracyTest`):** testa todos os 11 formatos de textura, os 3 formatos TLUT, invalidação de cache por escrita em RAM/TLUT, Scissor/AlphaCompare/`BP_MASK`/`EFB → Textura`, cartões Slots A/B + EXI + `OSSramEx`, os 5 formatos de disco e a conversão `y2r:u` do 3DS.
+
+---
+
+## Backend Vulkan 1.1+ Nativo via LWJGL, VMA e Shaderc (Ciclo GC/3DS + Vulkan · Marco 4 — implementação limpa MIT)
+
+- **Escopo:** contrato comum `GraphicsBackend` + relatório de seleção/fallback em `GpuRendererConfig` (`core/`, Java 17 puro, zero LWJGL, Android-safe); motor Vulkan nativo `ui/vulkan/` (`VkContext`, `VkShaderCompiler`, `VkPipelineCacheStore`, `VkStagingRing`, `VkImageTarget`, `VkTextureCache`, `VkSwapchainWindow`, `GameCubeVulkanBackend`, `N3dsVulkanBackend`); adaptação de `GlContext`, `GameCubeGlBackend`, `N3dsGlBackend`, `N64GlBackend`, `NdsGlBackend`, `OpenGlBackendFactory`, `FrameStageCollector` e Preferências (`EmulatorWindow`) em `ui/`; dependências LWJGL (`lwjgl-vulkan`, `lwjgl-vma`, `lwjgl-shaderc`, `lwjgl-glfw`) em `ui/pom.xml` e dependência Debian `libvulkan1, mesa-vulkan-drivers | vulkan-icd` em `ui/src/main/packaging/linux.args`.
+- **Documentação técnica pública consultada:**
+  - [Khronos Vulkan 1.1 / 1.3 Specification](https://registry.khronos.org/vulkan/) (`VkInstance`, `VkDevice`, `VkRenderPass`, `VkPipelineCache`, `VkDescriptorPool`, `VK_QUERY_TYPE_TIMESTAMP`, `VK_FORMAT_B8G8R8A8_UNORM`, `VK_KHR_swapchain`, `VK_PRESENT_MODE_MAILBOX_KHR`/`FIFO_KHR` e recriação segura de swapchain em `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR`).
+  - [GPUOpen Vulkan Memory Allocator (VMA)](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/) via bindings LWJGL (`org.lwjgl.util.vma.Vma`: `VMA_MEMORY_USAGE_GPU_ONLY`, `CPU_TO_GPU` mapeado persistentemente e `GPU_TO_CPU` para readback assíncrono).
+  - [Google Shaderc / Khronos SPIR-V Specification](https://github.com/google/shaderc) via bindings LWJGL (`org.lwjgl.util.shaderc.Shaderc`, compilação em memória GLSL 450 → SPIR-V `0x07230203` sem ferramentas externas).
+  - [GLFW Vulkan Guide](https://www.glfw.org/docs/latest/vulkan_guide.html) (`GLFW_NO_API`, `glfwCreateWindowSurface`, `glfwSetFramebufferSizeCallback`).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (uber-shader SPIR-V imediato pareado a compilação assíncrona de variantes TEV em segundo plano, `VkPipelineCache` persistente em disco, frames em voo com pools de descritores resetáveis por slot, EFB/XFB como imagens Vulkan com `vkCmdBlitImage` e fallback automático para OpenGL registrando motivo).
+  - **Citra / Azahar** (superfícies PICA200 indexadas por endereço como imagens Vulkan, `DisplayTransfer` GPU→GPU com push constants de recorte UV e composição estereoscópica em shader SPIR-V).
+- **Técnicas adotadas:**
+  - **Zero-swizzle `VK_FORMAT_B8G8R8A8_UNORM`:** alinha diretamente os bytes little-endian de `int[]` ARGB8888 do Java com texturas e alvos Vulkan, permitindo envio (`IntBuffer.put`) e leitura (`IntBuffer.get`) em massa sem laços de bit-shift por pixel.
+  - **Isolamento de SDK e Android:** nenhum código fora de `ui/` importa `org.lwjgl.*`; o SDK LunarG local (`Vulkan/vulkansdk-linux-x86_64-1.4.363.1.tar.xz`) fica bloqueado no `.gitignore` e jamais entra no JAR/instaladores; `VK_LAYER_KHRONOS_validation` só é ativada explicitamente em modo de depuração (`-Dtouemu.vk.validation=true`).
+  - **Integração com Swing sem readback obrigatório:** `VkSwapchainWindow` (GLFW dedicada) elimina 100% do readback GPU→CPU quando ativada em Preferências, enquanto o anel assíncrono VMA `GPU_TO_CPU` preserva todos os recursos Swing e benchmarks headless com uma única submissão por quadro.
+
+---
+
+## Otimização de Desempenho GameCube e 3DS + Protocolo JAudio (Ciclo GC/3DS + Vulkan · Marco 5 — implementação limpa MIT)
+
+- **Escopo:** geradores especializados GLSL 450 (SPIR-V) sem ramificações em `FlipperShaderGen.generateSpecializedVulkanFragment` (`gamecube/`) e `PicaShaderGen.specializedVulkanFragmentShader` (`3ds/`); handshake diferido de `DSPINT` por slice para ucode JAudio/Zelda em `GameCubeDsp`/`GameCubeConsole` (`gamecube/`); calibração de `MAX_COMPILED_CLASSES = 512` em `GekkoJit` (`gamecube/`); agrupamento por estado (draw-call batching), cache de estado de pipeline/viewport/tesoura e renderpass aberto persistente em `GameCubeVulkanBackend`, `GameCubeGlBackend` e `N3dsVulkanBackend` (`ui/`); atualização in-place de `VkImage` em `VkTextureCache` (`ui/`); e suíte de testes diferenciais e gráficos em `Marco5Gc3dsPerfTest` (`ui/`).
+- **Documentação técnica pública consultada:**
+  - [YAGCD — GameCube DSP Mailboxes (`0xCC005000..0xCC00500A`) & `DSP_CSR.DSPINT`/`DSPINTMSK`](https://www.gc-forever.com/yagcd/) e documentação pública do fluxo de sincronização de subframes do ucode JAudio/Zelda (sincronia por `AIDINT` + conclusões assíncronas via `DSPINT` sem reentrância síncrona).
+  - [Khronos Vulkan 1.1+ Specification — Render Passes & Dynamic State](https://registry.khronos.org/vulkan/) (manutenção de `VkRenderPass` aberto por superfície, reutilização de `VkImage` com transição `SHADER_READ_ONLY_OPTIMAL → TRANSFER_DST_OPTIMAL → SHADER_READ_ONLY_OPTIMAL` e redução de `vkCmdBindPipeline`/`vkCmdSetViewport`/`vkCmdSetScissor`).
+  - [3dbrew — PICA200 TEV Combiner Stages](https://www.3dbrew.org/wiki/GPU/Internal_Registers) e [YAGCD — Flipper BP TEV/Scissor/Fog](https://www.gc-forever.com/yagcd/).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (geração especializada de shaders TEV em SPIR-V sem ramos, agrupamento de chamadas GX com estado BP/TEV/textura idêntico e entrega assíncrona do `DSPINT` do ucode Zelda/JAudio).
+  - **Citra / Azahar** (manutenção de render pass aberto entre desenhos na mesma superfície PICA200, agrupamento de `TRIANGLE_LIST` de mesmo estado e especialização TEV de 6 estágios em SPIR-V).
+- **Técnicas adotadas e validação:**
+  - **JAudio `DSPINT` diferido por slice (`GameCubeDsp.tickSlice`):** evita tempestade síncrona de IRQ durante o boot IROM e entrega `DSPINT` no próximo slice do escalonador assim que o AI DMA está ativo e `DSPINTMSK` habilitado — destravando o fade-out de BGM em *Luigi's Mansion* pós-`FILE 1` e abrindo a **cutscene 3D completa da Floresta** (`~1.220 draw calls/quadro`).
+  - **Batching determinístico na thread de emulação + renderpass persistente + `VkImage` in-place:** funde desenhos consecutivos com estado idêntico antes da cópia de registradores/hash de textura (`253.092` merges na cutscene 3D de *Luigi's Mansion*, `767` merges e apenas `175` aberturas de renderpass em *Pokémon X*), corrige `scW`/`scH` (`x1 - x0`, `y1 - y0`) no scissor Vulkan do GameCube e elimina alocações `String` (`"uTex" + m`) no OpenGL.
+  - **Validação diferencial Interpretador vs. JIT Tier 2 (`Marco5Gc3dsPerfTest`):** verifica igualdade bit-a-bit de todos os registradores, flags (`CR`/`CPSR`), memória e invalidação SMC entre interpretador e `GekkoJit` / `Arm11Jit` compilados, além de igualdade pixel-a-pixel entre saída agrupada e não agrupada na RX 580.
+
+---
+
 ## Suítes públicas de precisão usadas na validação (Marco 1)
 
 Nenhuma ROM de teste é armazenada no repositório; todas são executadas externamente via `TouEmu --accuracy`:

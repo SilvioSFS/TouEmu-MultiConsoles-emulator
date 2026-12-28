@@ -1,5 +1,6 @@
 package org.example.touemu.n3ds;
 
+import org.example.touemu.core.DeveloperDiagnostics;
 import org.example.touemu.core.StateCodec;
 
 import java.nio.charset.StandardCharsets;
@@ -28,7 +29,12 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         String filePath;
         byte[] fileData;
         boolean streamedRomFs;
+        long subOffset;
+        long subSize = -1L;
         boolean signaled;
+        int resetType;
+        int semCount = 1;
+        int semMax = 1;
 
         KernelHandle(int id, HandleKind kind, String name) {
             this.id = id;
@@ -45,10 +51,13 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     private N3dsDspAudio dspAudio;
     private N3dsInput n3dsInput;
     private N3dsMvdVideoHle mvdVideo;
+    private DeveloperDiagnostics.Collector diagnostics;
+    private byte[] loadedSharedFontBytes;
     private final Map<Integer, KernelHandle> handles = new HashMap<>();
     private final List<Arm11Cpu> workerThreads = new ArrayList<>();
     private final List<String> debugLog = new ArrayList<>();
     private int nextHandle = 0x100;
+    private int nextThreadId = 2;
     private int nextHeapAlloc = N3dsMemory.HEAP_BASE;
     private int nextLinearAlloc = N3dsMemory.LINEAR_BASE;
     private long systemTick;
@@ -69,11 +78,26 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     private int gspEventHandle;
     private int gspSharedHandle;
     private int sharedFontHandle;
+    private int y2rEndEventHandle;
+    private int y2rInputFmt = 1;    // 0=YUV422_INDIV_8, 1=YUV420_INDIV_8, 2=YUV422_16, 3=YUV420_16, 4=YUV422_BATCH
+    private int y2rOutputFmt = 0;   // 0=RGBA8, 1=RGB8, 2=RGB5A1, 3=RGB565
+    private int y2rRotation = 0;    // 0=0, 1=90, 2=180, 3=270
+    private int y2rBlockAlign = 0;  // 0=LINEAR, 1=BLOCK_8X8
+    private int y2rLineWidth = 320;
+    private int y2rLines = 240;
+    private int y2rAlpha = 0xFF;
+    private int y2rSrcY, y2rSrcYUnit, y2rSrcYGap;
+    private int y2rSrcU, y2rSrcUUnit, y2rSrcUGap;
+    private int y2rSrcV, y2rSrcVUnit, y2rSrcVGap;
+    private int y2rSrcYuv, y2rSrcYuvUnit, y2rSrcYuvGap;
+    private int y2rDst, y2rDstSize, y2rDstUnit, y2rDstGap;
+    private boolean lcdForceBlack;
     private boolean saveFormatted;
     private int saveFormatTotalSize = 0x0010_0000;
     private int saveFormatDirs = 1;
     private int saveFormatFiles = 1;
     private int saveFormatDuplicate = 1;
+    private int appCpuTimeLimit = 30;
     private boolean extDataCreated;
     private int extDataTotalSize = 0x0040_0000;
     private int extDataDirs = 100;
@@ -104,6 +128,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         this.mvdVideo = mvdVideo;
     }
 
+    public void attachDiagnostics(DeveloperDiagnostics.Collector diagnostics) {
+        this.diagnostics = diagnostics;
+    }
+
     public void reset() {
         handles.clear();
         workerThreads.clear();
@@ -111,6 +139,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         debugLog.clear();
         croLoader.reset();
         nextHandle = 0x100;
+        nextThreadId = 2;
         nextHeapAlloc = N3dsMemory.HEAP_BASE;
         nextLinearAlloc = N3dsMemory.LINEAR_BASE;
         systemTick = 0;
@@ -124,8 +153,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         topFbFormat = 1;
         bottomFbFormat = 1;
         gspFramebufferActive = false;
+        lcdForceBlack = false;
         saveFormatted = false;
         extDataCreated = false;
+        appCpuTimeLimit = 30;
 
         KernelHandle hidMem = createHandle(HandleKind.SHARED_MEM, "hid:shared");
         hidMem.intValue = N3dsMemory.HID_SHARED_MEM;
@@ -134,6 +165,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         for (int i = 0; i < hidEventHandles.length; i++) {
             KernelHandle hev = createHandle(HandleKind.EVENT, hidEventNames[i]);
             hev.signaled = true;
+            hev.resetType = 1; // STICKY
             hidEventHandles[i] = hev.id;
         }
 
@@ -143,7 +175,13 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
 
         KernelHandle gspEv = createHandle(HandleKind.EVENT, "gsp:event");
         gspEv.signaled = true;
+        gspEv.resetType = 0; // ONESHOT
         gspEventHandle = gspEv.id;
+
+        KernelHandle y2rEv = createHandle(HandleKind.EVENT, "y2r:end");
+        y2rEv.signaled = true;
+        y2rEv.resetType = 0;
+        y2rEndEventHandle = y2rEv.id;
 
         KernelHandle fontMem = createHandle(HandleKind.SHARED_MEM, "apt:font");
         fontMem.intValue = SHARED_FONT_ADDR;
@@ -151,19 +189,35 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         initMinimalSharedFont(SHARED_FONT_ADDR);
     }
 
+    /** Configures default SaveData format size from the cartridge ExHeader metadata. */
+    public void configureSaveFormatSize(long declaredSaveBytes) {
+        if (declaredSaveBytes > 0 && declaredSaveBytes <= 16L * 1024 * 1024) {
+            this.saveFormatTotalSize = (int) declaredSaveBytes;
+        } else {
+            this.saveFormatTotalSize = 0x0010_0000;
+        }
+    }
+
     /** Loads user-supplied 3DS shared_font.bin into SHARED_FONT_ADDR when available. */
     public void loadSharedFont(byte[] fontBytes) {
+        this.loadedSharedFontBytes = fontBytes;
         if (fontBytes == null || fontBytes.length < 0x100) return;
+        writeSharedFontTo(SHARED_FONT_ADDR, fontBytes);
+    }
+
+    private void writeSharedFontTo(int baseAddr, byte[] fontBytes) {
         int len = Math.min(fontBytes.length, 4 * 1024 * 1024);
-        mem.mapRange(SHARED_FONT_ADDR, (len + 0xFFF) & ~0xFFF);
-        // Check if file already has the 0x80 shared-font header or starts with raw CFNT
-        if (fontBytes[0] == 'C' && fontBytes[1] == 'F' && fontBytes[2] == 'N' && fontBytes[3] == 'T') {
-            mem.write32(SHARED_FONT_ADDR + 0x00, 0x0000_0002);
-            mem.write32(SHARED_FONT_ADDR + 0x04, 0x0000_0001);
-            mem.write32(SHARED_FONT_ADDR + 0x08, len);
-            mem.writeBytes(SHARED_FONT_ADDR + 0x80, fontBytes, 0, len);
+        boolean rawCfnt = fontBytes[0] == 'C' && fontBytes[1] == 'F' && fontBytes[2] == 'N'
+                && (fontBytes[3] == 'T' || fontBytes[3] == 'U');
+        int mapSize = ((rawCfnt ? len + 0x80 : len) + 0xFFF) & ~0xFFF;
+        mem.mapRange(baseAddr, mapSize);
+        if (rawCfnt) {
+            mem.write32(baseAddr + 0x00, 0x0000_0002);
+            mem.write32(baseAddr + 0x04, 0x0000_0001);
+            mem.write32(baseAddr + 0x08, len);
+            mem.writeBytes(baseAddr + 0x80, fontBytes, 0, len);
         } else {
-            mem.writeBytes(SHARED_FONT_ADDR, fontBytes, 0, len);
+            mem.writeBytes(baseAddr, fontBytes, 0, len);
         }
     }
 
@@ -222,12 +276,13 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
             if (dirty != 0) {
                 mem.write8(hdr + 1, 0);
                 int info = hdr + 4 + activeFb * 0x1C;
-                int activeIdx = mem.read32(info) & 1;
                 int fbA = mem.read32(info + 4);
                 int fbB = mem.read32(info + 8);
                 int stride = mem.read32(info + 12);
                 int fmt = mem.read32(info + 16) & 7;
-                int chosen = activeIdx == 0 ? fbA : (fbB != 0 ? fbB : fbA);
+                // Per 3dbrew GSP FrameBufferInfo: framebuf0_vaddr (fbA) is ALWAYS Left Eye (2D main),
+                // framebuf1_vaddr (fbB) is Right Eye (optional 3D); double-buffering selects fb_info[activeFb].
+                int chosen = fbA != 0 ? fbA : fbB;
                 if (chosen != 0) {
                     if (screen == 0) {
                         topFbAddr = chosen;
@@ -343,6 +398,11 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     @Override
     public void handleSvc(Arm11Cpu cpu, int svcNumber) {
         svcCount++;
+        DeveloperDiagnostics.Collector diag = diagnostics;
+        if (diag != null && diag.isEnabled() && svcNumber != 0x32) {
+            diag.recordCall("3DS-SVC", svcName(svcNumber),
+                    String.format("core=%d pc=0x%08X r0=0x%08X", cpu.coreId(), cpu.pc(), cpu.reg(0)), false);
+        }
         switch (svcNumber) {
             case 0x01 -> svcControlMemory(cpu);
             case 0x02 -> svcQueryMemory(cpu);
@@ -352,16 +412,38 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 int arg = cpu.reg(2);
                 int stackTop = cpu.reg(3);
                 KernelHandle th = createHandle(HandleKind.THREAD, "thread");
-                if (entry != 0 && workerThreads.size() < 24) {
-                    int idx = workerThreads.size();
-                    int tlsAddr = N3dsMemory.TLS_BASE + (idx + 2) * N3dsMemory.TLS_STRIDE;
-                    mem.mapRange(tlsAddr, N3dsMemory.PAGE_SIZE);
-                    Arm11Cpu worker = new Arm11Cpu(idx + 2, mem, this);
-                    worker.reset(entry, stackTop != 0 ? stackTop : (N3dsMemory.STACK_TOP - 0x8000 * (idx + 2)),
-                            tlsAddr, false);
-                    worker.setReg(0, arg);
-                    th.intValue = idx + 2;
-                    workerThreads.add(worker);
+                if (entry != 0) {
+                    // Reuse any exited (halted) worker thread slot before appending, preventing
+                    // games that spawn many short-lived async loader threads (e.g. Pokemon X)
+                    // from hitting the pool cap and stalling forever waiting for a dropped thread.
+                    int slot = -1;
+                    for (int i = 0; i < workerThreads.size(); i++) {
+                        if (workerThreads.get(i).isHalted()) {
+                            slot = i;
+                            break;
+                        }
+                    }
+                    int tid = nextThreadId++;
+                    if (slot >= 0) {
+                        int tlsAddr = N3dsMemory.TLS_BASE + (slot + 2) * N3dsMemory.TLS_STRIDE;
+                        mem.mapRange(tlsAddr, N3dsMemory.PAGE_SIZE);
+                        Arm11Cpu worker = new Arm11Cpu(tid, mem, this);
+                        worker.reset(entry, stackTop != 0 ? stackTop : (N3dsMemory.STACK_TOP - 0x8000 * (slot + 2)),
+                                tlsAddr, false);
+                        worker.setReg(0, arg);
+                        th.intValue = tid;
+                        workerThreads.set(slot, worker);
+                    } else if (workerThreads.size() < 64) {
+                        int idx = workerThreads.size();
+                        int tlsAddr = N3dsMemory.TLS_BASE + (idx + 2) * N3dsMemory.TLS_STRIDE;
+                        mem.mapRange(tlsAddr, N3dsMemory.PAGE_SIZE);
+                        Arm11Cpu worker = new Arm11Cpu(tid, mem, this);
+                        worker.reset(entry, stackTop != 0 ? stackTop : (N3dsMemory.STACK_TOP - 0x8000 * (idx + 2)),
+                                tlsAddr, false);
+                        worker.setReg(0, arg);
+                        th.intValue = tid;
+                        workerThreads.add(worker);
+                    }
                 }
                 cpu.setReg(0, RESULT_SUCCESS);
                 cpu.setReg(1, th.id);
@@ -373,13 +455,36 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
             }
             case 0x0B -> { cpu.setReg(0, RESULT_SUCCESS); cpu.setReg(1, 0x30); } // GetThreadPriority
             case 0x0C -> cpu.setReg(0, RESULT_SUCCESS);                          // SetThreadPriority
-            case 0x0F -> { cpu.setReg(0, RESULT_SUCCESS); cpu.setReg(1, 1); }    // GetThreadId
+            case 0x0F -> { cpu.setReg(0, RESULT_SUCCESS); cpu.setReg(1, cpu.coreId() + 1); } // GetThreadId
             case 0x13 -> { // CreateMutex
                 KernelHandle m = createHandle(HandleKind.MUTEX, "mutex");
                 cpu.setReg(0, RESULT_SUCCESS);
                 cpu.setReg(1, m.id);
             }
-            case 0x14, 0x16 -> cpu.setReg(0, RESULT_SUCCESS); // ReleaseMutex / ReleaseSemaphore
+            case 0x14 -> cpu.setReg(0, RESULT_SUCCESS); // ReleaseMutex
+            case 0x15 -> { // CreateSemaphore(initialCount=r1, maxCount=r2)
+                KernelHandle s = createHandle(HandleKind.SEMAPHORE, "sem");
+                s.semCount = Math.max(0, cpu.reg(1));
+                s.semMax = Math.max(1, cpu.reg(2));
+                cpu.setReg(0, RESULT_SUCCESS);
+                cpu.setReg(1, s.id);
+            }
+            case 0x16 -> { // ReleaseSemaphore(handle=r0, releaseCount=r1) -> r0=res, r1=prevCount
+                KernelHandle s = handles.get(cpu.reg(0));
+                int prev = s != null ? s.semCount : 0;
+                if (s != null) {
+                    s.semCount = Math.min(s.semMax, s.semCount + Math.max(1, cpu.reg(1)));
+                }
+                cpu.setReg(0, RESULT_SUCCESS);
+                cpu.setReg(1, prev);
+            }
+            case 0x17 -> { // CreateEvent(resetType=r1)
+                KernelHandle e = createHandle(HandleKind.EVENT, "event");
+                e.resetType = cpu.reg(1) & 3;
+                e.signaled = false;
+                cpu.setReg(0, RESULT_SUCCESS);
+                cpu.setReg(1, e.id);
+            }
             case 0x18 -> { // SignalEvent
                 KernelHandle ev = handles.get(cpu.reg(0));
                 if (ev != null) ev.signaled = true;
@@ -389,17 +494,6 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 KernelHandle ev = handles.get(cpu.reg(0));
                 if (ev != null) ev.signaled = false;
                 cpu.setReg(0, RESULT_SUCCESS);
-            }
-            case 0x15 -> { // CreateSemaphore
-                KernelHandle s = createHandle(HandleKind.SEMAPHORE, "sem");
-                cpu.setReg(0, RESULT_SUCCESS);
-                cpu.setReg(1, s.id);
-            }
-            case 0x17 -> { // CreateEvent(resetType=r1)
-                KernelHandle e = createHandle(HandleKind.EVENT, "event");
-                e.signaled = false;
-                cpu.setReg(0, RESULT_SUCCESS);
-                cpu.setReg(1, e.id);
             }
             case 0x1E -> { // CreateMemoryBlock
                 int addr = cpu.reg(1);
@@ -419,7 +513,11 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                     mem.mapRange(addr, hId == sharedFontHandle ? 0x8000 : 0x2000);
                     sh.intValue = addr;
                     if (hId == sharedFontHandle && addr != SHARED_FONT_ADDR) {
-                        initMinimalSharedFont(addr);
+                        if (loadedSharedFontBytes != null && loadedSharedFontBytes.length >= 0x100) {
+                            writeSharedFontTo(addr, loadedSharedFontBytes);
+                        } else {
+                            initMinimalSharedFont(addr);
+                        }
                     }
                 }
                 cpu.setReg(0, RESULT_SUCCESS);
@@ -453,54 +551,83 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
             }
             case 0x24 -> { // WaitSynchronization1(handle=r0, timeoutLo=r2, timeoutHi=r3)
                 KernelHandle h = handles.get(cpu.reg(0));
-                if (h != null && h.kind == HandleKind.EVENT && !h.signaled) {
-                    boolean infinite = cpu.reg(3) < 0;
-                    if (infinite) {
-                        // Cooperative wait: re-run this SVC next slice until the event is signaled
-                        cpu.setReg(15, cpu.reg(15) - 4);
+                if (h != null && h.kind == HandleKind.EVENT) {
+                    if (!h.signaled) {
+                        boolean infinite = cpu.reg(3) < 0;
+                        if (infinite) {
+                            cpu.setReg(15, cpu.reg(15) - 4);
+                        } else {
+                            cpu.setReg(0, 0x0940_1BFE); // RESULT_TIMEOUT
+                        }
+                        cpu.setSleeping(true);
                     } else {
-                        cpu.setReg(0, 0x0940_1BFE); // RESULT_TIMEOUT
+                        if (h.resetType == 0 || "apt:resume".equals(h.name)) {
+                            h.signaled = false;
+                        }
+                        cpu.setReg(0, RESULT_SUCCESS);
+                        if (h.id == gspEventHandle || h.name.startsWith("hid:")) {
+                            cpu.setSleeping(true);
+                        }
                     }
-                    cpu.setSleeping(true);
+                } else if (h != null && h.kind == HandleKind.SEMAPHORE) {
+                    if (h.semCount <= 0) {
+                        boolean infinite = cpu.reg(3) < 0;
+                        if (infinite) {
+                            cpu.setReg(15, cpu.reg(15) - 4);
+                        } else {
+                            cpu.setReg(0, 0x0940_1BFE);
+                        }
+                        cpu.setSleeping(true);
+                    } else {
+                        h.semCount--;
+                        cpu.setReg(0, RESULT_SUCCESS);
+                    }
                 } else {
                     cpu.setReg(0, RESULT_SUCCESS);
-                    cpu.setSleeping(true);
                 }
             }
             case 0x25 -> { // WaitSynchronizationN(timeoutLo=r0, handlesPtr=r1, count=r2, waitAll=r3, timeoutHi=r4)
                 int handlesPtr = cpu.reg(1);
                 int count = Math.max(0, Math.min(32, cpu.reg(2)));
                 int signaledIdx = -1;
-                boolean hasOnlyUnsignaledEvents = count > 0;
+                boolean wokeFromSync = false;
+                boolean hasOnlyUnsignaledWaitables = count > 0;
                 for (int i = 0; i < count; i++) {
                     int hid = mem.read32(handlesPtr + i * 4);
                     KernelHandle h = handles.get(hid);
-                    if (h != null && h.signaled) {
+                    if (h != null && h.kind == HandleKind.EVENT && h.signaled) {
                         signaledIdx = i;
-                        if ("apt:resume".equals(h.name)) {
-                            h.signaled = false; // One-shot initial resume wake
+                        if (h.resetType == 0 || "apt:resume".equals(h.name)) {
+                            h.signaled = false;
                         }
+                        wokeFromSync = (h.id == gspEventHandle || h.name.startsWith("hid:"));
                         break;
                     }
-                    if (h == null || h.kind != HandleKind.EVENT) {
-                        hasOnlyUnsignaledEvents = false;
+                    if (h != null && h.kind == HandleKind.SEMAPHORE && h.semCount > 0) {
+                        signaledIdx = i;
+                        h.semCount--;
+                        break;
+                    }
+                    if (h == null || (h.kind != HandleKind.EVENT && h.kind != HandleKind.SEMAPHORE)) {
+                        hasOnlyUnsignaledWaitables = false;
                     }
                 }
                 if (signaledIdx >= 0) {
                     cpu.setReg(0, RESULT_SUCCESS);
                     cpu.setReg(1, signaledIdx);
-                } else if (hasOnlyUnsignaledEvents) {
+                    if (wokeFromSync) cpu.setSleeping(true);
+                } else if (hasOnlyUnsignaledWaitables) {
                     if (cpu.reg(4) < 0) {
                         cpu.setReg(15, cpu.reg(15) - 4);
                     } else {
                         cpu.setReg(0, 0x0940_1BFE); // RESULT_TIMEOUT
                         cpu.setReg(1, -1);
                     }
+                    cpu.setSleeping(true);
                 } else {
                     cpu.setReg(0, RESULT_SUCCESS);
                     cpu.setReg(1, 0);
                 }
-                cpu.setSleeping(true);
             }
             case 0x27 -> { // DuplicateHandle
                 KernelHandle src = handles.get(cpu.reg(1));
@@ -514,12 +641,118 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 cpu.setReg(0, (int) systemTick);
                 cpu.setReg(1, (int) (systemTick >>> 32));
             }
+            case 0x2A -> { // GetSystemInfo(type=r1, param=r2) -> r0=res, r1:r2=value
+                int type = cpu.reg(1);
+                int param = cpu.reg(2);
+                long val = (type == 0 && param == 0) ? (64L * 1024 * 1024) : 0L;
+                cpu.setReg(0, RESULT_SUCCESS);
+                cpu.setReg(1, (int) val);
+                cpu.setReg(2, (int) (val >>> 32));
+            }
+            case 0x2B -> { // GetProcessInfo(proc=r1, type=r2)
+                int type = cpu.reg(2);
+                long val = switch (type) {
+                    case 2 -> 64L * 1024 * 1024; // private memory used/limit
+                    case 20 -> 0x0400_0000L;     // linear memory size (64 MiB)
+                    default -> 0L;
+                };
+                cpu.setReg(0, RESULT_SUCCESS);
+                cpu.setReg(1, (int) val);
+                cpu.setReg(2, (int) (val >>> 32));
+            }
             case 0x2D -> svcConnectToPort(cpu);
             case 0x32 -> svcSendSyncRequest(cpu);
             case 0x35 -> { cpu.setReg(0, RESULT_SUCCESS); cpu.setReg(1, 0x10); } // GetProcessId
+            case 0x36 -> { cpu.setReg(0, RESULT_SUCCESS); cpu.setReg(1, 0x10); } // GetProcessIdOfThread
+            case 0x37 -> { // GetThreadId(threadHandle=r1) -> r0=res, r1=threadId
+                int tid = cpu.coreId() + 1;
+                int thHandle = cpu.reg(1);
+                if (thHandle != 0xFFFF_8000 && thHandle != 0) {
+                    KernelHandle h = handles.get(thHandle);
+                    if (h != null && h.intValue > 0) tid = h.intValue;
+                }
+                cpu.setReg(0, RESULT_SUCCESS);
+                cpu.setReg(1, tid);
+            }
+            case 0x38 -> { // GetResourceLimit(proc=r1)
+                KernelHandle rl = createHandle(HandleKind.SERVICE, "reslimit");
+                cpu.setReg(0, RESULT_SUCCESS);
+                cpu.setReg(1, rl.id);
+            }
+            case 0x39, 0x3A -> { // GetResourceLimitLimitValues / CurrentValues(outPtr=r0, rl=r1, namesPtr=r2, count=r3)
+                int outPtr = cpu.reg(0);
+                int namesPtr = cpu.reg(2);
+                int count = Math.max(0, Math.min(16, cpu.reg(3)));
+                boolean isLimit = (svcNumber == 0x39);
+                for (int i = 0; i < count; i++) {
+                    int name = mem.read32(namesPtr + i * 4);
+                    long val = (isLimit && name == 1) ? (64L * 1024 * 1024)
+                            : (isLimit && name == 2) ? 32L : (isLimit ? 100L : 0L);
+                    mem.write64(outPtr + i * 8, val);
+                }
+                cpu.setReg(0, RESULT_SUCCESS);
+            }
             case 0x3D -> svcOutputDebugString(cpu);
-            default -> cpu.setReg(0, RESULT_SUCCESS);
+            default -> {
+                if (diag != null && diag.isEnabled()) {
+                    diag.recordUnsupported("3DS-SVC", String.format("0x%02X", svcNumber),
+                            String.format("core=%d pc=0x%08X r0=0x%08X", cpu.coreId(), cpu.pc(), cpu.reg(0)));
+                }
+                cpu.setReg(0, RESULT_SUCCESS);
+            }
         }
+    }
+
+    private static String svcName(int svc) {
+        return switch (svc) {
+            case 0x01 -> "0x01 ControlMemory";
+            case 0x02 -> "0x02 QueryMemory";
+            case 0x03 -> "0x03 ExitProcess";
+            case 0x08 -> "0x08 CreateThread";
+            case 0x09 -> "0x09 ExitThread";
+            case 0x0A -> "0x0A SleepThread";
+            case 0x0B -> "0x0B GetThreadPriority";
+            case 0x0C -> "0x0C SetThreadPriority";
+            case 0x13 -> "0x13 CreateMutex";
+            case 0x14 -> "0x14 ReleaseMutex";
+            case 0x15 -> "0x15 CreateSemaphore";
+            case 0x16 -> "0x16 ReleaseSemaphore";
+            case 0x17 -> "0x17 CreateEvent";
+            case 0x18 -> "0x18 SignalEvent";
+            case 0x19 -> "0x19 ClearEvent";
+            case 0x1E -> "0x1E CreateMemoryBlock";
+            case 0x1F -> "0x1F MapMemoryBlock";
+            case 0x20 -> "0x20 UnmapMemoryBlock";
+            case 0x21 -> "0x21 CreateAddressArbiter";
+            case 0x22 -> "0x22 ArbitrateAddress";
+            case 0x23 -> "0x23 CloseHandle";
+            case 0x24 -> "0x24 WaitSynchronization1";
+            case 0x25 -> "0x25 WaitSynchronizationN";
+            case 0x27 -> "0x27 DuplicateHandle";
+            case 0x28 -> "0x28 GetSystemTick";
+            case 0x2A -> "0x2A GetSystemInfo";
+            case 0x2B -> "0x2B GetProcessInfo";
+            case 0x2D -> "0x2D ConnectToPort";
+            case 0x32 -> "0x32 SendSyncRequest";
+            case 0x35 -> "0x35 GetProcessId";
+            case 0x36 -> "0x36 GetProcessIdOfThread";
+            case 0x37 -> "0x37 GetThreadId";
+            case 0x38 -> "0x38 GetResourceLimit";
+            case 0x39 -> "0x39 GetResourceLimitLimitValues";
+            case 0x3A -> "0x3A GetResourceLimitCurrentValues";
+            case 0x3D -> "0x3D OutputDebugString";
+            default -> String.format("0x%02X", svc);
+        };
+    }
+
+    private void stubUnsupportedIpc(String service, int cmdBuf, int cmdId) {
+        DeveloperDiagnostics.Collector diag = diagnostics;
+        if (diag != null && diag.isEnabled()) {
+            diag.recordUnsupported("3DS-IPC", service + "::" + String.format("0x%04X", cmdId),
+                    String.format("w1=0x%08X w2=0x%08X", mem.read32(cmdBuf + 4), mem.read32(cmdBuf + 8)));
+        }
+        mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+        mem.write32(cmdBuf + 4, RESULT_SUCCESS);
     }
 
     private void svcControlMemory(Arm11Cpu cpu) {
@@ -543,11 +776,22 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
 
     private void svcQueryMemory(Arm11Cpu cpu) {
         int addr = cpu.reg(2);
+        int base = addr & ~N3dsMemory.PAGE_MASK;
+        int state;
+        if (!mem.isMapped(addr)) {
+            state = 0; // FREE
+        } else if (base >= N3dsMemory.CODE_BASE && base < 0x0800_0000) {
+            state = 4; // CODE
+        } else if (base >= 0x1000_0000 && base < 0x1400_0000) {
+            state = 6; // SHARED
+        } else {
+            state = 5; // PRIVATE
+        }
         cpu.setReg(0, RESULT_SUCCESS);
-        cpu.setReg(1, addr & ~N3dsMemory.PAGE_MASK);
+        cpu.setReg(1, base);
         cpu.setReg(2, N3dsMemory.PAGE_SIZE);
         cpu.setReg(3, 3); // RW
-        cpu.setReg(4, mem.isMapped(addr) ? 1 : 0);
+        cpu.setReg(4, state);
         cpu.setReg(5, 0);
     }
 
@@ -579,9 +823,19 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         int cmdId = header >>> 16;
 
         if (target == null) {
+            DeveloperDiagnostics.Collector diag = diagnostics;
+            if (diag != null && diag.isEnabled()) {
+                diag.recordUnsupported("3DS-IPC", String.format("invalidHandle(0x%X)::0x%04X", handleId, cmdId),
+                        String.format("pc=0x%08X", cpu.pc()));
+            }
             mem.write32(cmdBuf + 4, RESULT_NOT_FOUND);
             cpu.setReg(0, RESULT_SUCCESS);
             return;
+        }
+        DeveloperDiagnostics.Collector diag = diagnostics;
+        if (diag != null && diag.isEnabled()) {
+            diag.recordCall("3DS-IPC", target.name + "::" + String.format("0x%04X", cmdId),
+                    String.format("hdr=0x%08X w1=0x%08X", header, mem.read32(cmdBuf + 4)), false);
         }
         if (target.kind == HandleKind.PORT_SRV) {
             handleSrvIpc(cmdBuf, cmdId);
@@ -601,10 +855,13 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 case "cfg:u", "cfg:s", "cfg:i" -> handleCfgIpc(cmdBuf, cmdId);
                 case "ldr:ro" -> handleLdrRoIpc(cmdBuf, cmdId);
                 case "mvd:std" -> handleMvdIpc(cmdBuf, cmdId);
-                default -> {
-                    mem.write32(cmdBuf, (cmdId << 16) | 0x40);
-                    mem.write32(cmdBuf + 4, RESULT_SUCCESS);
-                }
+                case "ptm:u", "ptm:sysm", "ptm:play" -> handlePtmIpc(cmdBuf, cmdId);
+                case "ac:u", "ac:i" -> handleAcIpc(cmdBuf, cmdId);
+                case "frd:u", "frd:a" -> handleFrdIpc(cmdBuf, cmdId);
+                case "y2r:u" -> handleY2rIpc(cmdBuf, cmdId);
+                case "ndm:u", "am:u", "am:app", "boss:u", "cecd:u", "ir:rst", "ir:user" ->
+                        handleCommonStubIpc(target.name, cmdBuf, cmdId);
+                default -> stubUnsupportedIpc(target.name, cmdBuf, cmdId);
             }
         }
         cpu.setReg(0, RESULT_SUCCESS);
@@ -634,35 +891,75 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf + 8, 0);
                 mem.write32(cmdBuf + 12, svc.id);
             }
-            default -> {
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+            case 0x0009 -> { // Subscribe(notificationId)
+                mem.write32(cmdBuf, 0x0009_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
+            case 0x000B -> { // ReceiveNotification -> 0 (none)
+                mem.write32(cmdBuf, 0x000B_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            default -> stubUnsupportedIpc("srv:", cmdBuf, cmdId);
         }
     }
 
     private void handleGspIpc(int cmdBuf, int cmdId) {
         switch (cmdId) {
+            case 0x0001, 0x0002 -> { // WriteHWRegs / WriteHWRegsWithMask(regAddr, size, ..., srcPtr)
+                int regAddr = mem.read32(cmdBuf + 4) & 0x00FF_FFFF;
+                int size = Math.max(0, Math.min(256, mem.read32(cmdBuf + 8)));
+                int srcPtr = mem.read32(cmdBuf + 16);
+                if (srcPtr != 0 && size >= 4) {
+                    for (int off = 0; off + 4 <= size; off += 4) {
+                        applyGspHwRegWrite(regAddr + off, mem.read32(srcPtr + off));
+                    }
+                }
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0004 -> { // ReadHWRegs(regAddr, size) -> writes into TLS static receive buffer at cmdBuf + 0x104
+                int regAddr = mem.read32(cmdBuf + 4) & 0x00FF_FFFF;
+                int size = Math.max(0, Math.min(256, mem.read32(cmdBuf + 8)));
+                int dstPtr = mem.read32(cmdBuf + 0x104);
+                if (dstPtr == 0) dstPtr = mem.read32(cmdBuf + 16);
+                if (dstPtr != 0 && size > 0) {
+                    for (int off = 0; off + 4 <= size; off += 4) {
+                        mem.write32(dstPtr + off, readGspHwReg(regAddr + off));
+                    }
+                }
+                mem.write32(cmdBuf, 0x0004_0042);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, (size << 14) | 2);
+                mem.write32(cmdBuf + 12, dstPtr);
+            }
             case 0x0005 -> { // SetBufferSwap(screenId, fbInfo...)
                 int screenId = mem.read32(cmdBuf + 4);
-                int activeIdx = mem.read32(cmdBuf + 8) & 1;
                 int fbA = mem.read32(cmdBuf + 12);
                 int fbB = mem.read32(cmdBuf + 16);
                 int stride = mem.read32(cmdBuf + 20);
                 int fmt = mem.read32(cmdBuf + 24) & 7;
-                int chosen = activeIdx == 0 ? fbA : (fbB != 0 ? fbB : fbA);
-                if (screenId == 0) {
-                    topFbAddr = chosen;
-                    topRightFbAddr = (fbB != 0 && fbB != fbA) ? fbB : chosen;
-                    if (stride > 0) topFbStride = stride;
-                    topFbFormat = fmt;
-                } else {
-                    bottomFbAddr = chosen;
-                    if (stride > 0) bottomFbStride = stride;
-                    bottomFbFormat = fmt;
+                int chosen = fbA != 0 ? fbA : fbB;
+                if (chosen != 0) {
+                    if (screenId == 0) {
+                        topFbAddr = chosen;
+                        topRightFbAddr = (fbB != 0 && fbB != fbA) ? fbB : chosen;
+                        if (stride > 0) topFbStride = stride;
+                        topFbFormat = fmt;
+                    } else {
+                        bottomFbAddr = chosen;
+                        if (stride > 0) bottomFbStride = stride;
+                        bottomFbFormat = fmt;
+                    }
+                    gspFramebufferActive = true;
                 }
-                gspFramebufferActive = true;
                 mem.write32(cmdBuf, 0x0005_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0008, 0x0009, 0x000B, 0x000E, 0x0016, 0x0017, 0x001E, 0x001F -> {
+                // FlushDataCache, InvalidateDataCache, SetCommandListLast, UnregisterInterruptRelayQueue,
+                // AcquireRight, ReleaseRight, SetInternalPriorities, StoreDataCache
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
             case 0x000C -> { // TriggerCmdReqQueue -> dispatch PICA200 GPU command packets!
@@ -673,6 +970,11 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                     }
                 }
                 mem.write32(cmdBuf, 0x000C_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0010 -> { // SetLcdForceBlack(flags)
+                lcdForceBlack = (mem.read32(cmdBuf + 4) & 0xFF) != 0;
+                mem.write32(cmdBuf, 0x0010_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
             case 0x0013 -> { // RegisterInterruptRelayQueue(flags, handleDesc, eventHandle)
@@ -686,11 +988,54 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf + 12, 0);
                 mem.write32(cmdBuf + 16, gspSharedHandle);
             }
-            default -> { // AcquireRight (0x16), ReleaseRight (0x17), etc.
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+            case 0x0018 -> { // ImportDisplayCaptureInfo -> 8 words (top + bottom capture info)
+                mem.write32(cmdBuf, 0x0018_0240);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, topFbAddr);
+                mem.write32(cmdBuf + 12, topRightFbAddr);
+                mem.write32(cmdBuf + 16, topFbFormat);
+                mem.write32(cmdBuf + 20, topFbStride);
+                mem.write32(cmdBuf + 24, bottomFbAddr);
+                mem.write32(cmdBuf + 28, bottomFbAddr);
+                mem.write32(cmdBuf + 32, bottomFbFormat);
+                mem.write32(cmdBuf + 36, bottomFbStride);
             }
+            default -> stubUnsupportedIpc("gsp::Gpu", cmdBuf, cmdId);
         }
+    }
+
+    private void applyGspHwRegWrite(int regOff, int val) {
+        // Per 3dbrew GPU External Registers (PDC0 top = 0x400400, PDC1 bottom = 0x400500)
+        int physVirt = (gpu != null && val != 0) ? gpu.picaPhysToVirtual(val) : val;
+        switch (regOff) {
+            case 0x400468, 0x40046C -> { // PDC0_FB_A1 / A2 (Top Left)
+                if (physVirt != 0) { topFbAddr = physVirt; gspFramebufferActive = true; }
+            }
+            case 0x400494, 0x400498 -> { // PDC0_FB_B1 / B2 (Top Right)
+                if (physVirt != 0) topRightFbAddr = physVirt;
+            }
+            case 0x400470 -> topFbFormat = val & 7;
+            case 0x400490 -> { if (val > 0) topFbStride = val & 0xFFFF; }
+            case 0x400568, 0x40056C -> { // PDC1_FB_A1 / A2 (Bottom)
+                if (physVirt != 0) { bottomFbAddr = physVirt; gspFramebufferActive = true; }
+            }
+            case 0x400570 -> bottomFbFormat = val & 7;
+            case 0x400590 -> { if (val > 0) bottomFbStride = val & 0xFFFF; }
+            default -> { }
+        }
+    }
+
+    private int readGspHwReg(int regOff) {
+        return switch (regOff) {
+            case 0x400468, 0x40046C -> topFbAddr;
+            case 0x400494, 0x400498 -> topRightFbAddr;
+            case 0x400470 -> topFbFormat;
+            case 0x400490 -> topFbStride;
+            case 0x400568, 0x40056C -> bottomFbAddr;
+            case 0x400570 -> bottomFbFormat;
+            case 0x400590 -> bottomFbStride;
+            default -> 0;
+        };
     }
 
     private void handleMvdIpc(int cmdBuf, int cmdId) {
@@ -756,10 +1101,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf, (cmdId << 16) | 0x40);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
-            default -> {
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
-                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
-            }
+            default -> stubUnsupportedIpc("mvd:STD", cmdBuf, cmdId);
         }
     }
 
@@ -794,10 +1136,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf, 0x0014_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
-            default -> {
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
-                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
-            }
+            default -> stubUnsupportedIpc("hid:USER", cmdBuf, cmdId);
         }
     }
 
@@ -821,6 +1160,20 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf + 8, 0x0400_0000);
                 mem.write32(cmdBuf + 12, notif.id);
                 mem.write32(cmdBuf + 16, resume.id);
+            }
+            case 0x0003, 0x0043 -> { // Enable / NotifyToWait
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0004 -> { // GetAppletInfo -> registered & loaded
+                mem.write32(cmdBuf, 0x0004_01C0);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+                mem.write32(cmdBuf + 12, 0);
+                mem.write32(cmdBuf + 16, 1); // mediaType = SD/GameCard
+                mem.write32(cmdBuf + 20, 1); // registered = true
+                mem.write32(cmdBuf + 24, 1); // loaded = true
+                mem.write32(cmdBuf + 28, 0);
             }
             case 0x0005 -> { // GetAppletManInfo
                 mem.write32(cmdBuf, 0x0005_0140);
@@ -863,10 +1216,22 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
                 mem.write32(cmdBuf + 8, RESULT_SUCCESS);
             }
-            default -> {
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+            case 0x004E -> { // SetAppCpuTimeLimit
+                appCpuTimeLimit = Math.max(5, Math.min(80, mem.read32(cmdBuf + 8)));
+                mem.write32(cmdBuf, 0x004E_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
+            case 0x004F -> { // GetAppCpuTimeLimit
+                mem.write32(cmdBuf, 0x004F_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, appCpuTimeLimit);
+            }
+            case 0x0050 -> { // CheckNew3DSApp -> false (Old 3DS)
+                mem.write32(cmdBuf, 0x0050_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            default -> stubUnsupportedIpc("apt:U", cmdBuf, cmdId);
         }
     }
 
@@ -890,6 +1255,18 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 int filePathPtr = mem.read32(cmdBuf + 48);
                 openFsFileResponse(cmdBuf, cmdId, archiveId, filePathType, filePathPtr, filePathSize, openFlags);
             }
+            case 0x0804 -> { // DeleteFile(transaction, archLo, archHi, pathType, pathSize, ..., pathPtr)
+                int archHandleId = mem.read32(cmdBuf + 8);
+                KernelHandle arch = handles.get(archHandleId);
+                int archiveId = arch != null ? arch.intValue : N3dsFileSystem.ARCHIVE_SAVEDATA;
+                int pathType = mem.read32(cmdBuf + 16);
+                int pathSize = mem.read32(cmdBuf + 20);
+                int pathPtr = mem.read32(cmdBuf + 28);
+                String path = readFsPath(pathType, pathPtr, pathSize);
+                fs.deleteFile(archiveId, path);
+                mem.write32(cmdBuf, 0x0804_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
             case 0x0808 -> { // CreateFile(transaction, archLo, archHi, pathType, pathSize, attrs, fileSizeLo, fileSizeHi, ..., pathPtr)
                 int archHandleId = mem.read32(cmdBuf + 8);
                 KernelHandle arch = handles.get(archHandleId);
@@ -903,6 +1280,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                     fs.writeFile(archiveId, path, 0, new byte[fileSize]);
                 }
                 mem.write32(cmdBuf, 0x0808_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0809 -> { // CreateDirectory
+                mem.write32(cmdBuf, 0x0809_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
             case 0x080B -> { // OpenDirectory(archiveHandleLo, archiveHandleHi, pathType, pathSize, ..., pathPtr)
@@ -930,6 +1311,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                     mem.write32(cmdBuf + 8, a.id);
                     mem.write32(cmdBuf + 12, 0);
                 }
+            }
+            case 0x080D -> { // ControlArchive(archLo, archHi, action, inSize, outSize, ...)
+                mem.write32(cmdBuf, 0x080D_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
             case 0x080E -> { // CloseArchive
                 handles.remove(mem.read32(cmdBuf + 4));
@@ -1043,10 +1428,12 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf, (cmdId << 16) | 0x40);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
-            default -> {
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+            case 0x0863 -> { // GetPriority
+                mem.write32(cmdBuf, 0x0863_0080);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
             }
+            default -> stubUnsupportedIpc("fs:USER", cmdBuf, cmdId);
         }
     }
 
@@ -1099,25 +1486,47 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf, 0x0802_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
-            default -> {
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
-                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
-            }
+            default -> stubUnsupportedIpc("fs:dir", cmdBuf, cmdId);
         }
     }
 
     private void handleFsFileIpc(KernelHandle file, int cmdBuf, int cmdId) {
         switch (cmdId) {
+            case 0x0801 -> { // OpenSubFile(offsetLo, offsetHi, sizeLo, sizeHi) -> returns sub-file handle
+                long subOff = Integer.toUnsignedLong(mem.read32(cmdBuf + 4))
+                        | (Integer.toUnsignedLong(mem.read32(cmdBuf + 8)) << 32);
+                long subLen = Integer.toUnsignedLong(mem.read32(cmdBuf + 12))
+                        | (Integer.toUnsignedLong(mem.read32(cmdBuf + 16)) << 32);
+                KernelHandle sub = createHandle(HandleKind.FILE, file.name);
+                sub.intValue = file.intValue;
+                sub.filePath = file.filePath;
+                sub.fileData = file.fileData;
+                sub.streamedRomFs = file.streamedRomFs;
+                sub.subOffset = file.subOffset + subOff;
+                sub.subSize = subLen;
+                mem.write32(cmdBuf, 0x0801_0042);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x10);
+                mem.write32(cmdBuf + 12, sub.id);
+            }
             case 0x0802 -> { // Read(offsetLo, offsetHi, size, ..., dstPtr)
                 long offset = Integer.toUnsignedLong(mem.read32(cmdBuf + 4))
                         | (Integer.toUnsignedLong(mem.read32(cmdBuf + 8)) << 32);
                 int size = Math.max(0, Math.min(16 * 1024 * 1024, mem.read32(cmdBuf + 12)));
                 int dstPtr = mem.read32(cmdBuf + 20);
+                if (file.subSize >= 0) {
+                    if (offset >= file.subSize) {
+                        size = 0;
+                    } else {
+                        size = (int) Math.min(size, file.subSize - offset);
+                    }
+                }
+                long absOff = file.subOffset + offset;
                 int avail;
                 if (file.streamedRomFs) {
                     avail = 0;
                     int remaining = size;
-                    long curOff = offset;
+                    long curOff = absOff;
                     int curDst = dstPtr;
                     while (remaining > 0) {
                         int chunk = Math.min(remaining, romFsScratch.length);
@@ -1132,9 +1541,9 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                     }
                 } else {
                     byte[] src = file.fileData == null ? new byte[0] : file.fileData;
-                    avail = offset >= src.length ? 0 : (int) Math.min(size, src.length - offset);
+                    avail = absOff >= src.length ? 0 : (int) Math.min(size, src.length - absOff);
                     if (avail > 0 && dstPtr != 0) {
-                        mem.writeBytes(dstPtr, src, (int) offset, avail);
+                        mem.writeBytes(dstPtr, src, (int) absOff, avail);
                     }
                 }
                 mem.write32(cmdBuf, 0x0802_0082);
@@ -1148,29 +1557,60 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 int srcPtr = mem.read32(cmdBuf + 24);
                 byte[] buf = new byte[size];
                 mem.readBytes(srcPtr, buf, 0, size);
-                int written = fs.writeFile(file.intValue, file.filePath, offset, buf);
+                int written = fs.writeFile(file.intValue, file.filePath, file.subOffset + offset, buf);
                 if (written > 0) file.fileData = fs.readFile(file.intValue, file.filePath);
                 mem.write32(cmdBuf, 0x0803_0080);
                 mem.write32(cmdBuf + 4, written >= 0 ? RESULT_SUCCESS : RESULT_NOT_FOUND);
                 mem.write32(cmdBuf + 8, Math.max(0, written));
             }
             case 0x0804 -> { // GetSize
-                long len = file.streamedRomFs ? fs.romFsTotalSize()
-                        : (file.fileData == null ? 0 : file.fileData.length);
+                long len = file.subSize >= 0 ? file.subSize
+                        : (file.streamedRomFs ? fs.romFsTotalSize()
+                        : (file.fileData == null ? 0 : file.fileData.length));
                 mem.write32(cmdBuf, 0x0804_00C0);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
                 mem.write32(cmdBuf + 8, (int) len);
                 mem.write32(cmdBuf + 12, (int) (len >>> 32));
+            }
+            case 0x0805 -> { // SetSize(sizeLo, sizeHi)
+                int newSize = Math.max(0, Math.min(16 * 1024 * 1024, mem.read32(cmdBuf + 4)));
+                if (!file.streamedRomFs && file.filePath != null) {
+                    byte[] cur = fs.readFile(file.intValue, file.filePath);
+                    byte[] resized = cur == null ? new byte[newSize] : java.util.Arrays.copyOf(cur, newSize);
+                    fs.putVirtualFile(file.intValue, file.filePath, resized);
+                    file.fileData = resized;
+                }
+                mem.write32(cmdBuf, 0x0805_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
             case 0x0808 -> { // Close
                 handles.remove(file.id);
                 mem.write32(cmdBuf, 0x0808_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
-            default -> {
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
+            case 0x0809, 0x080A -> { // Flush / SetPriority
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
+            case 0x080B -> { // GetPriority
+                mem.write32(cmdBuf, 0x080B_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x080C -> { // OpenLinkFile -> returns a new handle to the same underlying file
+                KernelHandle link = createHandle(HandleKind.FILE, file.name);
+                link.intValue = file.intValue;
+                link.filePath = file.filePath;
+                link.fileData = file.fileData;
+                link.streamedRomFs = file.streamedRomFs;
+                link.subOffset = file.subOffset;
+                link.subSize = file.subSize;
+                mem.write32(cmdBuf, 0x080C_0042);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x10);
+                mem.write32(cmdBuf + 12, link.id);
+            }
+            default -> stubUnsupportedIpc("fs:file", cmdBuf, cmdId);
         }
     }
 
@@ -1185,6 +1625,11 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf, 0x0004_0080);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
                 mem.write32(cmdBuf + 8, 1);
+            }
+            case 0x0007 -> { // SetSemaphore(value)
+                signalDspEvents();
+                mem.write32(cmdBuf, 0x0007_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
             case 0x000C -> { // ConvertProcessAddressFromDspDram(dspWordAddr)
                 int dspAddr = mem.read32(cmdBuf + 4) & 0x3FFFF;
@@ -1244,6 +1689,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf, 0x0012_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
+            case 0x0013, 0x0014, 0x0017 -> { // FlushDataCache / InvalidateDataCache / SetSemaphoreMask
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
             case 0x0015 -> { // RegisterInterruptEvents(interrupt, channel, handleDesc, eventHandle)
                 int evHandle = mem.read32(cmdBuf + 16);
                 if (evHandle != 0 && !dspEventHandles.contains(evHandle)) {
@@ -1269,10 +1718,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
                 mem.write32(cmdBuf + 8, 0);
             }
-            default -> {
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
-                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
-            }
+            default -> stubUnsupportedIpc("dsp::DSP", cmdBuf, cmdId);
         }
     }
 
@@ -1304,15 +1750,25 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
                 mem.write32(cmdBuf + 8, 1);
             }
+            case 0x0003 -> { // GenHashConsoleUnique(salt) -> deterministic 64-bit hash
+                int salt = mem.read32(cmdBuf + 4) & 0xFFFFF;
+                long h = 0x544F_5545_4D55_0000L ^ ((long) salt * 0x9E37_79B9_7F4A_7C15L);
+                mem.write32(cmdBuf, 0x0003_00C0);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, (int) h);
+                mem.write32(cmdBuf + 12, (int) (h >>> 32));
+            }
+            case 0x0004 -> { // GetRegionCanadaUSA -> 1 (true)
+                mem.write32(cmdBuf, 0x0004_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 1);
+            }
             case 0x0005 -> { // GetSystemModel -> 0 (Old 3DS)
                 mem.write32(cmdBuf, 0x0005_0080);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
                 mem.write32(cmdBuf + 8, 0);
             }
-            default -> {
-                mem.write32(cmdBuf, (cmdId << 16) | 0x40);
-                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
-            }
+            default -> stubUnsupportedIpc("cfg:u", cmdBuf, cmdId);
         }
     }
 
@@ -1324,6 +1780,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 int crsAddr = mem.read32(cmdBuf + 12);
                 croLoader.initializeCrs(crsBuf, crsSize, crsAddr);
                 mem.write32(cmdBuf, 0x0001_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0002, 0x0003 -> { // LoadCRR / UnloadCRR (CRO SHA-256 registry accepted in HLE)
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
             case 0x0004, 0x0009 -> { // LoadCRO / LoadCRO_New
@@ -1345,11 +1805,331 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf, 0x0005_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
-            default -> { // LoadCRR (0x0002), UnloadCRR (0x0003), LinkCRO (0x0006), etc.
+            default -> stubUnsupportedIpc("ldr:ro", cmdBuf, cmdId);
+        }
+    }
+
+    private void handlePtmIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0006 -> { // GetShellState -> 1 (open)
+                mem.write32(cmdBuf, 0x0006_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 1);
+            }
+            case 0x0007 -> { // GetBatteryLevel -> 5 (full)
+                mem.write32(cmdBuf, 0x0007_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 5);
+            }
+            case 0x0008 -> { // GetBatteryChargeState -> 1 (charging)
+                mem.write32(cmdBuf, 0x0008_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 1);
+            }
+            case 0x0009, 0x000C -> { // GetPedometerState / GetTotalStepCount
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x000B -> { // GetStepHistory(hours, startTimeLo, startTimeHi, ..., dstPtr)
+                int hours = Math.max(0, Math.min(256, mem.read32(cmdBuf + 4)));
+                int dstPtr = mem.read32(cmdBuf + 20);
+                if (dstPtr != 0 && hours > 0) {
+                    mem.zeroRange(dstPtr, hours * 2);
+                }
+                mem.write32(cmdBuf, 0x000B_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            default -> stubUnsupportedIpc("ptm:u", cmdBuf, cmdId);
+        }
+    }
+
+    private void handleAcIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x000D, 0x0027, 0x0030, 0x003E -> { // GetWifiStatus / GetStatus / IsConnected -> offline (0)
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0001, 0x0004, 0x0005, 0x0008 -> { // CreateDefaultConfig / Connect / Close
                 mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
+            default -> stubUnsupportedIpc("ac:u", cmdBuf, cmdId);
         }
+    }
+
+    private void handleFrdIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0001, 0x0002 -> { // HasLoggedIn / IsOnline -> false
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0005 -> { // GetMyFriendKey (16 bytes)
+                mem.write32(cmdBuf, 0x0005_0140);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 1);
+                mem.write32(cmdBuf + 12, 0);
+                mem.write32(cmdBuf + 16, 0);
+                mem.write32(cmdBuf + 20, 0);
+            }
+            case 0x0006, 0x0007, 0x0008 -> { // GetMyPreference / Profile / Presence
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0100);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+                mem.write32(cmdBuf + 12, 0);
+                mem.write32(cmdBuf + 16, 0);
+            }
+            case 0x0011 -> { // GetFriendKeyList(offset, count, ..., outBufPtr) -> 0 friends
+                mem.write32(cmdBuf, 0x0011_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0017 -> { // GetFriendProfile(count, ..., outBufPtr)
+                mem.write32(cmdBuf, 0x0017_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0032 -> { // SetClientSdkVersion
+                mem.write32(cmdBuf, 0x0032_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            default -> stubUnsupportedIpc("frd:u", cmdBuf, cmdId);
+        }
+    }
+
+    private void handleY2rIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0001 -> { // SetInputFormat
+                y2rInputFmt = mem.read32(cmdBuf + 4) & 7;
+                mem.write32(cmdBuf, 0x0001_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0003 -> { // SetOutputFormat
+                y2rOutputFmt = mem.read32(cmdBuf + 4) & 3;
+                mem.write32(cmdBuf, 0x0003_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0005 -> { // SetRotation
+                y2rRotation = mem.read32(cmdBuf + 4) & 3;
+                mem.write32(cmdBuf, 0x0005_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0007 -> { // SetBlockAlignment
+                y2rBlockAlign = mem.read32(cmdBuf + 4) & 1;
+                mem.write32(cmdBuf, 0x0007_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x000F -> { // GetTransferEndEvent
+                mem.write32(cmdBuf, 0x000F_0042);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+                mem.write32(cmdBuf + 12, y2rEndEventHandle);
+            }
+            case 0x0010 -> { // SetSendingY(src, imageSize, transferUnit, transferGap)
+                y2rSrcY = mem.read32(cmdBuf + 4);
+                y2rSrcYUnit = mem.read32(cmdBuf + 12);
+                y2rSrcYGap = mem.read32(cmdBuf + 16);
+                mem.write32(cmdBuf, 0x0010_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0011 -> { // SetSendingU
+                y2rSrcU = mem.read32(cmdBuf + 4);
+                y2rSrcUUnit = mem.read32(cmdBuf + 12);
+                y2rSrcUGap = mem.read32(cmdBuf + 16);
+                mem.write32(cmdBuf, 0x0011_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0012 -> { // SetSendingV
+                y2rSrcV = mem.read32(cmdBuf + 4);
+                y2rSrcVUnit = mem.read32(cmdBuf + 12);
+                y2rSrcVGap = mem.read32(cmdBuf + 16);
+                mem.write32(cmdBuf, 0x0012_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0013 -> { // SetSendingYuv
+                y2rSrcYuv = mem.read32(cmdBuf + 4);
+                y2rSrcYuvUnit = mem.read32(cmdBuf + 12);
+                y2rSrcYuvGap = mem.read32(cmdBuf + 16);
+                mem.write32(cmdBuf, 0x0013_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0018 -> { // SetReceiving(dst, imageSize, transferUnit, transferGap)
+                y2rDst = mem.read32(cmdBuf + 4);
+                y2rDstSize = mem.read32(cmdBuf + 8);
+                y2rDstUnit = mem.read32(cmdBuf + 12);
+                y2rDstGap = mem.read32(cmdBuf + 16);
+                mem.write32(cmdBuf, 0x0018_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x001A -> { // SetInputLineWidth
+                y2rLineWidth = Math.max(8, Math.min(1024, mem.read32(cmdBuf + 4) & 0x7FF));
+                mem.write32(cmdBuf, 0x001A_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x001C -> { // SetInputLines
+                y2rLines = Math.max(8, Math.min(1024, mem.read32(cmdBuf + 4) & 0x7FF));
+                mem.write32(cmdBuf, 0x001C_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0022 -> { // SetAlpha
+                y2rAlpha = mem.read32(cmdBuf + 4) & 0xFF;
+                mem.write32(cmdBuf, 0x0022_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0026 -> { // StartConversion -> perform YUV->RGB conversion and signal completion event
+                executeY2rConversion();
+                KernelHandle ev = handles.get(y2rEndEventHandle);
+                if (ev != null) ev.signaled = true;
+                mem.write32(cmdBuf, 0x0026_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0028 -> { // IsBusyConversion -> false (done)
+                mem.write32(cmdBuf, 0x0028_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0029 -> { // SetPackageParameter (packed 7-word params per 3dbrew Y2RU)
+                int p0 = mem.read32(cmdBuf + 4);
+                int p1 = mem.read32(cmdBuf + 8);
+                int p2 = mem.read32(cmdBuf + 12);
+                y2rInputFmt = p0 & 0xFF;
+                y2rOutputFmt = (p0 >>> 8) & 0xFF;
+                y2rRotation = (p0 >>> 16) & 0xFF;
+                y2rBlockAlign = (p0 >>> 24) & 0xFF;
+                int lw = p1 & 0xFFFF;
+                int lh = (p1 >>> 16) & 0xFFFF;
+                if (lw >= 8 && lw <= 1024) y2rLineWidth = lw;
+                if (lh >= 8 && lh <= 1024) y2rLines = lh;
+                y2rAlpha = (p2 >>> 16) & 0xFF;
+                mem.write32(cmdBuf, 0x0029_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x002A -> { // PingProcess -> returns connected=1
+                mem.write32(cmdBuf, 0x002A_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 1);
+            }
+            case 0x0002, 0x0004, 0x0006, 0x0008, 0x0009, 0x000A, 0x000B, 0x000C, 0x000D, 0x000E,
+                    0x0014, 0x0015, 0x0016, 0x0017, 0x0019, 0x001B, 0x001D, 0x001E, 0x001F,
+                    0x0020, 0x0021, 0x0023, 0x0024, 0x0025, 0x0027, 0x002B, 0x002C -> {
+                // Standard Y2R getters/config, StopConversion, DriverInitialize(0x2B), DriverFinalize(0x2C)
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            default -> stubUnsupportedIpc("y2r:u", cmdBuf, cmdId);
+        }
+    }
+
+    /** Clean-room 3DS Y2R hardware YUV->RGB converter (supports YUV420/422, linear &amp; 8×8 Morton tiled, transferUnit/gap). */
+    private void executeY2rConversion() {
+        if (y2rDst == 0 || y2rLineWidth <= 0 || y2rLines <= 0) return;
+        int w = y2rLineWidth;
+        int h = y2rLines;
+        int bpp = switch (y2rOutputFmt) {
+            case 0 -> 4; // RGBA8
+            case 1 -> 3; // RGB8
+            default -> 2; // RGB5A1 / RGB565
+        };
+        boolean yuv420 = (y2rInputFmt == 1 || y2rInputFmt == 3);
+        boolean batch422 = (y2rInputFmt == 4);
+        boolean bit16 = (y2rInputFmt == 2 || y2rInputFmt == 3);
+        int cw = w >>> 1;
+        int alpha = y2rAlpha & 0xFF;
+        int outW = (y2rRotation == 1 || y2rRotation == 3) ? h : w;
+        int outH = (y2rRotation == 1 || y2rRotation == 3) ? w : h;
+        int tilesPerRow = Math.max(1, outW >>> 3);
+        int dstUnit = y2rDstUnit;
+        int dstStep = dstUnit + y2rDstGap;
+        boolean hasDstGap = dstUnit > 0 && y2rDstGap > 0;
+
+        for (int py = 0; py < h; py++) {
+            int cy = yuv420 ? (py >>> 1) : py;
+            for (int px = 0; px < w; px++) {
+                int yVal, uVal, vVal;
+                if (batch422) {
+                    int pairIdx = (py * w + (px & ~1)) * 2;
+                    int yOff = y2rPlaneAddr(y2rSrcYuv, y2rSrcYuvUnit, y2rSrcYuvGap, pairIdx + ((px & 1) == 0 ? 0 : 2));
+                    int uOff = y2rPlaneAddr(y2rSrcYuv, y2rSrcYuvUnit, y2rSrcYuvGap, pairIdx + 1);
+                    int vOff = y2rPlaneAddr(y2rSrcYuv, y2rSrcYuvUnit, y2rSrcYuvGap, pairIdx + 3);
+                    yVal = mem.read8(yOff);
+                    uVal = mem.read8(uOff) - 128;
+                    vVal = mem.read8(vOff) - 128;
+                } else {
+                    int shift = bit16 ? 1 : 0;
+                    int yIdx = (py * w + px) << shift;
+                    int cIdx = (cy * cw + (px >>> 1)) << shift;
+                    yVal = mem.read8(y2rPlaneAddr(y2rSrcY, y2rSrcYUnit, y2rSrcYGap, yIdx));
+                    uVal = mem.read8(y2rPlaneAddr(y2rSrcU, y2rSrcUUnit, y2rSrcUGap, cIdx)) - 128;
+                    vVal = mem.read8(y2rPlaneAddr(y2rSrcV, y2rSrcVUnit, y2rSrcVGap, cIdx)) - 128;
+                }
+                int c = yVal - 16;
+                int r = clampByte((298 * c + 409 * vVal + 128) >> 8);
+                int g = clampByte((298 * c - 100 * uVal - 208 * vVal + 128) >> 8);
+                int b = clampByte((298 * c + 516 * uVal + 128) >> 8);
+
+                int ox, oy;
+                switch (y2rRotation) {
+                    case 1 -> { ox = h - 1 - py; oy = px; }
+                    case 2 -> { ox = w - 1 - px; oy = h - 1 - py; }
+                    case 3 -> { ox = py; oy = w - 1 - px; }
+                    default -> { ox = px; oy = py; }
+                }
+                int pixIdx;
+                if (y2rBlockAlign == 1) { // PICA200 8×8 Morton tiled
+                    int tileIdx = (oy >>> 3) * tilesPerRow + (ox >>> 3);
+                    int inTile = (ox & 1) | ((oy & 1) << 1)
+                            | ((ox & 2) << 1) | ((oy & 2) << 2)
+                            | ((ox & 4) << 2) | ((oy & 4) << 3);
+                    pixIdx = (tileIdx << 6) + inTile;
+                } else {
+                    pixIdx = oy * outW + ox;
+                }
+                int linByte = pixIdx * bpp;
+                int dstAddr = hasDstGap
+                        ? (y2rDst + (linByte / dstUnit) * dstStep + (linByte % dstUnit))
+                        : (y2rDst + linByte);
+                switch (y2rOutputFmt) {
+                    case 0 -> { // RGBA8 (PICA200 little-endian: byte0=A, byte1=B, byte2=G, byte3=R)
+                        mem.write32(dstAddr, (r << 24) | (g << 16) | (b << 8) | alpha);
+                    }
+                    case 1 -> { // RGB8 (BGR8)
+                        mem.write8(dstAddr, b);
+                        mem.write8(dstAddr + 1, g);
+                        mem.write8(dstAddr + 2, r);
+                    }
+                    case 2 -> { // RGB5A1
+                        int p = ((r >>> 3) << 11) | ((g >>> 3) << 6) | ((b >>> 3) << 1) | (alpha >= 128 ? 1 : 0);
+                        mem.write16(dstAddr, p);
+                    }
+                    default -> { // RGB565
+                        int p = ((r >>> 3) << 11) | ((g >>> 2) << 5) | (b >>> 3);
+                        mem.write16(dstAddr, p);
+                    }
+                }
+            }
+        }
+    }
+
+    private static int y2rPlaneAddr(int base, int unit, int gap, int byteIndex) {
+        if (unit > 0 && gap > 0) {
+            return base + (byteIndex / unit) * (unit + gap) + (byteIndex % unit);
+        }
+        return base + byteIndex;
+    }
+
+    private static int clampByte(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    private void handleCommonStubIpc(String service, int cmdBuf, int cmdId) {
+        DeveloperDiagnostics.Collector diag = diagnostics;
+        if (diag != null && diag.isEnabled()) {
+            diag.recordCall("3DS-IPC", service + "::" + String.format("0x%04X", cmdId), "HLE-stub-OK", false);
+        }
+        mem.write32(cmdBuf, (cmdId << 16) | 0x0080);
+        mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+        mem.write32(cmdBuf + 8, 0);
     }
 
     private int allocHeap(int size, boolean linear) {

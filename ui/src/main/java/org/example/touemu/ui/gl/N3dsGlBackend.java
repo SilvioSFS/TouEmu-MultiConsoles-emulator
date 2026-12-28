@@ -1,5 +1,6 @@
 package org.example.touemu.ui.gl;
 
+import org.example.touemu.core.GraphicsBackend;
 import org.example.touemu.n3ds.Pica200GlBackend;
 import org.example.touemu.n3ds.Pica200Gpu;
 import org.example.touemu.n3ds.PicaShaderGen;
@@ -20,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * (immediate uber-shader + async specialized shaders cached on disk), Morton 8×8 texture cache,
  * GPU-to-GPU DisplayTransfer, and GLSL Stereoscopic 3D (Off / Anaglyph / Side-by-Side) composition.
  */
-public final class N3dsGlBackend implements Pica200GlBackend {
+public final class N3dsGlBackend implements Pica200GlBackend, GraphicsBackend {
     private static final int MAX_VERTS = 4096;
     private static final int FLOATS_PER_VERTEX = 10; // x, y, z, w, r, g, b, a, u, v
     private static final int MAX_SURFACES = 16;
@@ -627,6 +628,18 @@ public final class N3dsGlBackend implements Pica200GlBackend {
             default -> GL11.GL_LEQUAL;
         };
     }
+
+    @Override
+    public Api api() { return Api.OPENGL; }
+
+    @Override
+    public String deviceName() { return ctx.renderer(); }
+
+    @Override
+    public String apiVersion() { return ctx.version(); }
+
+    @Override
+    public TimingSource timingSource() { return ctx; }
 
     @Override
     public void close() {

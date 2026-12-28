@@ -2,12 +2,12 @@ package org.example.touemu.ui;
 
 import org.example.touemu.core.Console;
 import org.example.touemu.core.FrameStageMetrics;
+import org.example.touemu.core.GraphicsBackend;
 import org.example.touemu.core.Input;
 import org.example.touemu.gamecube.GameCubeConsole;
 import org.example.touemu.n3ds.N3dsConsole;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.nds.NdsConsole;
-import org.example.touemu.ui.gl.GlContext;
 import org.example.touemu.ui.gl.OpenGlBackendFactory;
 
 import java.lang.management.GarbageCollectorMXBean;
@@ -24,7 +24,7 @@ final class FrameStageCollector {
     private final List<GarbageCollectorMXBean> gcBeans = ManagementFactory.getGarbageCollectorMXBeans();
     private final long[] glOut = new long[4];
 
-    private GlContext glContext;
+    private GraphicsBackend.TimingSource gpuTiming;
     private long frameStartNs;
     private long gcTimeBeforeMs;
     private long runWallNs;
@@ -36,21 +36,21 @@ final class FrameStageCollector {
 
     void attach(Console console, boolean enableComponentTiming) {
         setComponentTiming(console, enableComponentTiming);
-        this.glContext = OpenGlBackendFactory.glContext(console);
+        this.gpuTiming = OpenGlBackendFactory.timingSource(console);
     }
 
     void detach(Console console) {
         setComponentTiming(console, false);
-        this.glContext = null;
+        this.gpuTiming = null;
     }
 
     void beginFrame(Console console) {
-        if (glContext == null) {
-            glContext = OpenGlBackendFactory.glContext(console);
+        if (gpuTiming == null) {
+            gpuTiming = OpenGlBackendFactory.timingSource(console);
         }
         gcTimeBeforeMs = totalGcTimeMs();
-        if (glContext != null) {
-            glContext.beginFrameTiming();
+        if (gpuTiming != null) {
+            gpuTiming.beginFrameTiming();
         }
         runWallNs = 0L;
         audioDrainNs = 0L;
@@ -70,13 +70,13 @@ final class FrameStageCollector {
     }
 
     void beginPresent() {
-        rbBeforePresentNs = glContext != null ? glContext.currentReadbackNanos() : 0L;
+        rbBeforePresentNs = gpuTiming != null ? gpuTiming.currentReadbackNanos() : 0L;
     }
 
     void endPresent(long wallNanos) {
         presentWallNs += Math.max(0L, wallNanos);
-        if (glContext != null) {
-            long after = glContext.currentReadbackNanos();
+        if (gpuTiming != null) {
+            long after = gpuTiming.currentReadbackNanos();
             if (after >= rbBeforePresentNs) {
                 rbDuringPresentNs += (after - rbBeforePresentNs);
             }
@@ -84,13 +84,13 @@ final class FrameStageCollector {
     }
 
     /**
-     * Finalizes the current frame, queries OpenGL counters/timer queries non-blockingly,
+     * Finalizes the current frame, queries OpenGL/Vulkan counters/timer queries non-blockingly,
      * and records all 9 stages into {@code target}.
      */
     long endFrame(Console console, FrameStageMetrics target) {
         long totalFrameNs = Math.max(1L, System.nanoTime() - frameStartNs);
-        if (glContext != null) {
-            glContext.endFrameTiming(glOut);
+        if (gpuTiming != null) {
+            gpuTiming.endFrameTiming(glOut);
         } else {
             glOut[0] = glOut[1] = glOut[2] = glOut[3] = 0L;
         }

@@ -3,42 +3,114 @@ package org.example.touemu.ui.gl;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
 import org.example.touemu.core.GpuRendererConfig;
+import org.example.touemu.core.GraphicsBackend;
 import org.example.touemu.core.HardwareProfile;
 import org.example.touemu.core.NativeVulkan;
 import org.example.touemu.gamecube.GameCubeConsole;
 import org.example.touemu.n3ds.N3dsConsole;
 import org.example.touemu.n64.N64Console;
 import org.example.touemu.nds.NdsConsole;
+import org.example.touemu.ui.vulkan.GameCubeVulkanBackend;
+import org.example.touemu.ui.vulkan.N3dsVulkanBackend;
+import org.example.touemu.ui.vulkan.VkContext;
+
+import java.util.logging.Logger;
 
 /**
- * Central factory that attaches the appropriate OpenGL 3.3 Core GPU backend to any 3D console
- * (N64, GameCube, 3DS, DS) when {@link GpuRendererConfig#wantsOpenGl()} is enabled and an
- * OpenGL 3.3+ driver is available, falling back silently to the precision software renderer.
+ * Central factory that attaches the selected hardware {@link GraphicsBackend} (native Vulkan 1.1+
+ * or OpenGL 3.3 Core) to 3D consoles (GameCube, 3DS, N64, DS) according to
+ * {@link GpuRendererConfig#preferredBackend()}, with automatic fallback to OpenGL (recording the
+ * exact reason) when Vulkan is unavailable or not yet implemented for a console, and to the
+ * precision software renderer when no GPU driver is available.
  */
 public final class OpenGlBackendFactory {
+    private static final Logger LOG = Logger.getLogger(OpenGlBackendFactory.class.getName());
+
     private OpenGlBackendFactory() {}
 
     public static boolean attachIfEnabled(Console console) {
-        if (console == null || !GpuRendererConfig.wantsOpenGl()) {
+        if (console == null) return false;
+        GpuRendererConfig.Backend requested = GpuRendererConfig.preferredBackend();
+        if (requested == GpuRendererConfig.Backend.SOFTWARE) {
+            GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                    requested, null, false, "Modo Software (Precisão) selecionado nas preferências"));
             return false;
         }
-        NativeVulkan.probe();
-        boolean attached = false;
+        NativeVulkan.Info vkProbe = NativeVulkan.probe();
+        boolean tryVulkan = GpuRendererConfig.wantsVulkan();
+        boolean directWindow = GpuRendererConfig.isVulkanDirectWindow();
+
         if (console instanceof GameCubeConsole gc) {
+            String vkFailReason = null;
+            if (tryVulkan) {
+                if (vkProbe.available()) {
+                    GameCubeVulkanBackend vk = GameCubeVulkanBackend.tryCreate(directWindow);
+                    if (vk != null) {
+                        gc.gpu().attachGlBackend(vk);
+                        applyProfileQuality(ConsoleType.GAMECUBE, vk::setQuality);
+                        GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                                requested, GraphicsBackend.Api.VULKAN, false,
+                                "Vulkan " + vk.apiVersion() + " em " + vk.deviceName()));
+                        return true;
+                    }
+                    vkFailReason = VkContext.lastFailureReason();
+                } else {
+                    vkFailReason = vkProbe.detail() != null && !vkProbe.detail().isBlank()
+                            ? vkProbe.detail() : "driver Vulkan indisponível";
+                }
+                LOG.info("TouEmu Vulkan fallback para OpenGL (GameCube): " + vkFailReason);
+            }
             GameCubeGlBackend gl = GameCubeGlBackend.tryCreate();
             if (gl != null) {
                 gc.gpu().attachGlBackend(gl);
                 applyProfileQuality(ConsoleType.GAMECUBE, gl::setQuality);
-                attached = true;
+                boolean fallback = tryVulkan && vkFailReason != null;
+                GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                        requested, GraphicsBackend.Api.OPENGL, fallback,
+                        fallback ? vkFailReason : "OpenGL 3.3+ em " + gl.deviceName()));
+                return true;
             }
-        } else if (console instanceof N3dsConsole n3ds) {
+            GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                    requested, null, true, "Vulkan e OpenGL indisponíveis — usando Software"));
+            return false;
+        }
+
+        if (console instanceof N3dsConsole n3ds) {
+            String vkFailReason = null;
+            if (tryVulkan) {
+                if (vkProbe.available()) {
+                    N3dsVulkanBackend vk = N3dsVulkanBackend.tryCreate(directWindow);
+                    if (vk != null) {
+                        n3ds.gpu().attachGlBackend(vk);
+                        applyProfileQuality(ConsoleType.N3DS, vk::setQuality);
+                        GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                                requested, GraphicsBackend.Api.VULKAN, false,
+                                "Vulkan " + vk.apiVersion() + " em " + vk.deviceName()));
+                        return true;
+                    }
+                    vkFailReason = VkContext.lastFailureReason();
+                } else {
+                    vkFailReason = vkProbe.detail() != null && !vkProbe.detail().isBlank()
+                            ? vkProbe.detail() : "driver Vulkan indisponível";
+                }
+                LOG.info("TouEmu Vulkan fallback para OpenGL (3DS): " + vkFailReason);
+            }
             N3dsGlBackend gl = N3dsGlBackend.tryCreate();
             if (gl != null) {
                 n3ds.gpu().attachGlBackend(gl);
                 applyProfileQuality(ConsoleType.N3DS, gl::setQuality);
-                attached = true;
+                boolean fallback = tryVulkan && vkFailReason != null;
+                GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                        requested, GraphicsBackend.Api.OPENGL, fallback,
+                        fallback ? vkFailReason : "OpenGL 3.3+ em " + gl.deviceName()));
+                return true;
             }
-        } else if (console instanceof N64Console n64) {
+            GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                    requested, null, true, "Vulkan e OpenGL indisponíveis — usando Software"));
+            return false;
+        }
+
+        if (console instanceof N64Console n64) {
             N64GlBackend gl = N64GlBackend.tryCreate();
             if (gl != null) {
                 n64.attachGlBackend(gl);
@@ -46,17 +118,31 @@ public final class OpenGlBackendFactory {
                 if (t.internalScale() > 1 || t.textureFiltering()) {
                     gl.setQuality(t.internalScale(), t.textureFiltering(), t.antiAliasing(), false);
                 }
-                attached = true;
+                boolean fallback = requested == GpuRendererConfig.Backend.VULKAN;
+                GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                        requested, GraphicsBackend.Api.OPENGL, fallback,
+                        fallback ? "N64 utiliza OpenGL no Marco 4 (Vulkan planejado em proposta futura)"
+                                : "OpenGL 3.3+ em " + gl.deviceName()));
+                return true;
             }
-        } else if (console instanceof NdsConsole ds) {
+            return false;
+        }
+
+        if (console instanceof NdsConsole ds) {
             NdsGlBackend gl = NdsGlBackend.tryCreate();
             if (gl != null) {
                 ds.attachGlBackend(gl);
                 applyProfileQuality(ConsoleType.NDS, gl::setQuality);
-                attached = true;
+                boolean fallback = requested == GpuRendererConfig.Backend.VULKAN;
+                GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                        requested, GraphicsBackend.Api.OPENGL, fallback,
+                        fallback ? "DS utiliza OpenGL no Marco 4 (Vulkan planejado em proposta futura)"
+                                : "OpenGL 3.3+ em " + gl.deviceName()));
+                return true;
             }
+            return false;
         }
-        return attached;
+        return false;
     }
 
     @FunctionalInterface
@@ -85,10 +171,21 @@ public final class OpenGlBackendFactory {
         if (explicit != null && !explicit.isBlank()) {
             return GpuRendererConfig.recommended3dInternalScale();
         }
-        // Keep headless CLI benchmarks at 1x by default unless -Dtouemu.gl.scale=2 is passed,
-        // while applying the hardware profile's 2x default in interactive desktop sessions.
         if (java.awt.GraphicsEnvironment.isHeadless()) return 1;
         return Math.max(profileScale, GpuRendererConfig.recommended3dInternalScale());
+    }
+
+    public static GraphicsBackend activeBackend(Console console) {
+        if (console instanceof GameCubeConsole gc && gc.gpu().glBackend() instanceof GraphicsBackend gb) return gb;
+        if (console instanceof N3dsConsole n3ds && n3ds.gpu().glBackend() instanceof GraphicsBackend gb) return gb;
+        if (console instanceof N64Console n64 && n64.glBackend() instanceof GraphicsBackend gb) return gb;
+        if (console instanceof NdsConsole ds && ds.glBackend() instanceof GraphicsBackend gb) return gb;
+        return null;
+    }
+
+    public static GraphicsBackend.TimingSource timingSource(Console console) {
+        GraphicsBackend gb = activeBackend(console);
+        return gb != null ? gb.timingSource() : null;
     }
 
     public static GlContext glContext(Console console) {
@@ -108,6 +205,10 @@ public final class OpenGlBackendFactory {
     }
 
     public static String activeBackendLabel(Console console) {
+        GraphicsBackend gb = activeBackend(console);
+        if (gb != null) {
+            return gb.backendInfo();
+        }
         if (console instanceof GameCubeConsole gc && gc.gpu().glBackend() != null) {
             return gc.gpu().glBackend().backendInfo();
         }

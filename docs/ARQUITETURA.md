@@ -4,15 +4,15 @@ O [POM raiz](../pom.xml) agrega nove módulos Maven. Os sete módulos de console
 
 | Módulo | Responsabilidade | Tipos principais |
 | --- | --- | --- |
-| [core](../core) | Leitura de cartuchos e BIOS, contratos de emulação, codecs de estado (`StateCodec`), geração visual, caminhos de saves e build das bibliotecas JNI | `RomLoader`, `RomImage`, `BootRom`, `Console`, `Video`, `Audio`, `Input`, `InputState`, `StateCodec`, `VisualGeneration`, `GraphicsQuality`, `SaveStorage`, `MgbaConsole`, `NativeLibrary` |
+| [core](../core) | Leitura de cartuchos e BIOS, contratos de emulação e vídeo (`GraphicsBackend`, `GpuRendererConfig`), emissor JIT (`JvmBytecodeEmitter`, `CodePageInvalidator`), telemetria (`FrameStageMetrics`, `DeveloperDiagnostics`), `AsyncDiscReader`, `FmvVideoPipeline`, `AudioResampler`/`DynamicRateControl`, `StateCodec` e pontes JNI (`mGBA`, `binjnes`, `touemu_vk`) | `RomLoader`, `RomImage`, `BootRom`, `Console`, `GraphicsBackend`, `GpuRendererConfig`, `HardwareProfile`, `JvmBytecodeEmitter`, `FrameStageMetrics`, `DeveloperDiagnostics`, `AsyncDiscReader`, `StateCodec`, `NativeVulkan` |
 | [gba](../gba) | Associa ROM de GBA ao mGBA, com a configuração de BIOS de 16.384 bytes | `GbaConsole` |
 | [gbc](../gbc) | Associa ROM de GB/GBC ao mGBA, com a configuração de boot ROM de 2.304 bytes | `GbcConsole` |
 | [nes](../nes) | Associa a ROM de NES ao binjnes, com CPU, PPU, APU e entrada | `NesConsole` |
-| [nds](../nds) | Núcleo experimental Java com duas CPUs, telas, toque, save states e comunicação local | `NdsConsole`, `ArmCpu`, `DsMemory`, `DsVideo`, `DsGeometry`, `DsAudio`, `DsWireless`, `Eeprom` |
-| [n64](../n64) | Núcleo experimental Java com CPU MIPS, coprocessadores, save states e quatro portas de controle | `N64Console`, `MipsCpu`, `N64Memory`, `Rsp`, `Rdp`, `N64Video`, `N64Audio`, `Pif`, `N64Controller` |
-| [gamecube](../gamecube) | Núcleo experimental Java com PowerPC Gekko/FPU/Paired Singles, MEM1/ARAM, DVD/DOL, Flipper (TEV/EFB/XFB), DSP/AI, 4 portas Joybus, MemCard e save states | `GameCubeConsole`, `GekkoCpu`, `GameCubeMemory`, `GameCubeDsp`, `GameCubeDvd`, `FlipperGpu`, `GameCubeAudio`, `GameCubeController`, `GameCubeMemoryCard`, `GameCubeFirmware` |
-| [3ds](../3ds) | Núcleo experimental Java com ARM11/VFPv2 + ARM9/PXI, serviços HLE, PICA200 + 3D estereoscópico, DSP 24 vozes, HID/toque, SaveData, criptografia NCCH e save states | `N3dsConsole`, `Arm11Cpu`, `Arm9Cpu`, `N3dsMemory`, `N3dsKernelHle`, `Pica200Gpu`, `N3dsDspAudio`, `N3dsInput`, `N3dsFileSystem`, `N3dsKeys`, `N3dsFirmware` |
-| [ui](../ui) | Inicialização, menus Swing, desenho Java2D, loop de emulação, áudio desktop, entrada SDL3, temas por geração e assistente de BIOS | `Main`, `EmulatorWindow`, `DisplayPanel`, `EmulationLoop`, `AudioMenu`, `AudioOutput`, `InputController`, `BiosAssistantDialog`, `NetplayConsole` |
+| [nds](../nds) | Núcleo experimental Java com duas CPUs + `ArmJit`, telas, toque, contratos GPU (`DsGlBackend`), save states e comunicação local | `NdsConsole`, `ArmCpu`, `ArmJit`, `DsMemory`, `DsVideo`, `DsGeometry`, `DsAudio`, `DsWireless`, `Eeprom` |
+| [n64](../n64) | Núcleo experimental Java com CPU MIPS + `MipsJit`, RSP/RDP + contratos GPU (`RdpGlBackend`, `RdpShaderGen`), save states e quatro portas | `N64Console`, `MipsCpu`, `MipsJit`, `N64Memory`, `Rsp`, `Rdp`, `N64Video`, `N64Audio`, `Pif`, `N64Controller` |
+| [gamecube](../gamecube) | Núcleo experimental Java com PowerPC Gekko + `GekkoJit`, MEM1/ARAM, DVD/ISO/NKit/CISO/GCZ/DOL, Flipper GX (11 formatos de textura + TLUT + `FlipperShaderGen` GLSL 330/450), DSP HLE (AX + JAudio), 4 portas Joybus, Memory Card Slots A/B (YAGCD) e save states | `GameCubeConsole`, `GekkoCpu`, `GekkoJit`, `GameCubeMemory`, `GameCubeDsp`, `GameCubeDvd`, `GameCubeDisc`, `FlipperGpu`, `FlipperShaderGen`, `GameCubeAudio`, `GameCubeMemoryCard`, `GameCubeFirmware` |
+| [3ds](../3ds) | Núcleo experimental Java com ARM11/VFPv2 + `Arm11Jit` e ARM9/PXI, descriptografia AES-128-CTR NCCH/RomFS, loader `.3dsx`/`.cro`, serviços HLE (`gsp::Gpu`, `y2r:u`, `fs:USER`, `dsp::DSP`, `mvd:STD`), PICA200 (`PicaShaderGen` GLSL 330/450) + 3D estereoscópico, DSP 24 vozes, SaveData por metadados e save states | `N3dsConsole`, `Arm11Cpu`, `Arm11Jit`, `Arm9Cpu`, `N3dsMemory`, `N3dsKernelHle`, `Pica200Gpu`, `PicaShaderGen`, `N3dsDspAudio`, `N3dsInput`, `N3dsFileSystem`, `N3dsKeys`, `N3dsFirmware` |
+| [ui](../ui) | Interface Swing, temas por geração, loop de emulação, **motor Vulkan 1.1+ nativo (`ui/vulkan/`)**, **motor OpenGL 3.3/4.4 (`ui/gl/`)**, áudio desktop (`AudioOutput`), entrada SDL3, painel de desempenho (`F8`), ferramentas de desenvolvedor (`Ctrl+Shift+D`), benchmark de cenas e assistente de BIOS | `Main`, `EmulatorWindow`, `DisplayPanel`, `EmulationLoop`, `OpenGlBackendFactory`, `VkContext`, `VkSwapchainWindow`, `GameCubeVulkanBackend`, `N3dsVulkanBackend`, `GameCubeGlBackend`, `N3dsGlBackend`, `N64GlBackend`, `NdsGlBackend`, `PerformancePanel`, `DeveloperDiagnosticsDialog` |
 
 `Console` conecta a ROM a `Video`, `Audio` e `Input`. O mGBA e o binjnes executam quadros em C via JNI. [ExperimentalConsole](../core/src/main/java/org/example/touemu/core/ExperimentalConsole.java) implementa os contratos de console, CPU, memória, vídeo, entrada e armazenamento para DS, N64, GameCube e 3DS. Todos os quatro núcleos experimentais suportam `runFrame()`, `batteryData()`/`restoreBatteryData()`, e captura/restauração de save states com CRC32 via `StateCodec` (habilitando slots e rebobinagem).
 
@@ -25,17 +25,19 @@ flowchart LR
     A["Menu Abrir ROM ou linha de comando"] --> B["EmulatorWindow · SwingWorker"]
     B --> C["RomLoader · arquivo solto ou ZIP"]
     C --> D["RomImage · tipo, origem e bytes"]
-    D --> E["GbaConsole ou GbcConsole · BIOS e mGBA"]
-    D --> F["NesConsole · binjnes"]
-    D --> K["NdsConsole ou N64Console · Java"]
-    K -->|DS ou N64| G
-    K -->|Modo desenvolvedor| L["ExperimentalVideoDialog · lotes de instruções"]
-    L --> H
-    L --> J
-    E --> G["EmulationLoop · avanço de quadros"]
-    F --> G
-    G --> H["DisplayPanel · BufferedImage"]
-    G --> J["Buffer circular PCM16 · Java Sound"]
+    D --> E["GBA / GBC (mGBA) · NES (binjnes)"]
+    D --> K["DS · N64 · GameCube · 3DS (Java + JIT)"]
+    K --> V["GraphicsBackend (OpenGlBackendFactory)"]
+    V -->|GC e 3DS · padrão| VK["Vulkan 1.1+ nativo (VMA + Shaderc SPIR-V)"]
+    V -->|DS, N64 e fallback| GL["OpenGL 3.3 / 4.4 (buffers persistentes)"]
+    V -->|Precisão / Android| SW["Software (CPU)"]
+    VK -->|Janela Vulkan direta| SWP["VkSwapchainWindow · GLFW (0 readback)"]
+    VK -->|Anel VMA assíncrono| G["EmulationLoop · avanço de quadros"]
+    GL --> G
+    SW --> G
+    E --> G
+    G --> H["DisplayPanel · BufferedImage (double buffer)"]
+    G --> J["Buffer circular PCM16 · AudioOutput + DRC"]
     H --> I["Java2D · moldura, escala, filtro e scanlines"]
 ```
 
@@ -83,9 +85,9 @@ No Android, [GameSession](../android/app/src/main/java/org/example/touemu/androi
 ## Build e dependências
 
 - O POM raiz fixa `maven.compiler.release=17` e UTF-8. Gerencia Clean 3.2.0, Resources 3.4.0, Compiler 3.14.1, Surefire 3.5.4 e JAR 3.5.0.
-- O POM de `core` usa Exec Maven Plugin 3.5.0 em `generate-resources`. O CMake verifica o SHA-256 dos fontes e compila `touemu_mgba` com mGBA 0.10.5 e `touemu_nes` com os fontes de emulação do binjnes. [POM](../core/pom.xml) · [CMake](../core/src/main/native/CMakeLists.txt) · [Integração binjnes](../core/src/main/native/binjnes.cmake)
-- O POM de `ui` usa a integração SDL3 do LWJGL 3.4.3, com dependências nativas para Linux e Windows x64 e ARM64. Assembly Plugin 3.7.1 gera o JAR com dependências e define `org.example.touemu.ui.Main` como entrada. [POM](../ui/pom.xml) · [Instaladores](INSTALADORES.md)
-- O aplicativo Android inclui `nds`, `n64`, `3ds` e `gamecube` em Java em todas as variantes. O CMake usa o NDK para as pontes nativas do mGBA e binjnes. [Módulo Android](ANDROID.md)
+- O POM de `core` usa Exec Maven Plugin 3.5.0 em `generate-resources`. O CMake verifica o SHA-256 dos fontes e compila `touemu_mgba` (mGBA 0.10.5), `touemu_nes` (binjnes) e `touemu_vk` (sondagem dinâmica Vulkan 1.1+ via `libvulkan.so.1`/`vulkan-1.dll`, sem SDK em build). [POM](../core/pom.xml) · [CMake](../core/src/main/native/CMakeLists.txt) · [Integração binjnes](../core/src/main/native/binjnes.cmake)
+- O POM de `ui` usa LWJGL 3.4.3 (`lwjgl-sdl`, `lwjgl-opengl`, `lwjgl-vulkan`, `lwjgl-vma`, `lwjgl-shaderc` e `lwjgl-glfw`) com bibliotecas nativas para Linux e Windows (x64 e ARM64). Nenhum módulo fora de `ui/` importa `org.lwjgl.*`, mantendo o build Android 100% isolado. Assembly Plugin 3.7.1 gera o fat JAR e `jpackage` gera `.deb` (declarando `libvulkan1, mesa-vulkan-drivers | vulkan-icd`, sem embutir SDK Vulkan) e `.exe` com `--add-modules java.desktop,java.management,jdk.unsupported`. [POM](../ui/pom.xml) · [Instaladores](INSTALADORES.md) · [Estudo Vulkan](ESTUDO-VULKAN.md)
+- O aplicativo Android inclui `core`, `gba`, `gbc`, `nes`, `nds`, `n64`, `3ds` e `gamecube` em Java 17 puro, compila `touemu_mgba`, `touemu_nes` e `touemu_vk` via NDK/CMake e mantém regras ProGuard para todos os entrypoints JNI (`MgbaConsole`, `NesConsole`, `NativeVulkan`). [Módulo Android](ANDROID.md)
 
 ## Como adicionar um console
 

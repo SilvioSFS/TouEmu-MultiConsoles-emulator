@@ -2,6 +2,9 @@
 -keepclasseswithmembernames class org.example.touemu.core.MgbaConsole {
     native <methods>;
 }
+-keepclasseswithmembernames class org.example.touemu.core.NativeVulkan {
+    native <methods>;
+}
 -keepclasseswithmembernames class org.example.touemu.nes.NesConsole {
     native <methods>;
 }

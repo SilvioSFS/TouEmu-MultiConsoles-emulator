@@ -40,6 +40,7 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
     public abstract byte[] batteryData();
     public abstract void restoreBatteryData(byte[] data);
     protected abstract int batterySize();
+    protected int maxLoadBatteryBytes() { return batterySize(); }
     protected boolean validBatterySize(int size) { return size == batterySize(); }
 
     @Override
@@ -49,7 +50,7 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
 
     public final Optional<byte[]> load(Path directory) throws IOException {
         try (var file = Files.newInputStream(batteryPath(directory))) {
-            byte[] data = file.readNBytes(batterySize() + 1);
+            byte[] data = file.readNBytes(Math.max(0, maxLoadBatteryBytes()) + 1);
             checkBatterySize(data);
             return Optional.of(data);
         } catch (NoSuchFileException missing) {
@@ -79,6 +80,41 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
         }
     }
 
+    public final Optional<byte[]> loadAuxiliary(String suffix) throws IOException {
+        return loadAuxiliary(defaultSaveDirectory(), suffix);
+    }
+
+    public final Optional<byte[]> loadAuxiliary(Path directory, String suffix) throws IOException {
+        try (var file = Files.newInputStream(auxiliaryPath(directory, suffix))) {
+            byte[] data = file.readNBytes(Math.max(0, maxLoadBatteryBytes()) + 1);
+            checkBatterySize(data);
+            return Optional.of(data);
+        } catch (NoSuchFileException missing) {
+            return Optional.empty();
+        }
+    }
+
+    public final void storeAuxiliary(String suffix, byte[] data) throws IOException {
+        storeAuxiliary(defaultSaveDirectory(), suffix, data);
+    }
+
+    public final void storeAuxiliary(Path directory, String suffix, byte[] data) throws IOException {
+        checkBatterySize(data);
+        Path destination = auxiliaryPath(directory, suffix);
+        Files.createDirectories(destination.getParent());
+        Path temporary = Files.createTempFile(destination.getParent(), ".touemu-", ".tmp");
+        try {
+            Files.write(temporary, data);
+            try {
+                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
     private static Path defaultSaveDirectory() {
         return Paths.get(System.getProperty("user.home"), ".emulador", "saves");
     }
@@ -88,8 +124,22 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
         return directory.resolve(type().name()).resolve(hash + ".sav");
     }
 
+    private Path auxiliaryPath(Path directory, String suffix) {
+        String hash = String.format(Locale.ROOT, "%064x", new BigInteger(1, rom.sha256()));
+        return directory.resolve(type().name()).resolve(hash + suffix);
+    }
+
     private void checkBatterySize(byte[] data) throws IOException {
-        if (!validBatterySize(data.length)) throw new IOException("Tamanho inválido para o save de " + type() + ".");
+        if (!validBatterySize(data.length)) {
+            String name = switch (type()) {
+                case N3DS -> "3DS";
+                case NDS -> "DS";
+                case GAMECUBE -> "GameCube";
+                default -> type().name();
+            };
+            throw new IOException("Tamanho inválido para o save de " + name
+                    + " (" + data.length + " bytes).");
+        }
     }
 
     private UnsupportedOperationException unavailable() {

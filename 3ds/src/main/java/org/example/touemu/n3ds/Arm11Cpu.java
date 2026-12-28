@@ -32,6 +32,8 @@ public final class Arm11Cpu {
     private int tpidrurw;                    // CP15 c13, c0, 2
     private boolean exclusiveValid;
     private int exclusiveAddress;
+    private int exclusiveLoadedValue;
+    private int exclusiveLoadedValueHi;
     private boolean halted;
     private boolean sleeping;
     private long executedInstructions;
@@ -151,6 +153,9 @@ public final class Arm11Cpu {
 
     public int runSlice(int maxInstructions) {
         if (halted) return 0;
+        // Per ARMv6K OS context-switch rules, switching between threads always clears the local
+        // exclusive monitor (CLREX) so a preempted LDREX can never corrupt a lock on resume.
+        exclusiveValid = false;
         if (sleeping) {
             sleeping = false;
             return 1;
@@ -161,6 +166,7 @@ public final class Arm11Cpu {
                 step();
                 executed++;
             }
+            exclusiveValid = false;
             return executed;
         }
         int executed = 0;
@@ -215,6 +221,7 @@ public final class Arm11Cpu {
             step();
             executed++;
         }
+        exclusiveValid = false;
         return executed;
     }
 
@@ -705,9 +712,15 @@ public final class Arm11Cpu {
         int rm = insn & 15;
         int addr = r[rn];
         switch (op) {
-            case 1 -> { r[rd] = mem.read32(addr); exclusiveValid = true; exclusiveAddress = addr; } // LDREX
+            case 1 -> { // LDREX
+                int v = mem.read32(addr);
+                r[rd] = v;
+                exclusiveValid = true;
+                exclusiveAddress = addr;
+                exclusiveLoadedValue = v;
+            }
             case 0 -> { // STREX
-                if (exclusiveValid && exclusiveAddress == addr) {
+                if (exclusiveValid && exclusiveAddress == addr && mem.read32(addr) == exclusiveLoadedValue) {
                     mem.write32(addr, r[rm]);
                     r[rd] = 0;
                 } else {
@@ -715,17 +728,51 @@ public final class Arm11Cpu {
                 }
                 exclusiveValid = false;
             }
-            case 5 -> { r[rd] = mem.read8(addr); exclusiveValid = true; exclusiveAddress = addr; } // LDREXB
+            case 3 -> { // LDREXD
+                int lo = mem.read32(addr);
+                int hi = mem.read32(addr + 4);
+                r[rd] = lo;
+                if ((rd + 1) < 15) r[rd + 1] = hi;
+                exclusiveValid = true;
+                exclusiveAddress = addr;
+                exclusiveLoadedValue = lo;
+                exclusiveLoadedValueHi = hi;
+            }
+            case 2 -> { // STREXD
+                if (exclusiveValid && exclusiveAddress == addr
+                        && mem.read32(addr) == exclusiveLoadedValue
+                        && mem.read32(addr + 4) == exclusiveLoadedValueHi) {
+                    mem.write32(addr, r[rm]);
+                    mem.write32(addr + 4, (rm + 1) < 15 ? r[rm + 1] : 0);
+                    r[rd] = 0;
+                } else {
+                    r[rd] = 1;
+                }
+                exclusiveValid = false;
+            }
+            case 5 -> { // LDREXB
+                int v = mem.read8(addr);
+                r[rd] = v;
+                exclusiveValid = true;
+                exclusiveAddress = addr;
+                exclusiveLoadedValue = v;
+            }
             case 4 -> { // STREXB
-                if (exclusiveValid && exclusiveAddress == addr) {
+                if (exclusiveValid && exclusiveAddress == addr && mem.read8(addr) == exclusiveLoadedValue) {
                     mem.write8(addr, r[rm]);
                     r[rd] = 0;
                 } else r[rd] = 1;
                 exclusiveValid = false;
             }
-            case 7 -> { r[rd] = mem.read16(addr); exclusiveValid = true; exclusiveAddress = addr; } // LDREXH
+            case 7 -> { // LDREXH
+                int v = mem.read16(addr);
+                r[rd] = v;
+                exclusiveValid = true;
+                exclusiveAddress = addr;
+                exclusiveLoadedValue = v;
+            }
             case 6 -> { // STREXH
-                if (exclusiveValid && exclusiveAddress == addr) {
+                if (exclusiveValid && exclusiveAddress == addr && mem.read16(addr) == exclusiveLoadedValue) {
                     mem.write16(addr, r[rm]);
                     r[rd] = 0;
                 } else r[rd] = 1;

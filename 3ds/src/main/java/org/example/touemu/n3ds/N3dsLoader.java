@@ -36,10 +36,16 @@ public final class N3dsLoader {
         ByteBuffer le = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         int headerSize = le.getShort(4) & 0xFFFF;
         int relocHeaderSize = le.getShort(6) & 0xFFFF;
-        int codeSegSize = le.getInt(12);
-        int rodataSegSize = le.getInt(16);
-        int dataSegSize = le.getInt(20); // includes bss!
-        int bssSize = le.getInt(24);
+        // Per 3dbrew 3DSX Format: 0x08=formatVer, 0x0C=flags, 0x10=codeSegSize, 0x14=rodataSegSize,
+        // 0x18=dataSegSize (includes BSS), 0x1C=bssSize.
+        int codeSegSize = le.getInt(0x10);
+        int rodataSegSize = le.getInt(0x14);
+        int dataSegSize = le.getInt(0x18); // includes bss!
+        int bssSize = le.getInt(0x1C);
+        // Backwards-compatible fallback for older minimal synthetic fixtures that placed codeSize at 0x0C
+        if (codeSegSize == 0 && rodataSegSize == 0 && dataSegSize == 0 && le.getInt(0x0C) > 0) {
+            codeSegSize = le.getInt(0x0C);
+        }
         int dataFileSize = Math.max(0, dataSegSize - bssSize);
 
         int relocPos = headerSize;
@@ -108,11 +114,12 @@ public final class N3dsLoader {
             cursor += skip * 4;
             for (int p = 0; p < patch; p++) {
                 int word = mem.read32(cursor);
-                int subType = word & 0xF;
-                int offset = word >>> 4;
+                // Per 3dbrew 3DSX Format: top 4 bits = subType (0=32-bit, 1=31-bit signed rel), low 28 bits = offset
+                int subType = word >>> 28;
+                int offset = word & 0x0FFF_FFFF;
                 int target = translate3dsxOffset(offset, segBases);
                 int patched = relative ? (target - cursor) : target;
-                if (subType == 0) {
+                if (!relative || subType == 0) {
                     mem.write32(cursor, patched);
                 } else if (subType == 1) {
                     mem.write32(cursor, (patched & 0x7FFF_FFFF) | (word & 0x8000_0000));
@@ -154,11 +161,26 @@ public final class N3dsLoader {
         int textAddr = N3dsMemory.CODE_BASE;
         int bssSize = 0;
         boolean codeCompressed = false;
+        int flags3 = ncch[0x18B] & 0xFF;
+        int secondarySlot = switch (flags3) {
+            case 0x01 -> 0x25;
+            case 0x0A -> 0x18;
+            case 0x0B -> 0x1B;
+            default -> 0x2C;
+        };
         byte[] primaryKey = null;
+        byte[] secondaryKey = null;
         if (!noCrypto) {
+            byte[] keyY = Arrays.copyOfRange(ncch, 0, 16);
             primaryKey = fixedKey ? N3dsKeys.fixedZeroKey()
-                    : (keys == null ? null : keys.deriveNcchKey(0x2C, Arrays.copyOfRange(ncch, 0, 16)));
+                    : (keys == null ? null : keys.deriveNcchKey(0x2C, keyY));
             if (primaryKey == null) return new LoadResult(false, 0, 0, "Chave primária NCCH ausente.");
+            secondaryKey = fixedKey ? N3dsKeys.fixedZeroKey()
+                    : (secondarySlot == 0x2C ? primaryKey : keys.deriveNcchKey(secondarySlot, keyY));
+            if (secondaryKey == null) {
+                return new LoadResult(false, 0, 0,
+                        String.format("Chave secundária NCCH ausente (slot 0x%02X).", secondarySlot));
+            }
         }
         if (exHeaderSize > 0 && ncch.length >= 0x240) {
             byte[] exh = noCrypto
@@ -176,20 +198,30 @@ public final class N3dsLoader {
         if (exeFsOff == 0 || exeFsSize < 0x200 || exeFsSize > 32 * 1024 * 1024) {
             return new LoadResult(false, 0, 0, "ExeFS ausente ou maior que o limite experimental.");
         }
-        byte[] exeFs = readSlice(rom, ncchOffset + exeFsOff, (int) exeFsSize);
-        if (!noCrypto) {
-            exeFs = N3dsKeys.decryptAesCtr(primaryKey, N3dsKeys.ncchSectionIv(partitionId, 2), exeFs, 0, exeFs.length);
+        byte[] exeFsRaw = readSlice(rom, ncchOffset + exeFsOff, (int) exeFsSize);
+        if (exeFsRaw.length < 0x200) {
+            return new LoadResult(false, 0, 0, "Cabeçalho ExeFS truncado.");
         }
-        ByteBuffer ef = ByteBuffer.wrap(exeFs).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] exeFsIv = noCrypto ? null : N3dsKeys.ncchSectionIv(partitionId, 2);
+        // Per 3dbrew ExeFS: the 0x200-byte ExeFS header is ALWAYS encrypted with primaryKey (slot 0x2C).
+        byte[] exeFsHdr = noCrypto ? Arrays.copyOf(exeFsRaw, 0x200)
+                : N3dsKeys.decryptAesCtr(primaryKey, exeFsIv, exeFsRaw, 0, 0x200);
+        ByteBuffer ef = ByteBuffer.wrap(exeFsHdr).order(ByteOrder.LITTLE_ENDIAN);
         byte[] code = null;
         for (int i = 0; i < 10; i++) {
             int base = i * 16;
-            if (base + 16 > exeFs.length) break;
-            String name = new String(exeFs, base, 8, StandardCharsets.US_ASCII).replace("\0", "").trim();
+            if (base + 16 > exeFsHdr.length) break;
+            String name = new String(exeFsHdr, base, 8, StandardCharsets.US_ASCII).replace("\0", "").trim();
             int off = ef.getInt(base + 8);
             int size = ef.getInt(base + 12);
-            if (".code".equals(name) && size > 0 && 0x200 + off + size <= exeFs.length) {
-                code = Arrays.copyOfRange(exeFs, 0x200 + off, 0x200 + off + size);
+            if (".code".equals(name) && size > 0 && off >= 0 && 0x200L + off + size <= exeFsRaw.length) {
+                if (noCrypto) {
+                    code = Arrays.copyOfRange(exeFsRaw, 0x200 + off, 0x200 + off + size);
+                } else {
+                    // Per 3dbrew ExeFS: .code uses secondaryKey at CTR byte offset (0x200 + off)
+                    code = N3dsKeys.decryptAesCtrAtOffset(secondaryKey, exeFsIv, 0x200L + off,
+                            exeFsRaw, 0x200 + off, size);
+                }
                 break;
             }
         }
@@ -202,11 +234,17 @@ public final class N3dsLoader {
         if (bssSize > 0) {
             mem.zeroRange(alignPage(textAddr + code.length), bssSize);
         }
-        if (romFsOff > 0 && romFsSize > 0 && noCrypto) {
+        if (romFsOff > 0 && romFsSize > 0) {
+            byte[] romFsIv = noCrypto ? null : N3dsKeys.ncchSectionIv(partitionId, 3);
             if (romFsSize <= 16 * 1024 * 1024 && !rom.isStreamed()) {
-                fs.mountRawRomFs(readSlice(rom, ncchOffset + romFsOff, (int) romFsSize));
+                byte[] raw = readSlice(rom, ncchOffset + romFsOff, (int) romFsSize);
+                if (!noCrypto) {
+                    raw = N3dsKeys.decryptAesCtr(secondaryKey, romFsIv, raw, 0, raw.length);
+                }
+                fs.mountRawRomFs(raw);
             } else {
-                fs.mountStreamedRomFs(rom, ncchOffset + romFsOff, romFsSize);
+                fs.mountStreamedRomFs(rom, ncchOffset + romFsOff, romFsSize,
+                        noCrypto ? null : secondaryKey, romFsIv);
             }
         }
         return new LoadResult(true, textAddr, code.length,

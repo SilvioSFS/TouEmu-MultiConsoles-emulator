@@ -8,6 +8,7 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/ControlSettings.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DesktopFiles.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DesktopSettings.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DeveloperDiagnosticsDialog.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DisplayPanel.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DsBiosArchive.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/DsTouch.java
@@ -17,6 +18,7 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/ExperimentalCheats.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/ExperimentalControls.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/ExperimentalVideoDialog.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/FrameDumpExporter.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/FrameStageCollector.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/GameFiles.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/GameLibrary.java
@@ -60,3 +62,12 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/gl/N64GlBackend.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/gl/NdsGlBackend.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/gl/OpenGlBackendFactory.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/vulkan/GameCubeVulkanBackend.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/vulkan/N3dsVulkanBackend.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/vulkan/VkContext.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/vulkan/VkImageTarget.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/vulkan/VkPipelineCacheStore.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/vulkan/VkShaderCompiler.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/vulkan/VkStagingRing.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/vulkan/VkSwapchainWindow.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/main/java/org/example/touemu/ui/vulkan/VkTextureCache.java

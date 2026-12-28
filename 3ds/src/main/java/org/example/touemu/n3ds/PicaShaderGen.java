@@ -290,6 +290,77 @@ public final class PicaShaderGen {
         return sb.toString();
     }
 
+    /** Generates a branch-free specialized GLSL 450 (Vulkan SPIR-V) shader for the exact 6-stage PICA200 TEV config. */
+    public static String specializedVulkanFragmentShader(int[] regs) {
+        boolean tex0On = (regs[0x080] & 1) != 0;
+        StringBuilder sb = new StringBuilder(1024);
+        sb.append("#version 450\n")
+                .append("layout(location = 0) in vec4 vColor;\n")
+                .append("layout(location = 1) in vec2 vUv;\n")
+                .append("layout(location = 0) out vec4 fragColor;\n")
+                .append("layout(std140, set = 0, binding = 0) uniform PicaUbo {\n")
+                .append("  vec4  uFbAndFlags;\n")
+                .append("  ivec4 uTevSrc[6];\n")
+                .append("  vec4  uTevConst[6];\n")
+                .append("} ubo;\n")
+                .append("layout(set = 0, binding = 1) uniform sampler2D uTex0;\n")
+                .append("void main() {\n")
+                .append("  vec4 primary = clamp(vColor, 0.0, 1.0);\n")
+                .append(tex0On
+                        ? "  vec4 tex0 = texture(uTex0, vec2(vUv.x, 1.0 - vUv.y));\n"
+                        : "  vec4 tex0 = vec4(1.0);\n")
+                .append("  vec4 prev = primary;\n");
+
+        boolean anyCfg = false;
+        for (int s = 0; s < 6; s++) {
+            int base = s < 4 ? (0x0C0 + s * 8) : (0x0F0 + (s - 4) * 8);
+            int srcReg = regs[base];
+            int opReg = regs[base + 1];
+            int combReg = regs[base + 2];
+            int scaleReg = regs[base + 4];
+            if (srcReg == 0 && combReg == 0) continue;
+            anyCfg = true;
+            String s0 = rgbOpExpr(srcExprVk(srcReg & 0xF, s), opReg & 0xF);
+            String s1 = rgbOpExpr(srcExprVk((srcReg >>> 4) & 0xF, s), (opReg >>> 4) & 0xF);
+            String s2 = rgbOpExpr(srcExprVk((srcReg >>> 8) & 0xF, s), (opReg >>> 8) & 0xF);
+            String rgbExpr = combineExpr(combReg & 0xF, s0, s1, s2, "vec3(0.0)", "vec3(1.0)", true);
+            int rSh = Math.min(2, scaleReg & 3);
+            if (rSh > 0) rgbExpr = "clamp(" + rgbExpr + " * " + (1 << rSh) + ".0, vec3(0.0), vec3(1.0))";
+
+            String a0 = alphaOpExpr(srcExprVk((srcReg >>> 16) & 0xF, s), (opReg >>> 12) & 7);
+            String a1 = alphaOpExpr(srcExprVk((srcReg >>> 20) & 0xF, s), (opReg >>> 15) & 7);
+            String a2 = alphaOpExpr(srcExprVk((srcReg >>> 24) & 0xF, s), (opReg >>> 18) & 7);
+            String aExpr = combineExpr((combReg >>> 16) & 0xF, a0, a1, a2, "0.0", "1.0", false);
+            int aSh = Math.min(2, (scaleReg >>> 16) & 3);
+            if (aSh > 0) aExpr = "clamp(" + aExpr + " * " + (1 << aSh) + ".0, 0.0, 1.0)";
+            sb.append("  prev = vec4(").append(rgbExpr).append(", ").append(aExpr).append(");\n");
+        }
+        sb.append(anyCfg ? "  vec4 outCol = prev;\n" : "  vec4 outCol = primary * tex0;\n")
+                .append("  int alphaTest = floatBitsToInt(ubo.uFbAndFlags.w);\n")
+                .append("  if ((alphaTest & 1) != 0) {\n")
+                .append("    int fn = (alphaTest >> 4) & 7;\n")
+                .append("    float ref = float((alphaTest >> 8) & 255) / 255.0;\n")
+                .append("    bool pass = (fn == 1)\n")
+                .append("        || (fn == 2 && abs(outCol.a - ref) < 0.004)\n")
+                .append("        || (fn == 3 && abs(outCol.a - ref) >= 0.004)\n")
+                .append("        || (fn == 4 && outCol.a < ref) || (fn == 5 && outCol.a <= ref)\n")
+                .append("        || (fn == 6 && outCol.a > ref) || (fn == 7 && outCol.a >= ref);\n")
+                .append("    if (!pass) discard;\n")
+                .append("  }\n")
+                .append("  fragColor = outCol;\n}\n");
+        return sb.toString();
+    }
+
+    private static String srcExprVk(int id, int stage) {
+        return switch (id) {
+            case 0 -> "primary";
+            case 3 -> "tex0";
+            case 14 -> "ubo.uTevConst[" + stage + "]";
+            case 15 -> "prev";
+            default -> "primary";
+        };
+    }
+
     private static String srcExpr(int id, int stage) {
         return switch (id) {
             case 0 -> "primary";

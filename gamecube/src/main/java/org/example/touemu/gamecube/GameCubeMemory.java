@@ -39,6 +39,7 @@ public final class GameCubeMemory {
     private final GameCubeDsp dsp;
     private final GameCubeDvd dvd;
     private final GameCubeMemoryCard memCard;
+    private final GameCubeMemoryCard memCardB;
     private FlipperGpu gpu;
     private GameCubeAudio audio;
 
@@ -59,12 +60,14 @@ public final class GameCubeMemory {
     private final int[] exiLen = new int[3];
     private final int[] exiCr = new int[3];
     private final int[] exiData = new int[3];
+    private final int[] exiPendingIrqSlices = new int[2];
 
     // EXI Channel 0 Device 1 (Macronix IPL Mask ROM + RTC + 64-byte SRAM)
     private final byte[] sram = new byte[64];
     private boolean iplCmdPending = true;
     private int iplCmd;
     private int iplCursor;
+    private int rtcLatchedSecs;
 
     // SI (Serial Interface 0xCC006400..0xCC0064FF — 4 controller ports + Joybus buffer)
     private final GameCubeController[] controllers = {
@@ -91,9 +94,15 @@ public final class GameCubeMemory {
     private byte[] iplRom;
 
     public GameCubeMemory(GameCubeDsp dsp, GameCubeDvd dvd, GameCubeMemoryCard memCard) {
+        this(dsp, dvd, memCard, new GameCubeMemoryCard(1));
+    }
+
+    public GameCubeMemory(GameCubeDsp dsp, GameCubeDvd dvd,
+                          GameCubeMemoryCard memCardA, GameCubeMemoryCard memCardB) {
         this.dsp = dsp;
         this.dvd = dvd;
-        this.memCard = memCard;
+        this.memCard = memCardA;
+        this.memCardB = memCardB;
     }
 
     public void attachGpu(FlipperGpu gpu) {
@@ -150,6 +159,7 @@ public final class GameCubeMemory {
         Arrays.fill(exiLen, 0);
         Arrays.fill(exiCr, 0);
         Arrays.fill(exiData, 0);
+        Arrays.fill(exiPendingIrqSlices, 0);
         initDefaultSram();
         iplCmdPending = true;
         iplCmd = 0;
@@ -220,6 +230,21 @@ public final class GameCubeMemory {
             }
         }
         setPiInterrupt(PI_IRQ_VI, active);
+    }
+
+    /** Fires deferred Memory Card EXIINT completion interrupts after erase/program deselect. */
+    public void tickExiSlice() {
+        boolean changed = false;
+        for (int ch = 0; ch < 2; ch++) {
+            if (exiPendingIrqSlices[ch] > 0) {
+                exiPendingIrqSlices[ch]--;
+                if (exiPendingIrqSlices[ch] == 0) {
+                    exiCsr[ch] |= 0x02; // EXIINT
+                    changed = true;
+                }
+            }
+        }
+        if (changed) updateExiPiIrq();
     }
 
     private void updateExiPiIrq() {
@@ -695,14 +720,19 @@ public final class GameCubeMemory {
         }
     }
 
-    // ---- EXI (External Interface: Slot A Memory Card on channel 0, device 0) ----
+    // ---- EXI (External Interface: Slot A on ch0 dev0, IPL/RTC/SRAM on ch0 dev1, Slot B on ch1 dev0) ----
 
     private int readExi(int off) {
         int ch = off / 0x14;
         int reg = off % 0x14;
         if (ch < 0 || ch >= 3) return 0;
         return switch (reg) {
-            case 0x00 -> exiCsr[ch] | (ch == 0 ? 0x1000 : 0); // Bit 12 = Slot A card inserted
+            case 0x00 -> {
+                int extBit = 0;
+                if (ch == 0 && memCard != null && memCard.isInserted()) extBit = 0x1000;
+                else if (ch == 1 && memCardB != null && memCardB.isInserted()) extBit = 0x1000;
+                yield exiCsr[ch] | extBit; // Bit 12 = Memory Card inserted in Slot A / Slot B
+            }
             case 0x04 -> exiMar[ch];
             case 0x08 -> exiLen[ch];
             case 0x0C -> exiCr[ch];
@@ -721,10 +751,18 @@ public final class GameCubeMemory {
                 // Clear interrupt flags bits 1, 3, 11 when written as 1
                 exiCsr[ch] = (exiCsr[ch] & ~(value & 0x080A) & ~0x07F5) | (value & 0x07F5);
                 int newCs = (exiCsr[ch] >>> 7) & 7;
-                if (ch == 0 && prevCs != 0 && newCs == 0) {
-                    memCard.deselect();
-                    iplCmdPending = true;
-                    iplCursor = 0;
+                if (prevCs != 0 && newCs == 0) {
+                    if (ch == 0) {
+                        if (memCard != null && memCard.deselect()) {
+                            exiPendingIrqSlices[0] = 1; // Defer EXIINT by 1 slice so CARD SDK registers EXI callback first
+                        }
+                        iplCmdPending = true;
+                        iplCursor = 0;
+                    } else if (ch == 1) {
+                        if (memCardB != null && memCardB.deselect()) {
+                            exiPendingIrqSlices[1] = 1;
+                        }
+                    }
                 }
                 updateExiPiIrq();
             }
@@ -737,12 +775,22 @@ public final class GameCubeMemory {
                     int rw = (value >>> 2) & 3;
                     int tlen = ((value >>> 4) & 3) + 1;
                     int cs = (exiCsr[ch] >>> 7) & 7;
-                    if (ch == 0 && cs == 1) { // Slot A Memory Card
+                    if (ch == 0 && cs == 1 && memCard != null && memCard.isInserted()) { // Slot A Memory Card
                         if (dma) {
                             memCard.transferDma(this, 0x8000_0000 | exiMar[0], exiLen[0], rw == 1);
+                            if (gpu != null) gpu.recordExiCardTrace("SLOT_A_DMA", rw, exiLen[0], exiMar[0]);
                             exiLen[0] = 0;
                         } else {
-                            exiData[0] = memCard.transferImm(exiData[0], tlen, rw);
+                            int inW = exiData[0];
+                            exiData[0] = memCard.transferImm(inW, tlen, rw);
+                            if (gpu != null) gpu.recordExiCardTrace("SLOT_A_IMM", rw, tlen, rw == 0 ? exiData[0] : inW);
+                        }
+                    } else if (ch == 1 && cs == 1 && memCardB != null && memCardB.isInserted()) { // Slot B Memory Card
+                        if (dma) {
+                            memCardB.transferDma(this, 0x8000_0000 | exiMar[1], exiLen[1], rw == 1);
+                            exiLen[1] = 0;
+                        } else {
+                            exiData[1] = memCardB.transferImm(exiData[1], tlen, rw);
                         }
                     } else if (ch == 0 && cs == 2) { // EXI Channel 0 Device 1: IPL Mask ROM / RTC / SRAM
                         transferIplDevice(dma, rw, tlen);
@@ -757,28 +805,31 @@ public final class GameCubeMemory {
         }
     }
 
-    /** Clean-room EXI Channel 0 Device 1 handler (IPL Mask ROM 2 MiB, RTC and 64-byte SRAM per YAGCD). */
+    /** Clean-room EXI Channel 0 Device 1 handler (IPL Mask ROM 2 MiB, RTC and 64-byte SRAM per YAGCD §10.2). */
     private void transferIplDevice(boolean dma, int rw, int tlen) {
         if (!dma && rw == 1 && iplCmdPending) {
             iplCmdPending = false;
             iplCmd = exiData[0];
             iplCursor = 0;
+            rtcLatchedSecs = (int) ((System.currentTimeMillis() / 1000L) - 946_684_800L);
             return;
         }
+        int maskedCmd = iplCmd & 0x7FFF_FFFF;
         int baseAddr = (iplCmd >>> 6) & 0x00FF_FFFF;
-        boolean isRtc = (iplCmd & 0x7FFF_FC00) == 0x2000_0000;
-        boolean isSram = (iplCmd & 0x7FFF_FC00) == 0x2000_0100;
+        boolean isRtc = maskedCmd == 0x2000_0000;
+        boolean isSram = maskedCmd >= 0x2000_0100 && maskedCmd < 0x2000_1100;
+        int sramBase = isSram ? (((maskedCmd - 0x2000_0100) >>> 6) & 0x3F) : 0;
         if (dma) {
             int memAddr = 0x8000_0000 | exiMar[0];
             int len = exiLen[0];
             if (rw == 0) { // Device -> MEM1
                 for (int i = 0; i < len; i++) {
-                    write8(memAddr + i, readIplDeviceByte(baseAddr, isRtc, isSram, iplCursor++));
+                    write8(memAddr + i, readIplDeviceByte(baseAddr, isRtc, isSram, sramBase, iplCursor++));
                 }
             } else if (rw == 1 && isSram) { // MEM1 -> SRAM
                 for (int i = 0; i < len; i++) {
-                    int idx = ((iplCmd >>> 6) & 0x3F) + iplCursor++;
-                    if (idx >= 0 && idx < sram.length) sram[idx] = (byte) read8(memAddr + i);
+                    int idx = (sramBase + iplCursor++) & 0x3F;
+                    sram[idx] = (byte) read8(memAddr + i);
                 }
             }
             exiLen[0] = 0;
@@ -786,28 +837,26 @@ public final class GameCubeMemory {
             if (rw == 0) { // IMM Read (1..4 bytes, big-endian aligned to MSB of exiData[0])
                 int word = 0;
                 for (int i = 0; i < tlen; i++) {
-                    int b = readIplDeviceByte(baseAddr, isRtc, isSram, iplCursor++) & 0xFF;
+                    int b = readIplDeviceByte(baseAddr, isRtc, isSram, sramBase, iplCursor++) & 0xFF;
                     word |= b << (24 - i * 8);
                 }
                 exiData[0] = word;
             } else if (rw == 1 && isSram) { // IMM Write to SRAM
                 int word = exiData[0];
                 for (int i = 0; i < tlen; i++) {
-                    int idx = ((iplCmd >>> 6) & 0x3F) + iplCursor++;
-                    if (idx >= 0 && idx < sram.length) sram[idx] = (byte) ((word >>> (24 - i * 8)) & 0xFF);
+                    int idx = (sramBase + iplCursor++) & 0x3F;
+                    sram[idx] = (byte) ((word >>> (24 - i * 8)) & 0xFF);
                 }
             }
         }
     }
 
-    private int readIplDeviceByte(int baseAddr, boolean isRtc, boolean isSram, int offset) {
+    private int readIplDeviceByte(int baseAddr, boolean isRtc, boolean isSram, int sramBase, int offset) {
         if (isRtc) {
-            int secs = (int) ((System.currentTimeMillis() / 1000L) - 946_684_800L);
-            return (secs >>> (24 - (offset & 3) * 8)) & 0xFF;
+            return (rtcLatchedSecs >>> (24 - (offset & 3) * 8)) & 0xFF;
         }
         if (isSram) {
-            int idx = (((iplCmd >>> 6) & 0x3F) + offset) & 0x3F;
-            return sram[idx] & 0xFF;
+            return sram[(sramBase + offset) & 0x3F] & 0xFF;
         }
         if (iplRom != null) {
             int idx = baseAddr + offset;
@@ -835,5 +884,21 @@ public final class GameCubeMemory {
         sram[1] = (byte) sum;
         sram[2] = (byte) (inv >>> 8);
         sram[3] = (byte) inv;
+        // OSSramEx (bytes 0x14..0x3F): Slot A & Slot B Memory Card flashIDs (0x14/0x20)
+        // and their ~sum checksums at sramEx+0x26/0x27 = sram[0x3A]/sram[0x3B] per YAGCD §10.2
+        if (memCard != null) {
+            byte[] fidA = memCard.flashId();
+            System.arraycopy(fidA, 0, sram, 0x14, Math.min(12, fidA.length));
+            sram[0x3A] = memCard.flashIdChecksum();
+        } else {
+            sram[0x3A] = (byte) 0xFF;
+        }
+        if (memCardB != null) {
+            byte[] fidB = memCardB.flashId();
+            System.arraycopy(fidB, 0, sram, 0x20, Math.min(12, fidB.length));
+            sram[0x3B] = memCardB.flashIdChecksum();
+        } else {
+            sram[0x3B] = (byte) 0xFF;
+        }
     }
 }

@@ -17,10 +17,11 @@ import java.util.zip.Inflater;
  * Works both on in-memory RomImages (homebrew/.zip) and streamed 1.35 GiB disc images on disk.
  */
 public final class GameCubeDisc {
-    public enum Format { ISO_GCM, CISO, GCZ, RVZ, DOL }
+    public enum Format { ISO_GCM, NKIT_ISO, CISO, GCZ, RVZ, DOL }
 
     private static final int GC_MAGIC = 0xC2339F3D;
     private static final int GCZ_MAGIC = 0xB10BC001;
+    private static final int NKIT_MAGIC = 0x4E4B4954; // "NKIT" at offset 0x0200
 
     private final Format format;
     private final String gameId;
@@ -30,9 +31,12 @@ public final class GameCubeDisc {
     private final long dolOffset;
     private final long fstOffset;
     private final long fstSize;
+    private final long nkitOriginalSize;
+    private final String formatWarning;
 
     private GameCubeDisc(Format format, String gameId, String title, GameCubeFirmware.Region region,
-                         long discSize, long dolOffset, long fstOffset, long fstSize) {
+                         long discSize, long dolOffset, long fstOffset, long fstSize,
+                         long nkitOriginalSize, String formatWarning) {
         this.format = format;
         this.gameId = gameId;
         this.title = title;
@@ -41,6 +45,8 @@ public final class GameCubeDisc {
         this.dolOffset = dolOffset;
         this.fstOffset = fstOffset;
         this.fstSize = fstSize;
+        this.nkitOriginalSize = nkitOriginalSize;
+        this.formatWarning = formatWarning == null ? "" : formatWarning;
     }
 
     public static GameCubeDisc parse(RomImage rom) throws IOException {
@@ -57,11 +63,20 @@ public final class GameCubeDisc {
             return parseRvz(rom, head);
         }
         if (ByteBuffer.wrap(head, 0x1C, 4).order(ByteOrder.BIG_ENDIAN).getInt() == GC_MAGIC) {
-            return parseBootHeader(Format.ISO_GCM, head, 0, rom.contentSize());
+            boolean isNkit = head.length >= 0x214
+                    && ByteBuffer.wrap(head, 0x200, 4).order(ByteOrder.BIG_ENDIAN).getInt() == NKIT_MAGIC;
+            if (isNkit) {
+                long origSize = Integer.toUnsignedLong(ByteBuffer.wrap(head, 0x210, 4).order(ByteOrder.BIG_ENDIAN).getInt());
+                String warn = "Aviso: imagem reduzida .nkit.iso detectada (layout compactado sem padding original; "
+                        + "tamanho original " + (origSize / (1024 * 1024)) + " MiB). "
+                        + "A leitura usa os offsets FST/DOL reescritos pelo NKit; para fidelidade total de disco, use .iso, .gcm, .ciso ou .gcz.";
+                return parseBootHeader(Format.NKIT_ISO, head, 0, rom.contentSize(), origSize, warn);
+            }
+            return parseBootHeader(Format.ISO_GCM, head, 0, rom.contentSize(), 0L, "");
         }
         if (isLikelyDolHeader(head)) {
             return new GameCubeDisc(Format.DOL, "DOL001", rom.fileName(), GameCubeFirmware.Region.USA,
-                    rom.contentSize(), 0, 0, 0);
+                    rom.contentSize(), 0, 0, 0, 0L, "");
         }
         throw new IOException("Formato de disco GameCube não reconhecido.");
     }
@@ -86,21 +101,33 @@ public final class GameCubeDisc {
 
     private static GameCubeDisc parseCiso(RomImage rom, byte[] head) throws IOException {
         if (head.length < 0x8000) throw new IOException("Cabeçalho CISO truncado.");
+        int blockSize = ByteBuffer.wrap(head, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+        int lastMapped = -1;
+        for (int i = 0; i < 0x7FF8; i++) {
+            if (head[8 + i] == 1) lastMapped = i;
+        }
+        long logicalSize = (blockSize > 0 && lastMapped >= 0)
+                ? (long) (lastMapped + 1) * blockSize
+                : rom.contentSize();
         // Block 0 is mapped at map[0] (offset 8); if present, raw disc header begins at 0x8000.
-        if (head[8] == 1 && rom.contentSize() >= 0x8440) {
-            byte[] boot = readSlice(rom, 0x8000, 0x440);
+        if (head[8] == 1 && rom.contentSize() >= 0x8040) {
+            int toRead = (int) Math.min(0x440, rom.contentSize() - 0x8000);
+            byte[] boot = readSlice(rom, 0x8000, toRead);
             if (boot.length >= 0x40 && ByteBuffer.wrap(boot, 0x1C, 4).order(ByteOrder.BIG_ENDIAN).getInt() == GC_MAGIC) {
-                return parseBootHeader(Format.CISO, boot, 0, rom.contentSize());
+                return parseBootHeader(Format.CISO, boot, 0, logicalSize, 0L, "");
             }
         }
         return new GameCubeDisc(Format.CISO, "CISO", rom.fileName(), GameCubeFirmware.Region.USA,
-                rom.contentSize(), 0, 0, 0);
+                logicalSize, 0, 0, 0, 0L, "");
     }
 
     private static GameCubeDisc parseGcz(RomImage rom, byte[] head) throws IOException {
         ByteBuffer le = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
+        long compressedSize = le.getLong(8);
+        long uncompressedSize = le.getLong(16);
         int blockSize = le.getInt(24);
         int numBlocks = le.getInt(28);
+        long logicalSize = uncompressedSize > 0 ? uncompressedSize : rom.contentSize();
         if (blockSize > 0 && numBlocks > 0) {
             long offsetsPos = 32L;
             long hashesPos = offsetsPos + numBlocks * 8L;
@@ -109,33 +136,37 @@ public final class GameCubeDisc {
                 long raw0 = le.getLong((int) offsetsPos);
                 boolean uncompressed = (raw0 & 0x8000000000000000L) != 0;
                 long off0 = raw0 & 0x7FFFFFFFFFFFFFFFL;
-                long compLen = numBlocks > 1 && offsetsPos + 16 <= head.length
-                        ? (le.getLong((int) (offsetsPos + 8)) & 0x7FFFFFFFFFFFFFFFL) - off0
-                        : Math.min(blockSize, rom.contentSize() - dataStart);
+                long nextOff = (numBlocks > 1 && offsetsPos + 16 <= head.length)
+                        ? (le.getLong((int) (offsetsPos + 8)) & 0x7FFFFFFFFFFFFFFFL)
+                        : (compressedSize > 0 ? compressedSize : (rom.contentSize() - dataStart));
+                long compLen = Math.min(nextOff - off0, rom.contentSize() - (dataStart + off0));
                 if (compLen > 0 && compLen <= 1024 * 1024) {
                     byte[] block = readSlice(rom, dataStart + off0, (int) compLen);
-                    byte[] boot = uncompressed ? block : inflate(block, Math.min(blockSize, 0x1000));
+                    byte[] boot = uncompressed ? block : inflate(block, Math.min(Math.max(blockSize, 0x1000), 65536));
                     if (boot != null && boot.length >= 0x40
                             && ByteBuffer.wrap(boot, 0x1C, 4).order(ByteOrder.BIG_ENDIAN).getInt() == GC_MAGIC) {
-                        return parseBootHeader(Format.GCZ, boot, 0, rom.contentSize());
+                        return parseBootHeader(Format.GCZ, boot, 0, logicalSize, 0L, "");
                     }
                 }
             }
         }
         return new GameCubeDisc(Format.GCZ, "GCZ", rom.fileName(), GameCubeFirmware.Region.USA,
-                rom.contentSize(), 0, 0, 0);
+                logicalSize, 0, 0, 0, 0L, "");
     }
 
     private static GameCubeDisc parseRvz(RomImage rom, byte[] head) throws IOException {
+        String rvzWarn = "Formato .rvz (compressão Zstandard/RVZPack) ainda não é suportado para execução direta. "
+                + "Converta a imagem para .iso, .gcm, .ciso ou .gcz.";
         // Per public WIA/RVZ format: 128-byte GameCube disc header is stored uncompressed inside the WIA disc struct at offset 0x58.
         if (head.length >= 0xD8 && ByteBuffer.wrap(head, 0x58 + 0x1C, 4).order(ByteOrder.BIG_ENDIAN).getInt() == GC_MAGIC) {
-            return parseBootHeader(Format.RVZ, head, 0x58, rom.contentSize());
+            return parseBootHeader(Format.RVZ, head, 0x58, rom.contentSize(), 0L, rvzWarn);
         }
         return new GameCubeDisc(Format.RVZ, "RVZ", rom.fileName(), GameCubeFirmware.Region.USA,
-                rom.contentSize(), 0, 0, 0);
+                rom.contentSize(), 0, 0, 0, 0L, rvzWarn);
     }
 
-    private static GameCubeDisc parseBootHeader(Format format, byte[] buf, int off, long discSize) {
+    private static GameCubeDisc parseBootHeader(Format format, byte[] buf, int off, long discSize,
+                                                long nkitOriginalSize, String formatWarning) {
         String id = cleanAscii(buf, off, 6);
         String title = buf.length >= off + 0x60 ? cleanAscii(buf, off + 0x20, 64) : "";
         char regionCode = id.length() >= 4 ? id.charAt(3) : 'E';
@@ -152,7 +183,8 @@ public final class GameCubeDisc {
             fstSize = Integer.toUnsignedLong(be.getInt(0x428));
         }
         return new GameCubeDisc(format, id.isEmpty() ? format.name() : id,
-                title.isEmpty() ? id : title, region, discSize, dolOff, fstOff, fstSize);
+                title.isEmpty() ? id : title, region, discSize, dolOff, fstOff, fstSize,
+                nkitOriginalSize, formatWarning);
     }
 
     private static byte[] inflate(byte[] compressed, int maxOut) {
@@ -160,8 +192,13 @@ public final class GameCubeDisc {
         try {
             inflater.setInput(compressed);
             byte[] out = new byte[maxOut];
-            int count = inflater.inflate(out);
-            return count > 0 ? Arrays.copyOf(out, count) : null;
+            int total = 0;
+            while (!inflater.finished() && total < maxOut) {
+                int n = inflater.inflate(out, total, maxOut - total);
+                if (n <= 0) break;
+                total += n;
+            }
+            return total > 0 ? Arrays.copyOf(out, total) : null;
         } catch (DataFormatException e) {
             return null;
         } finally {
@@ -202,4 +239,7 @@ public final class GameCubeDisc {
     public long dolOffset() { return dolOffset; }
     public long fstOffset() { return fstOffset; }
     public long fstSize() { return fstSize; }
+    public boolean isNkitReduced() { return format == Format.NKIT_ISO; }
+    public long nkitOriginalSize() { return nkitOriginalSize; }
+    public String formatWarning() { return formatWarning; }
 }

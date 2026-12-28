@@ -192,7 +192,7 @@ final class Marco3CutsceneTest {
         // Verify Flipper fog shader generation
         int[] bp = new int[256];
         bp[0xEE] = (2 << 21);
-        assertTrue(FlipperShaderGen.stateKey(1, bp, 0).startsWith("v3_s1_t0_f2"));
+        assertTrue(FlipperShaderGen.stateKey(1, bp, 0).startsWith("v4_s1_t0_f2"));
         assertTrue(FlipperShaderGen.UBER_FRAGMENT_SHADER.contains("applyFlipperFog"));
 
         try (GlContext ctx = GlContext.tryCreate()) {

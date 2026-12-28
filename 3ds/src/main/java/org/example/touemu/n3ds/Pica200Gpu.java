@@ -1,5 +1,6 @@
 package org.example.touemu.n3ds;
 
+import org.example.touemu.core.DeveloperDiagnostics;
 import org.example.touemu.core.StateCodec;
 
 import java.util.Arrays;
@@ -102,6 +103,32 @@ public final class Pica200Gpu {
     // Reusable scratch buffer for GSP RequestDma / SetTextureCopy (zero per-frame GC allocations)
     private byte[] dmaScratch = new byte[0];
     private Pica200GlBackend glBackend;
+    private DeveloperDiagnostics.Collector diagnostics;
+    private int[] diagTexPreview = new int[256 * 256];
+
+    public void attachDiagnostics(DeveloperDiagnostics.Collector diagnostics) {
+        this.diagnostics = diagnostics;
+    }
+
+    public static String picaTexFormatName(int fmt) {
+        return switch (fmt & 0xF) {
+            case 0 -> "RGBA8";
+            case 1 -> "RGB8";
+            case 2 -> "RGBA5551";
+            case 3 -> "RGB565";
+            case 4 -> "RGBA4";
+            case 5 -> "LA8";
+            case 6 -> "HILO8";
+            case 7 -> "L8";
+            case 8 -> "A8";
+            case 9 -> "LA4";
+            case 10 -> "L4";
+            case 11 -> "A4";
+            case 12 -> "ETC1";
+            case 13 -> "ETC1A4";
+            default -> String.format("UNK(0x%X)", fmt & 0xF);
+        };
+    }
 
     public Pica200Gpu(N3dsMemory mem) {
         this.mem = mem;
@@ -263,6 +290,13 @@ public final class Pica200Gpu {
                 int inDim = mem.read32(cmdAddr + 12);
                 int outDim = mem.read32(cmdAddr + 16);
                 int flags = mem.read32(cmdAddr + 20);
+                DeveloperDiagnostics.Collector d = diagnostics;
+                if (d != null && d.isEnabled()) {
+                    d.recordCall("PICA-GSP", "DisplayTransfer",
+                            String.format("in=0x%08X out=0x%08X inDim=%dx%d outDim=%dx%d flags=0x%08X",
+                                    inAddr, outAddr, inDim & 0xFFFF, (inDim >>> 16) & 0xFFFF,
+                                    outDim & 0xFFFF, (outDim >>> 16) & 0xFFFF, flags), false);
+                }
                 displayTransfer(inAddr, outAddr, inDim, outDim, flags);
                 displayTransferCount++;
                 yield 1 << 6; // PPF
@@ -271,10 +305,36 @@ public final class Pica200Gpu {
                 int inAddr = picaPhysToVirtual(mem.read32(cmdAddr + 4));
                 int outAddr = picaPhysToVirtual(mem.read32(cmdAddr + 8));
                 int size = Math.min(4 * 1024 * 1024, Math.max(0, mem.read32(cmdAddr + 12)));
+                int inDim = mem.read32(cmdAddr + 16);
+                int outDim = mem.read32(cmdAddr + 20);
                 if (size > 0) {
-                    byte[] tmp = ensureDmaScratch(size);
-                    mem.readBytes(inAddr, tmp, 0, size);
-                    mem.writeBytes(outAddr, tmp, 0, size);
+                    int inWidth = (inDim & 0xFFFF) * 16;
+                    int inGap = ((inDim >>> 16) & 0xFFFF) * 16;
+                    int outWidth = (outDim & 0xFFFF) * 16;
+                    int outGap = ((outDim >>> 16) & 0xFFFF) * 16;
+                    if ((inWidth > 0 && inGap > 0) || (outWidth > 0 && outGap > 0)) {
+                        int inW = inWidth > 0 ? inWidth : size;
+                        int outW = outWidth > 0 ? outWidth : size;
+                        int srcOff = 0, dstOff = 0, copied = 0;
+                        int inRem = inW, outRem = outW;
+                        while (copied < size) {
+                            int chunk = Math.min(size - copied, Math.min(inRem, outRem));
+                            byte[] tmp = ensureDmaScratch(chunk);
+                            mem.readBytes(inAddr + srcOff, tmp, 0, chunk);
+                            mem.writeBytes(outAddr + dstOff, tmp, 0, chunk);
+                            srcOff += chunk;
+                            dstOff += chunk;
+                            copied += chunk;
+                            inRem -= chunk;
+                            outRem -= chunk;
+                            if (inRem == 0) { srcOff += inGap; inRem = inW; }
+                            if (outRem == 0) { dstOff += outGap; outRem = outW; }
+                        }
+                    } else {
+                        byte[] tmp = ensureDmaScratch(size);
+                        mem.readBytes(inAddr, tmp, 0, size);
+                        mem.writeBytes(outAddr, tmp, 0, size);
+                    }
                 }
                 if (glBackend != null) {
                     if (glBackend.hasSurface(inAddr)) {
@@ -461,10 +521,50 @@ public final class Pica200Gpu {
 
     private void drawPrimitives(boolean indexed) {
         drawCallCount++;
+        int primMode = (regs[REG_PRIM_CONFIG] >>> 8) & 3; // 0=Triangles, 1=Strip, 2=Fan, 3=GeoPrim
         int count = Math.min(MAX_VERTS, regs[REG_NUM_VERTICES]);
-        if (count < 3) return;
+        if (count < 2 || (primMode != 3 && count < 3)) return;
         int colorAddr = colorBufferAddress();
         if (colorAddr == 0) return;
+
+        DeveloperDiagnostics.Collector diag = diagnostics;
+        if (diag != null && (diag.isEnabled() || diag.drawCallLimit() >= 0)) {
+            boolean allow = diag.shouldExecuteDrawCall();
+            int callIdx = diag.nextDrawCallIndex();
+            if (diag.isEnabled()) {
+                boolean tex0On = (regs[REG_TEXUNIT_CFG] & 1) != 0 && regs[REG_TEX0_ADDR1] != 0;
+                int texAddr = tex0On ? picaPhysToVirtual(regs[REG_TEX0_ADDR1] << 3) : 0;
+                int texW = tex0On ? Math.max(1, (regs[REG_TEX0_DIM] >>> 16) & 0x7FF) : 0;
+                int texH = tex0On ? Math.max(1, regs[REG_TEX0_DIM] & 0x7FF) : 0;
+                int texFmt = tex0On ? (regs[REG_TEX0_TYPE] & 0xF) : -1;
+                String primName = switch ((regs[REG_PRIM_CONFIG] >>> 8) & 3) {
+                    case 1 -> "TRI_STRIP";
+                    case 2 -> "TRI_FAN";
+                    case 3 -> "GEO_PRIM";
+                    default -> "TRIANGLES";
+                };
+                String fmtName = tex0On ? picaTexFormatName(texFmt) : "NONE";
+                if (tex0On && texFmt > 13) {
+                    diag.recordUnsupported("PICA-TEX", fmtName,
+                            String.format("addr=0x%08X %dx%d", texAddr, texW, texH));
+                }
+                diag.recordDrawCall(callIdx, primName + (indexed ? "(idx)" : ""), count,
+                        texAddr, fmtName, texW, texH,
+                        String.format("fb=0x%08X blend=%s alphaTest=%s",
+                                colorAddr,
+                                (regs[0x100] & 0x100) != 0 ? String.format("ON(0x%08X)", regs[0x101]) : "OFF",
+                                (regs[0x104] & 1) != 0 ? String.format("ON(0x%04X)", regs[0x104] & 0xFFFF) : "OFF"));
+                if (tex0On && texW <= 512 && texH <= 512) {
+                    long key = (((long) texAddr) << 24) ^ (((long) texW) << 12) ^ texH ^ ((long) texFmt << 56);
+                    int needed = texW * texH;
+                    if (diagTexPreview.length < needed) diagTexPreview = new int[needed];
+                    decodeTextureMortonToArgb(texAddr, texW, texH, texFmt, diagTexPreview);
+                    int[] exact = Arrays.copyOf(diagTexPreview, needed);
+                    diag.captureTexture(key, fmtName, texFmt, texAddr, texW, texH, 0, "Direto (PICA200)", exact);
+                }
+            }
+            if (!allow) return;
+        }
 
         int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
         int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
@@ -638,7 +738,32 @@ public final class Pica200Gpu {
             }
         }
 
-        int primMode = (regs[REG_PRIM_CONFIG] >>> 8) & 3; // 0=Triangles, 1=Strip, 2=Fan
+        // Expand PICA200 2-vertex Geometry Shader quads/rectangles (primMode == 3, e.g. 2D video/UI overlays)
+        // where each vertex pair (2k, 2k+1) encodes opposite corners (x0,y0,u0,v0) and (x1,y1,u1,v1).
+        if (primMode == 3 && (count & 1) == 0 && count * 3 <= MAX_VERTS) {
+            int pairs = count >>> 1;
+            // Expand in-place from back to front so we need zero temporary arrays
+            for (int p = pairs - 1; p >= 0; p--) {
+                int a = p * 2;
+                int b = a + 1;
+                float x0 = vx[a], y0 = vy[a], z0 = vz[a], w0 = vw[a];
+                float r0 = vr[a], g0 = vg[a], b0 = vb[a], al0 = va[a], u0 = vu[a], v0 = vv[a];
+                float x1 = vx[b], y1 = vy[b], z1 = vz[b], w1 = vw[b];
+                float r1 = vr[b], g1 = vg[b], b1 = vb[b], al1 = va[b], u1 = vu[b], v1 = vv[b];
+                int dst = p * 6;
+                // Triangle 1: (x0,y0), (x1,y0), (x1,y1)
+                vx[dst] = x0; vy[dst] = y0; vz[dst] = z0; vw[dst] = w0; vr[dst] = r0; vg[dst] = g0; vb[dst] = b0; va[dst] = al0; vu[dst] = u0; vv[dst] = v0;
+                vx[dst + 1] = x1; vy[dst + 1] = y0; vz[dst + 1] = z0; vw[dst + 1] = w0; vr[dst + 1] = r1; vg[dst + 1] = g1; vb[dst + 1] = b1; va[dst + 1] = al1; vu[dst + 1] = u1; vv[dst + 1] = v0;
+                vx[dst + 2] = x1; vy[dst + 2] = y1; vz[dst + 2] = z1; vw[dst + 2] = w1; vr[dst + 2] = r1; vg[dst + 2] = g1; vb[dst + 2] = b1; va[dst + 2] = al1; vu[dst + 2] = u1; vv[dst + 2] = v1;
+                // Triangle 2: (x0,y0), (x1,y1), (x0,y1)
+                vx[dst + 3] = x0; vy[dst + 3] = y0; vz[dst + 3] = z0; vw[dst + 3] = w0; vr[dst + 3] = r0; vg[dst + 3] = g0; vb[dst + 3] = b0; va[dst + 3] = al0; vu[dst + 3] = u0; vv[dst + 3] = v0;
+                vx[dst + 4] = x1; vy[dst + 4] = y1; vz[dst + 4] = z1; vw[dst + 4] = w1; vr[dst + 4] = r1; vg[dst + 4] = g1; vb[dst + 4] = b1; va[dst + 4] = al1; vu[dst + 4] = u1; vv[dst + 4] = v1;
+                vx[dst + 5] = x0; vy[dst + 5] = y1; vz[dst + 5] = z1; vw[dst + 5] = w1; vr[dst + 5] = r0; vg[dst + 5] = g0; vb[dst + 5] = b0; va[dst + 5] = al0; vu[dst + 5] = u0; vv[dst + 5] = v1;
+            }
+            count = pairs * 6;
+            primMode = 0; // Expanded into triangle list
+        }
+        if (count < 3) return;
         if (glBackend != null) {
             glBackend.drawPrimitives(colorAddr, fbW, fbH, primMode, count,
                     vx, vy, vz, vw, vr, vg, vb, va, vu, vv, regs, this);

@@ -2,6 +2,258 @@
 
 Atualizado em 27 de dezembro de 2026.
 
+## Ciclo GC/3DS + Vulkan — Marco 6: Fechamento, documentação completa, Release automática e instaladores (verificado)
+
+Concluímos o ciclo completo de **6 marcos** (Ferramentas de desenvolvedor, 3DS boot-à-imagem/saves, GameCube precisão GX/Memory Card/formatos, Backend Vulkan 1.1+ nativo, Desempenho GC/3DS + cutscene 3D de *Luigi's Mansion* e Fechamento/Release):
+
+- **Auditoria e correções de instaladores e Release automática ([ui/pom.xml](../ui/pom.xml), [proguard-rules.pro](../android/app/proguard-rules.pro), [release.yml](../.github/workflows/release.yml), [linux.args](../ui/src/main/packaging/linux.args)):**
+  - **`jpackage` (`ui/pom.xml`):** corrigido `--add-modules` para **`java.desktop,java.management,jdk.unsupported`** (adicionando `java.management` exigido por `FrameStageCollector`/`ManagementFactory` no runtime embarcado dos instaladores `.deb` e `.exe`, evitando `NoClassDefFoundError` em instalação limpa).
+  - **Android R8/ProGuard (`android/app/proguard-rules.pro`):** adicionada regra `-keepclasseswithmembernames` para `org.example.touemu.core.NativeVulkan` (além de `MgbaConsole` e `NesConsole`), protegendo o entrypoint JNI da biblioteca `libtouemu_vk.so` em builds release minificados.
+  - **GitHub Actions (`.github/workflows/release.yml`):** reforçada a verificação do JAR empacotado para confirmar também a presença de `org/example/touemu/ui/vulkan/VkContext.class` e bloquear qualquer vazamento de `shared_font.bin`, `dsp_rom.bin`, `dsp_coef.bin`, `vulkansdk`, `VulkanSDK`, `.spv` ou `.vkcache`.
+- **Atualização integral da documentação:**
+  - [README.md](../README.md): atualizado com Vulkan 1.1+ nativo (GameCube e 3DS), `shared_font.bin` / `dsp_rom.bin`, `.nkit.iso` / Memory Card Slots A/B, Modo Desenvolvedor (`Ctrl+Shift+D`) e links para compatibilidade/desempenho.
+  - [docs/ARQUITETURA.md](ARQUITETURA.md): atualizados módulos, fluxo "Da ROM à tela" (Vulkan + OpenGL + Software + `VkSwapchainWindow` GLFW), JITs e dependências LWJGL/Android.
+  - [docs/BIOS.md](BIOS.md): atualizados inventário, `CTRPF-SP.zip` (`shared_font.bin`), `aes_keys.txt` (`generator`/`generatorConstant`), `dsp_rom.bin`/`dsp_coef.bin` e regras de `.gitignore`.
+  - [docs/FORMATOS.md](FORMATOS.md): adicionados GameCube (`.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz`*, `.nkit.iso`*, `.dol`, Memory Card Slots A/B YAGCD, save states `TGCS`, cheats Gecko/AR) e 3DS (`.3ds`, `.cci`, `.cia`, `.cxi`, `.3dsx`, SaveData por metadados `CARD1`/`CARD2`, save states `T3DS`, cheats Gateway/AR).
+  - [docs/COMPATIBILIDADE.md](COMPATIBILIDADE.md): consolidado o estado real e honesto dos 7 consoles com as confirmações do usuário e medições `2×` na RX 580.
+  - [docs/DESEMPENHO.md](DESEMPENHO.md), [docs/ESTADO-DO-PROJETO.md](ESTADO-DO-PROJETO.md) e [docs/CHANGELOG.md](CHANGELOG.md): consolidados com números reais de antes e depois (Marco 1 → Marco 6) e auditoria do `.deb`.
+
+**Verificação e itens não verificados / parciais (Ciclo GC/3DS + Vulkan · Marco 6):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`: **255/255 testes aprovados** (0 falhas, 0 erros, 0 pulados) + geração bem-sucedida do instalador real **`ui/target/installers/touemu_0.1.0-1_amd64.deb`** (`53 MiB`).
+  - Auditoria do `.deb` (`dpkg-deb -I` e `dpkg-deb -c`) e do fat JAR: `Depends: ..., libvulkan1, mesa-vulkan-drivers | vulkan-icd`, todas as classes obrigatórias presentes (`NdsConsole`, `N64Console`, `N3dsConsole`, `GameCubeConsole`, `VkContext`), **0 ROMs, BIOS, chaves, saves ou binários do SDK Vulkan**.
+  - Compilação Java 17 pura (`--release 17`) dos módulos compartilhados com Android (`core` + 7 consoles) com **0 imports `org.lwjgl.*`** fora de `ui/`.
+- **Parcial / Não verificado (registro honesto):**
+  - **Instalador Windows (`.exe` via WiX 3 em `windows-latest`)** e **APK Android assinado (`:app:assembleRelease` com Android SDK 37 / NDK 28)** não puderam ser executados localmente neste host Linux sem Windows/Android SDK e serão validados na próxima execução do GitHub Actions (`.github/workflows/release.yml`).
+  - **Progresso comercial completo** pós-cutscene da Floresta em *Luigi's Mansion*, `EFB→Tex` 100% em imagem Vulkan no File Select, cena 3D pós-título / Geometry Shader (`GSH`) completo de *Pokémon X* e leitura direta de blocos `.rvz` seguem registrados honestamente como **parciais**.
+
+### Como validar o Marco 6 (e publicar a Release)
+
+1. Execute o build completo com geração do instalador `.deb`:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify` (**255 testes**, 0 falhas, gera `ui/target/installers/touemu_0.1.0-1_amd64.deb`).
+2. *(Opcional no Linux Mint)* Teste a instalação local do `.deb` gerado:
+   `sudo apt install ./ui/target/installers/touemu_0.1.0-1_amd64.deb`
+   e abra **TouEmu** pelo menu de aplicativos para confirmar abertura, painel `F8` (`java.management`) e Vulkan 1.4.
+3. Confira no GitHub Desktop que nenhum arquivo de `BIOS/`, `Vulkan/` ou ROM esteja incluído no commit, faça **Commit to main** e **Push origin** para acionar a Release automática (`.deb`, `.exe`, APKs e `SHA256SUMS.txt`).
+
+**Commit sugerido:** `docs(all): atualiza documentacao, corrige empacotamento jpackage/ProGuard e conclui fechamento do ciclo GameCube, 3DS e Vulkan`
+
+## Ciclo GC/3DS + Vulkan — Marco 5: Desempenho de GameCube e 3DS + desbloqueio da cutscene 3D em *Luigi's Mansion* (verificado)
+
+Aplicamos otimizações guiadas por perfil nos dois caminhos gráficos (**Vulkan 1.4** e **OpenGL 3.3+**) e nos JITs de **GameCube** e **3DS**, além de destravar *Luigi's Mansion* após `FILE 1` (`New Game`):
+
+- **Desbloqueio de *Luigi's Mansion* pós-`FILE 1` até a cutscene 3D da Floresta ([GameCubeDsp.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeDsp.java), [GameCubeConsole.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeConsole.java)):**
+  - **Causa raiz:** ao selecionar `FILE 1`, *Luigi's Mansion* entra em laço (`0x8000CEC8`) aguardando o fade-out do BGM no motor **JAudio**; a thread de áudio (`0x8019CC40`) esperava `DSPINT` (`msg = 1`) para concluir os 7 subframes de cada bloco `AIDINT`, mas `GameCubeDsp` nunca sinalizava `DSPINT` para mails genéricos/JAudio pós-boot.
+  - **Correção limpa:** implementado `GameCubeDsp.tickSlice(memory)` no escalonador — após o AI DMA estar ativo e `DSPINTMSK` habilitado, cada mail de subframe do ucode HLE agenda a entrega assíncrona de `DSPINT` no próximo slice (sem tempestade de IRQ durante o boot IROM). *Luigi's Mansion* agora passa limpo de `FILE 1` e executa a **cutscene 3D completa da Floresta** (`~1.220 draw calls/quadro`, neblina Flipper e árvores texturizadas verificadas visualmente em PNG no Vulkan!).
+- **Otimizações de desempenho GameCube — Vulkan e OpenGL ([FlipperShaderGen.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperShaderGen.java), [GameCubeVulkanBackend.java](../ui/src/main/java/org/example/touemu/ui/vulkan/GameCubeVulkanBackend.java), [GameCubeGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/GameCubeGlBackend.java), [VkTextureCache.java](../ui/src/main/java/org/example/touemu/ui/vulkan/VkTextureCache.java), [GekkoJit.java](../gamecube/src/main/java/org/example/touemu/gamecube/GekkoJit.java)):**
+  - Gerador especializado **GLSL 450 (SPIR-V) sem ramificações** (`FlipperShaderGen.generateSpecializedVulkanFragment`) integrado ao `GameCubeVulkanBackend` com compilação assíncrona no worker de baixa prioridade, cache em disco (`vk-spv/` e `vk-pipelines/`) e pré-compilação dos 3 estados TEV comuns na abertura (`spec=16`, `spvHits=18`, `0,000 ms` de shader).
+  - **Agrupamento de chamadas de desenho (draw-call batching) por estado idêntico** na thread de emulação em Vulkan e OpenGL (**`253.092` merges** na cutscene 3D de *Luigi's Mansion*), **cache de pipeline/viewport/tesoura** no render pass Vulkan, correção de largura/altura de scissor (`x1 - x0`, `y1 - y0`), eliminação de alocações no laço quente (`texEntriesScratch`, `U_TEX_NAMES` no OpenGL), atualização in-place de `VkImage` em `VkTextureCache` (**`4,8×`** menos tempo de upload de texturas dinâmicas que OpenGL) e ampliação de `GekkoJit.MAX_COMPILED_CLASSES` para `512` (`29,19M` execuções JIT na cutscene 3D).
+- **Otimizações de desempenho Nintendo 3DS — Vulkan ([PicaShaderGen.java](../3ds/src/main/java/org/example/touemu/n3ds/PicaShaderGen.java), [N3dsVulkanBackend.java](../ui/src/main/java/org/example/touemu/ui/vulkan/N3dsVulkanBackend.java)):**
+  - Gerador especializado **GLSL 450 (SPIR-V)** para os 6 estágios TEV do PICA200 (`PicaShaderGen.specializedVulkanFragmentShader`) com compilação assíncrona em segundo plano, cache em disco e pré-compilação dos 3 estados comuns (`spec=6`, `spvHits=11`, `0,000 ms` de shader).
+  - **Render pass aberto persistente por superfície** (`ensureDrawRenderPassOpen` / `closeDrawRenderPassIfOpen`) com cache de `VkPipeline` e viewport/scissor (derrubando aberturas de render pass para `rp=175`) + **agrupamento de `TRIANGLE_LIST`** de mesmo estado (`merges=767`).
+
+**Verificação e itens não verificados / parciais (Ciclo GC/3DS + Vulkan · Marco 5):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **255/255 testes aprovados** (0 falhas, 0 erros, 0 pulados), incluindo os **6 novos testes** de [Marco5Gc3dsPerfTest.java](../ui/src/test/java/org/example/touemu/ui/Marco5Gc3dsPerfTest.java): compilação SPIR-V dos shaders especializados GC e 3DS; igualdade pixel-por-pixel entre saída batched e unbatched no `GameCubeVulkanBackend` ao vivo na RX 580; render pass único + batching no `N3dsVulkanBackend` ao vivo na RX 580; **testes diferenciais estritos Interpretador vs. JIT Tier 2 (com SMC)** para `GekkoJit` e `Arm11Jit`; e regressão do handshake diferido de `DSPINT` do JAudio.
+  - Benchmarks reais em `2×` na **RX 580 + i3-8100** ([DESEMPENHO.md](DESEMPENHO.md#014-ciclo-gc3ds--vulkan--marco-5-desempenho-de-gamecube-e-3ds-batching-shaders-spir-v-especializados-renderpass-persistente-jit-e-desbloqueio-da-cutscene-3d-de-luigis-mansion)):
+    - ***Luigi's Mansion* — Cutscene 3D Floresta (`~1.220 draws/q`):** **Vulkan `74,80 FPS`** (`1% low 25,68 FPS` = 85,6% de 30 FPS, `0/120` picos >2×, `0,000 ms` shader, `0,000 ms` GC, **`253.092` merges**) superando OpenGL (`74,32 FPS`, `1% low 18,28 FPS`).
+    - ***Pokémon X* (`2×`):** **Vulkan `169,74 FPS`** (+17,1% vs. M4; **`1% low 80,11 FPS`**, +172% vs. M4; `p99 10,51 ms`; `0/120` picos >2×) e **OpenGL `203,30 FPS`** (`1% low 123,46 FPS`).
+    - ***Luigi's Mansion* — File Select 3D + `EFB→Tex` (`2×`):** Vulkan `29,18 FPS` (`Texturas 1,830 ms`, 4,8× menor que OpenGL `8,779 ms`; `Readback 4,517 ms`) vs. OpenGL `38,23 FPS` (`Readback 1,612 ms`).
+  - Compilação pura Java 17 (`--release 17`) dos módulos Android (`core` + 7 consoles) com **0 imports `org.lwjgl.*`** fora de `ui/`; fat JAR auditado com **0 ROMs, BIOS, chaves, saves ou arquivos do SDK Vulkan**.
+- **Parcial / Não verificado (registro honesto):**
+  - **GameCube (`EFB → Textura` 100% em imagem GPU):** no File Select 3D de *Luigi's Mansion*, `readEfbArgb` síncrono ainda responde por `4,517 ms/q` em Vulkan (`29,18 FPS`); mantê-lo em textura Vulkan na GPU sem copiar de volta à MEM1 fica registrado como próximo aprimoramento.
+  - **3DS (*Pokémon X* pós-título):** após o logo *Pokémon X*, Core 0 entra em espera (`0x0011095C`) / Core 5 consulta `dsp::DSP::ReadPipeIfPossible` (canal 3) antes da cena 3D do Prof. Sycamore, e o FMV de introdução ainda aguarda execução completa de bytecode de Geometry Shader (`GSH`) — registrado honestamente como **parcial**.
+  - **Sessão Swing/GLFW interativa no monitor**, **Windows (`vulkan-1.dll`)** e **pacotes `.deb`/`.exe`/APK em Android real** permanecem **não verificados** (fechamento previsto no Marco 6).
+
+### Como validar o Marco 5
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**255 testes**, 0 falhas).
+2. Abra o **JAR recém-compilado** (com `Preferências → Desempenho → Painel de diagnóstico experimental` **DESMARCADO** e `Renderizador 3D` em **Vulkan 1.1+ nativo** ou **Automático**):
+   `java -Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Teste ***Luigi's Mansion* (`.nkit.iso`)**:
+   - Pressione **`START`** na tela título, aguarde o menu **File Select** e pressione **`A`** em **`FILE 1`** (aguarde alguns segundos sem apertar botões extras durante o carregamento) — confirme que o jogo **não trava mais em tela preta** e entra na **cutscene 3D da Floresta** com árvores texturizadas e neblina rodando acima de 30 FPS estáveis!
+4. Teste ***Pokémon X* (`.3ds`)** em Vulkan `2×` e compare a fluidez da tela de idioma e do logo (agora a `169,74 FPS`, `1% low 80,11 FPS` no benchmark headless).
+
+**Commit sugerido:** `perf(gamecube,3ds,ui): otimiza Vulkan/OpenGL com batching, SPIR-V especializado, renderpass persistente, JIT e desbloqueia cutscene 3D de Luigi's Mansion`
+
+## Ciclo GC/3DS + Vulkan — Marco 4: Backend Vulkan 1.1+ nativo (LWJGL Vulkan + VMA + Shaderc) para GameCube e 3DS (verificado)
+
+Implementamos o **backend Vulkan 1.1+ nativo** do TouEmu usando os bindings oficiais do LWJGL (`lwjgl-vulkan`, `lwjgl-vma`, `lwjgl-shaderc`, `lwjgl-glfw`), mantendo **OpenGL 3.3+** e **Software (Precisão)** como alternativas intactas:
+
+- **Interface comum `GraphicsBackend` e seleção em Preferências com fallback automático ([GraphicsBackend.java](../core/src/main/java/org/example/touemu/core/GraphicsBackend.java), [GpuRendererConfig.java](../core/src/main/java/org/example/touemu/core/GpuRendererConfig.java), [OpenGlBackendFactory.java](../ui/src/main/java/org/example/touemu/ui/gl/OpenGlBackendFactory.java), [FrameStageCollector.java](../ui/src/main/java/org/example/touemu/ui/FrameStageCollector.java), [EmulatorWindow.java](../ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java)):**
+  - `GraphicsBackend` (em `core/`, Java 17 puro, zero LWJGL, Android-safe) unifica OpenGL (`GameCubeGlBackend`, `N3dsGlBackend`, `N64GlBackend`, `NdsGlBackend`) e Vulkan (`GameCubeVulkanBackend`, `N3dsVulkanBackend`), incluindo telemetria zero-alocação (`TimingSource`) e relatório de seleção/fallback (`SelectionReport`).
+  - Em **Preferências → Desempenho → Renderizador 3D**, `Automático` prioriza Vulkan em GameCube e 3DS e cai automaticamente para OpenGL registrando o motivo caso o Vulkan não esteja disponível; `DS` e `N64` seguem em OpenGL com fallback registrado e proposta documentada.
+- **Motor Vulkan nativo com VMA, Shaderc e 2–3 frames em voo ([VkContext.java](../ui/src/main/java/org/example/touemu/ui/vulkan/VkContext.java), [VkShaderCompiler.java](../ui/src/main/java/org/example/touemu/ui/vulkan/VkShaderCompiler.java), [VkPipelineCacheStore.java](../ui/src/main/java/org/example/touemu/ui/vulkan/VkPipelineCacheStore.java), [VkStagingRing.java](../ui/src/main/java/org/example/touemu/ui/vulkan/VkStagingRing.java), [VkImageTarget.java](../ui/src/main/java/org/example/touemu/ui/vulkan/VkImageTarget.java), [VkTextureCache.java](../ui/src/main/java/org/example/touemu/ui/vulkan/VkTextureCache.java), [VkSwapchainWindow.java](../ui/src/main/java/org/example/touemu/ui/vulkan/VkSwapchainWindow.java)):**
+  - Usa o carregador Vulkan do sistema (`libvulkan.so.1` / `vulkan-1.dll`), seleciona a GPU discreta (RX 580), ativa `VK_LAYER_KHRONOS_validation` **somente** em modo de depuração (`-Dtouemu.vk.validation=true`), aloca imagens e buffers via **VMA**, compila GLSL 450 → SPIR-V em processo via **LWJGL `shaderc`** com cache SPIR-V em disco (`~/.emulador/shader-cache/vk-spv/`) e **`VkPipelineCache` em disco** (`~/.emulador/shader-cache/vk-pipelines/`), compila variantes especializadas em segundo plano com no máximo 1 thread de baixa prioridade em 4 núcleos (uber-shader imediato sem travadas), usa `VK_FORMAT_B8G8R8A8_UNORM` zero-swizzle em massa e mede tempo real de GPU por `VK_QUERY_TYPE_TIMESTAMP`.
+  - **Integração com a janela Swing (`VkSwapchainWindow`):** oferece janela GLFW dedicada (`Preferências → Desempenho → Renderizador 3D → Janela Vulkan direta`) com `VK_KHR_swapchain` (`MAILBOX`/`FIFO`), recriação segura ao redimensionar e **0 readback GPU→CPU por quadro**, preservando também o anel assíncrono VMA para janela única Swing e benchmarks headless (justificativa e medições em [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md)).
+- **Backends GameCube e 3DS em Vulkan ([GameCubeVulkanBackend.java](../ui/src/main/java/org/example/touemu/ui/vulkan/GameCubeVulkanBackend.java), [N3dsVulkanBackend.java](../ui/src/main/java/org/example/touemu/ui/vulkan/N3dsVulkanBackend.java)):**
+  - **GameCube:** uber-shader TEV de 16 estágios em SPIR-V + variantes assíncronas, 8 unidades de textura, Scissor, Alpha Compare, neblina Flipper e `EFB → XFB` 100% na GPU via `vkCmdBlitImage`.
+  - **3DS:** uber-shader PICA200 de 6 estágios em SPIR-V, superfícies Vulkan por endereço, texturas Morton 8×8, `DisplayTransfer` GPU→GPU com push constants e compositor estereoscópico 3D em shader SPIR-V.
+- **SDK Vulkan local, `.gitignore`, `.deb`, DS/N64 e Android ([.gitignore](../.gitignore), [ui/pom.xml](../ui/pom.xml), [linux.args](../ui/src/main/packaging/linux.args), [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md)):**
+  - Identificado `Vulkan/vulkansdk-linux-x86_64-1.4.363.1.tar.xz` (`350 MiB`, LunarG Vulkan SDK 1.4.363.1), mantido fora do Git (`.gitignore` cobre `/Vulkan/`, `vulkansdk-*.tar.xz`, `VulkanSDK-*.exe`, `*.vkcache`, `*.spv`) e fora dos instaladores; `linux.args` declara `--linux-package-deps "libvulkan1, mesa-vulkan-drivers | vulkan-icd"`.
+  - Proposta para **DS e N64** e estudo arquitetural para **Android Vulkan** documentados em [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md).
+
+**Verificação e itens não verificados / parciais (Ciclo GC/3DS + Vulkan · Marco 4):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **249/249 testes aprovados** (0 falhas, 0 erros), incluindo os **5 novos testes** em [Marco4VulkanBackendTest.java](../ui/src/test/java/org/example/touemu/ui/Marco4VulkanBackendTest.java) (contrato/fallback `GraphicsBackend`, `shaderc` SPIR-V + cache em disco, `VkContext` + VMA + `VkPipelineCache` + blit ao vivo na RX 580, `GameCubeVulkanBackend` e `N3dsVulkanBackend` ao vivo na RX 580).
+  - Benchmark comparativo OpenGL vs. Vulkan em `2×` na **RX 580 + i3-8100** ([DESEMPENHO.md](DESEMPENHO.md#013-ciclo-gc3ds--vulkan--marco-4-comparativo-opengl-33-radeonsi-vs-vulkan-14-radv-na-rx-580)): *Pokémon X* **`144,97 FPS`** Vulkan vs. `142,95 FPS` OpenGL (`Texturas 0,007 ms/q`, `Shaders 0,000 ms/q`, `spvHits=5`, `1% low 29,41 FPS`); *Luigi's Mansion* **`81,36 FPS`** Vulkan (`p99 23,42 ms`, `Shaders 0,002 ms/q`, `spvHits=2`) vs. `84,04 FPS` OpenGL (`p99 28,36 ms`), com hashes de CPU 100% idênticos.
+  - Compilação pura Java 17 (`--release 17`) dos módulos Android (`core` + 7 consoles) com **0 imports `org.lwjgl.*`** fora de `ui/`; fat JAR (`34 MiB`) auditado com **0 ROMs, BIOS, chaves, saves ou arquivos do SDK Vulkan**.
+- **Parcial / Não verificado (registro honesto):**
+  - **Sessão interativa manual da janela GLFW Vulkan direta (`VkSwapchainWindow`) no monitor** (redimensionamento visual/minimização em X11/Wayland/Windows), **Windows (`vulkan-1.dll`)**, **geração real de `.deb`/`.exe`/APK em Android** e **progressão pós-menu em *Luigi's Mansion* / *Pokémon X*** (alvo do Marco 5) permanecem **parciais / não verificados**.
+  - **DS e N64 em Vulkan** e **Android Vulkan** permanecem apenas como proposta/estudo documentados em [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md).
+
+### Como validar o Marco 4
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**249 testes**, 0 falhas).
+2. Abra o **JAR recém-compilado** na janela principal (**confira que `Preferências → Desempenho → Painel de diagnóstico experimental` esteja DESMARCADO** para rodar na janela principal em tempo real com GPU!):
+   `java -Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Em **Preferências → Desempenho → Renderizador 3D**, teste **Vulkan 1.1+ nativo** (ou **Automático**):
+   - Abra *Luigi's Mansion* e *Pokémon X* e confirme o renderizador Vulkan 1.4 ativo; teste também marcar **Janela Vulkan direta (GLFW sem readback)** e redimensionar a janela para confirmar recriação segura da swapchain.
+   - No terminal, compare OpenGL vs. Vulkan diretamente:
+     `java -Dtouemu.gpu=vulkan -Dtouemu.gl.scale=2 -jar ui/target/ui-0.1.0-jar-with-dependencies.jar --benchmark --warmup 60 --frames 240 --bios-dir BIOS "/caminho/para/ROM"`
+4. *(Opcional — depuração Vulkan):* para ativar `VK_LAYER_KHRONOS_validation`, extraia `Vulkan/vulkansdk-linux-x86_64-1.4.363.1.tar.xz` em `~/vulkan-sdk/`, execute `source ~/vulkan-sdk/1.4.363.1/setup-env.sh` e passe `-Dtouemu.vk.validation=true` (instruções completas para Linux Mint e Windows em [ESTUDO-VULKAN.md](ESTUDO-VULKAN.md)).
+
+**Commit sugerido:** `feat(core,ui,docs): implementa backend Vulkan 1.1+ nativo com LWJGL, VMA e shaderc para GameCube e 3DS`
+
+## Ciclo GC/3DS + Vulkan — Marco 3: GameCube — precisão de vídeo GX, cartão de memória virtual (Slots A/B), formatos de disco + avanços no 3DS `y2r:u` (verificado)
+
+Resolvemos integralmente os dois sintomas principais relatados em ***Luigi's Mansion*** (imagem corrompida com faixas/texturas trocadas e aviso `"Your saved data was corrupted. It has been erased."`) e avançamos na investigação da tela pós-idioma em ***Pokémon X***:
+
+- **Formatos de disco do GameCube ([GameCubeDisc.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeDisc.java), [GameCubeDvd.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeDvd.java), [GameCubeConsole.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeConsole.java), [EmulatorWindow.java](../ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java)):**
+  - Adicionada detecção explícita de **`Format.NKIT_ISO`** (assinatura `"NKIT"` em `0x0200` + leitura do tamanho original em `0x0210`): o jogo continua inicializando pelos offsets reescritos do NKit, mas o emulador exibe um aviso claro explicando que `.nkit.iso` é uma imagem reduzida sem preenchimento original e recomendando `.iso`/`.gcm`/`.ciso`/`.gcz`.
+  - Corrigida a leitura de **`.ciso`** (tamanho lógico e limites de cabeçalho) e **`.gcz`** (tamanho descomprimido, laço completo de `inflate` zlib e cache de bloco descomprimido).
+  - Para **`.rvz`** (ainda não suportado para leitura em fluxo), o emulador agora exibe mensagem clara e descritiva pedindo `.iso`, `.gcm`, `.ciso` ou `.gcz`, em vez de tentar ler zeros silenciosamente.
+- **Cartão de memória virtual do GameCube — Slots A e B, formatação YAGCD, EXI e `OSSramEx` ([GameCubeMemoryCard.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeMemoryCard.java), [GameCubeMemory.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeMemory.java), [GameCubeConsole.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeConsole.java), [ExperimentalConsole.java](../core/src/main/java/org/example/touemu/core/ExperimentalConsole.java), [EmulatorWindow.java](../ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java)):**
+  - Implementada formatação oficial conforme **YAGCD §12.1–§12.3**: Bloco 0 com serial de 12 bytes embaralhado por LCG duplo a partir de `formatTime` (verificado 12/12 bytes contra `CARDFormat` oficial), preenchimento `0xFF` em `0x026..0x1FB`, `sizeMb` em `0x22`, somas de verificação aditivas de 16 bits em `0x1FC..0x1FF`, Diretório/Backup (Blocos 1–2) e BAT/Backup (Blocos 3–4, `59` blocos livres).
+  - **Correção crítica de SRAM EXI e `OSSramEx`:** corrigido o bug legado em `transferIplDevice` (que deslocava cada leitura/escrita da SRAM em `+4` bytes e truncava os offsets `12..63`) para o intervalo exato `0x2000_0100..0x2000_10FF`, e preenchidos `flashID[0..1]` (`sram[0x14..0x2B]`) e `flashIDCheckSum[0..1]` (`sram[0x3A..0x3B]`, `~sum`), verificados contra o código `DoMount` de *Luigi's Mansion*.
+  - Implementados os comandos EXI do cartão (`0x00` GetID, `0x85` GetID2 `0xC221`, `0x83` GetStatus `0xC0`, `0x89` ClearStatus, `0x81` EnableInt, `0x87` Wakeup, `0x52` Read consumindo os 4 bytes dummy de latência, `0xF1` EraseSector, `0xF2` ProgramPage, `0xF4` ChipErase), interrupção **`EXIINT`** adiada em 1 fatia (`tickExiSlice`), persistência automática de **Slot A** (`.sav`) e **Slot B** (`.slotb.raw`) em `~/.emulador/saves/GAMECUBE/`, e auto-cura automática de arquivos `.sav` antigos em branco/corrompidos.
+  - **Resultado verificado ao vivo em *Luigi's Mansion*:** desapareceu completamente `"Your saved data was corrupted. It has been erased."` (e sem erros `"cannot be used"` ou `"must be formatted"`); o jogo vai direto para a seleção de arquivo limpa (**`Which file would you like to load?` — `FILE 1` / `FILE 2` / `FILE 3` / `OPTIONS`**).
+- **Auditoria completa da cadeia de vídeo Flipper GX ([FlipperGpu.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperGpu.java), [FlipperShaderGen.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperShaderGen.java), [FlipperGlBackend.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperGlBackend.java), [GameCubeGlBackend.java](../ui/src/main/java/org/example/touemu/ui/gl/GameCubeGlBackend.java)):**
+  - **Causa raiz das faixas horizontais e texturas trocadas:** `GameCubeGlBackend` decodificava e calculava o hash de texturas na thread OpenGL lendo `gpu.bpRegs` e `mem1` já sobrescritos por desenhos seguintes. Movemos o cálculo de hash (`FastHash` incluindo TLUT) e a decodificação sob demanda para a thread de emulação com mapa sombra por unidade (`emulTexState`), eliminando 100% da corrida de dados sem perder cache em acertos.
+  - Implementados **todos os 11 formatos de textura do Flipper** (`I4`, `I8`, `IA4`, `IA8`, `RGB565`, `RGB5A3`, `RGBA8`, **`CI4`**, **`CI8`**, **`CI14X2`** e `CMPR`), TMEM TLUT (`BP 0x64/0x65/0x66`, formatos `IA8`/`RGB565`/`RGB5A3`), todos os **8 mapas de textura (`0..7`)**, modos de repetição (`CLAMP`/`REPEAT`/`MIRROR`), escala UV `SU_SSIZE`/`SU_TSIZE` (`BP 0x30..0x3F`), **`BP_MASK` (`BP 0xFE`)**, **Scissor** (`BP 0x20`/`0x21`/`0x59`, software + `GL_SCISSOR_TEST`), **Alpha Compare** (`BP 0xF3`, software + `uAlphaComp`), bias e canal raster do TEV, **`EFB → Textura` (`BP 0x52` bit 14 = 0)** codificando em blocos na MEM1, `MATIDX_REG_A/B` (`CP 0x30`/`0x40`) e iluminação/material `XF_MATERIAL0`/`XF_AMBIENT0`/`XF_COLOR0CNTRL`/`XF_ALPHA0CNTRL`.
+  - **Resultado visual verificado ao vivo em *Luigi's Mansion* (RX 580 OpenGL 3.3):** eliminadas as faixas horizontais, texturas corrompidas e menus ocultos sobrepostos — a mansão, o Prof. E. Gadd, o texto ciano/roxo com sombra e o fundo com relâmpago renderizam limpos; contadores não suportados caíram de ~50.000+ para apenas amostras AA (`BP 0x01..0x04`) e filtro de cópia EFB (`BP 0x53/0x54`).
+- **Avanços pós-idioma em *Pokémon X* (3DS) ([N3dsKernelHle.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsKernelHle.java), [Pica200Gpu.java](../3ds/src/main/java/org/example/touemu/n3ds/Pica200Gpu.java)):**
+  - Implementado conversor hardware **`y2r:u`** completo (`YUV420_INDIV_8`, `YUV422_INDIV_8`, 16 bits e batch → `RGBA8`/`RGB8`/`RGB5A1`/`RGB565`, saída linear e **blocos Morton 8×8**, rotação 0°/90°/180°/270° e `transferUnit`/`transferGap`) + comando **`0x002C DriverFinalize`**, zerando para **0** os contadores não suportados durante toda a abertura e conversão real de quadros YUV420 em *Pokémon X*.
+  - Adicionada expansão de quads `GEO_PRIM` de 2 vértices (`primMode == 3`) e cópia 2D com stride exato em `GSP:SetTextureCopy (0x04)`.
+
+**Verificação e itens não verificados / parciais (Ciclo GC/3DS + Vulkan · Marco 3):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **244/244 testes aprovados** (0 falhas, 0 erros), incluindo os **5 novos testes** de [Marco3GameCubeAccuracyTest.java](../ui/src/test/java/org/example/touemu/ui/Marco3GameCubeAccuracyTest.java) (decodificador de referência CPU para todos os 11 formatos de textura + 3 formatos TLUT + invalidação de cache; Scissor/AlphaCompare/`BP_MASK`/`EFB→Textura`; Memory Card Slots A/B + YAGCD + EXI + `OSSramEx 0x3A/0x3B` + auto-cura; contêineres ISO/NKit/CISO/GCZ/RVZ; `y2r:u` YUV420→RGBA8 Morton + `0x002C`).
+  - Validação ao vivo na **RX 580 (OpenGL 3.3+)** em ***Luigi's Mansion* (`.nkit.iso`)** (detecção + aviso NKit, vídeo limpo sem faixas/corrupção, zero aviso de save corrompido, chegando limpo à tela `Which file would you like to load?` com `FILE 1/2/3/OPTIONS`) e em ***Pokémon X* (`.3ds`)** (**0 contadores não suportados**, `y2r:u` convertendo planos YUV420 reais para Morton RGBA8, menu de idioma + logo *Pokémon X* `96.000 px`).
+  - Compilação Java 17 pura (`--release 17`) de `core` + todos os 7 consoles (compartilhados com Android) com **0 imports `org.lwjgl.*`** fora de `ui/`; fat JAR auditado com **0 ROMs, BIOS, chaves, saves ou SDK Vulkan**.
+- **Parcial / Não verificado (registro honesto):**
+  - **Homebrew externo pré-compilado do libogc/devkitPPC (`.dol`):** nenhum binário externo do devkitPPC estava presente localmente (e não baixamos arquivos de terceiros automaticamente); validamos o boot `.dol` e a cadeia GX com imagem sintética compatível em teste unitário (`Marco3GameCubeAccuracyTest`) e com *Luigi's Mansion*.
+  - **3DS (*Pokémon X* pós-idioma / pós-título):** embora `y2r:u` já converta os quadros YUV420 com **0 contadores não suportados** e o logo *Pokémon X* apareça, a exibição do vídeo FMV de introdução sobre o compositor `GEO_PRIM` ainda requer execução completa de bytecode de **Geometry Shader (`GSH`) do PICA200**, e após pressionar `A` no logo de título uma thread trabalhadora encerra antes da cena 3D do Prof. Sycamore (registrado para tratamento no Marco 5).
+  - **Sessão Swing manual no monitor**, **suporte a leitura direta de `.rvz`**, **backend Vulkan nativo (Marco 4)** e **instaladores `.deb`/`.exe`/APK em aparelho Android real** permanecem **não verificados**.
+
+### Como validar o Marco 3
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**244 testes**, 0 falhas).
+2. Abra o **JAR recém-compilado**:
+   `java -Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Teste ***Luigi's Mansion* (`.nkit.iso`)**:
+   - Confira na barra inferior o aviso claro sobre o formato `.nkit.iso` (recomendando `.iso`/`.gcm`/`.ciso`/`.gcz`).
+   - Pressione **`START`** na tela título: confirme que o aviso `"Your saved data was corrupted. It has been erased."` **não aparece mais** (um `.sav` antigo em branco é reformatado automaticamente) e que a tela **File Select (`FILE 1` / `FILE 2` / `FILE 3` / `OPTIONS`)** com a mansão e o Prof. E. Gadd aparece limpa, sem faixas horizontais nem texturas embaralhadas.
+   - *(Opcional — homebrew libogc/devkitPPC):* você pode testar um `.dol` de exemplo oficial de `https://github.com/devkitPro/gamecube-examples` colocando-o em sua pasta externa de ROMs (fora do repositório).
+4. *(Opcional)* Teste ***Pokémon X* (`.3ds`)** com **Ferramentas de desenvolvedor (`Ctrl+Shift+D`)** ligadas para confirmar **0 contadores não suportados** (incluindo `y2r:u::0x002C`) até o logo de título; a cena 3D pós-título e o Geometry Shader completo do FMV ficam para o Marco 5.
+
+**Commit sugerido:** `fix(gamecube,3ds,core,ui): corrige video GX, cartao de memoria virtual, formatos de disco do GameCube e conversor y2r do 3DS`
+
+## Ciclo GC/3DS + Vulkan — Marco 2: Nintendo 3DS — do boot até a imagem, saves por metadados e descriptografia NCCH/RomFS (verificado)
+
+Resolvemos integralmente o erro de salvamento (`"Falha ao salvar o cartucho do DS: Tamanho inválido para o save de N3DS"`), as falhas de descriptografia/loader (`.3dsx` e NCCH/ExeFS/RomFS cifrados) e os serviços HLE que impediam a imagem e deixavam chamadas não suportadas no 3DS:
+
+- **Correção da mensagem de erro, metadados de save do cartucho e persistência sem travar ([N3dsCartridge.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsCartridge.java), [N3dsFileSystem.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsFileSystem.java), [N3dsConsole.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsConsole.java), [ExperimentalConsole.java](../core/src/main/java/org/example/touemu/core/ExperimentalConsole.java), [EmulatorWindow.java](../ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java)):**
+  - `N3dsCartridge` agora extrai **`SaveDataSize`** (offset `0x1C0` do ExHeader) e o tipo de mídia **`CARD1` / `CARD2` / `SD_VIRTUAL`** (cabeçalho NCSD `0x200`); em *Pokémon X* detecta corretamente `CARD2 (NAND interno), 1.024 KiB` (`1.048.576 B`).
+  - `N3dsConsole` substituiu o antigo `batterySize() = 0` pelo tamanho real declarado no cartucho (com `maxLoadBatteryBytes()` e `validBatterySize()` flexíveis para arquivos preenchidos ou contêiner `3DSV`) e cria automaticamente o `.sav` inicial no tamanho correto quando ele ainda não existe em disco.
+  - `EmulatorWindow.saveAutomatically()` e `ExperimentalConsole.checkBatterySize()` agora reportam corretamente **`3DS`** (e `GameCube`, `N64`, `DS`) e exibem um eventual erro de disco no máximo **uma única vez** por ROM aberta (nunca repetindo janelas a cada 30 s nem travando a emulação).
+- **Descriptografia AES-128-CTR completa e loader `.3dsx` fiel à especificação 3dbrew ([N3dsKeys.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsKeys.java), [N3dsLoader.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsLoader.java), [N3dsFileSystem.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsFileSystem.java)):**
+  - `N3dsKeys` passou a aceitar **`generatorConstant`** (além de `generator`), cabeçalhos de seção `:AES`/`:RSA`/`:ECC` (zerando os 13 avisos falsos no `BIOS/aes_keys.txt` padrão) e a **sempre derivar `KeyX + cartridge KeyY + generatorConstant`** quando o cartucho fornece `KeyY` (em vez de retornar erroneamente o `slot0x2CKeyN` estático do boot9).
+  - `N3dsLoader` agora decifra o cabeçalho ExeFS com a chave primária (`0x2C`) e `.code` com a **chave secundária** (`flags[3]`: `0x2C`/`0x25`/`0x18`/`0x1B`) no offset CTR exato (`0x200 + off`), e monta **RomFS cifrada** com decifragem AES-128-CTR sob demanda em `N3dsFileSystem.mountStreamedRomFs` (além de corrigir recursão infinita em `walkDir`).
+  - Corrigidos os offsets reais do cabeçalho `.3dsx` (`0x10 codeSegSize`, `0x14 rodataSegSize`, `0x18 dataSegSize`, `0x1C bssSize`) e o formato das realocações (`subType = word >>> 28`, `offset = word & 0x0FFF_FFFF`) para binários devkitPro/ctrulib.
+- **Caminho de vídeo GSP (duas telas) e serviços HLE do 3DS ([N3dsKernelHle.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsKernelHle.java)):**
+  - Corrigida a seleção de olho esquerdo/direito em `FrameBufferInfo` (`latchGspFramebuffers` e `GSPGPU_SetBufferSwap 0x0005`): `framebuf0_vaddr` (`fbA`) é sempre o olho esquerdo principal (2D), evitando tela preta quando `active_framebuf=1` e `fbB=0`.
+  - Implementados os comandos faltantes usados por ctrulib e jogos comerciais em `gsp::Gpu` (`WriteHWRegs 0x0001`, `WriteHWRegsWithMask 0x0002`, `ReadHWRegs 0x0004`, `FlushDataCache 0x0008`, `InvalidateDataCache 0x0009`, `SetCommandListLast 0x000B`, `UnregisterInterruptRelayQueue 0x000E`, `SetLcdForceBlack 0x0010`, `AcquireRight 0x0016`, `ReleaseRight 0x0017`, `ImportDisplayCaptureInfo 0x0018`, `SetInternalPriorities 0x001E`, `StoreDataCache 0x001F`), `apt:U` (`Enable`, `GetAppletInfo`, `NotifyToWait`, `Set/GetAppCpuTimeLimit`, `CheckNew3DSApp`), `fs:USER` (`DeleteFile`, `CreateDirectory`, `ControlArchive`, `GetPriority`), `fs:file` (**`OpenSubFile 0x0801`**, `SetSize 0x0805`, `Flush 0x0809`, `SetPriority 0x080A`, `GetPriority 0x080B`, **`OpenLinkFile 0x080C`**), `dsp::DSP` (`SetSemaphore`, `FlushDataCache`, `InvalidateDataCache`, `SetSemaphoreMask`), `cfg:u` (`GenHashConsoleUnique`, `GetRegionCanadaUSA`), `ldr:ro` (`LoadCRR`/`UnloadCRR`), `srv:` (`Subscribe`/`ReceiveNotification`), `ptm:u`, `ac:u`, `frd:u`, `y2r:u`, além dos SVCs `0x2A`, `0x2B`, `0x36`, `0x37 GetThreadId`, `0x38..0x3A` e contagem real de semáforos/eventos oneshot.
+- **Desbloqueio pós-confirmação de idioma em *Pokémon X* ([N3dsKernelHle.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsKernelHle.java), [Arm11Cpu.java](../3ds/src/main/java/org/example/touemu/n3ds/Arm11Cpu.java)):**
+  - **Causa raiz #1 (pool de threads em `svcCreateThread 0x08`):** o pool de 24 threads nunca reciclava slots finalizados (`ExitThread`), fazendo a 25ª thread de carga de recursos após `Begin game` ser silenciosamente ignorada. Agora reutiliza slots finalizados (com IDs de thread únicos e teto de 64 concorrentes).
+  - **Causa raiz #2 (`FSFile:OpenLinkFile 0x080C`):** o stub retornava sucesso com handle lixo (`0x2800`), causando `RESULT_NOT_FOUND` em `SetPriority`/`Close` e `err:f::0x0001` (erro fatal). Implementados `OpenLinkFile`, `OpenSubFile`, `SetSize`, `Flush`, `SetPriority` e `GetPriority`.
+  - **Causa raiz #3 (monitor exclusivo ARM11 `LDREX`/`STREX` entre threads):** `exclusiveValid` não era limpo na troca de fatia (`CLREX`), permitindo que um `STREX` obsoleto corrompesse `nn::os::LightLock` (`0x005EB6B0`) de `1` para `0` e travasse Core 0 e Worker 6 em loop infinito. Agora `Arm11Cpu.runSlice` limpa o monitor exclusivo na troca de contexto e `STREX`/`STREXB`/`STREXH`/`STREXD` validam atomicamente o valor lido.
+  - **Resultado verificado ao vivo:** após confirmar `English` → `Begin game`, *Pokémon X* sai da tela preta com **0 contadores não suportados**, executa a sequência de entrada e renderiza o **logo oficial *Pokémon X*** (`96.000 px`, 400×240 completo) na tela superior.
+
+**Verificação e itens não verificados (Ciclo GC/3DS + Vulkan · Marco 2):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **239/239 testes aprovados** (0 falhas, 0 erros), incluindo os **3 novos testes** de [Marco2N3dsBootVideoSaveTest.java](../ui/src/test/java/org/example/touemu/ui/Marco2N3dsBootVideoSaveTest.java) (boot `.3dsx` ctrulib-spec com realocação + duas telas + 0 não suportados; NCCH cifrado 7.x com `generatorConstant`, slot `0x25`, RomFS cifrada, `CARD2` 512 KiB e `.sav`; reutilização de 35 worker threads, `FSFile:OpenLinkFile` e `CLREX`/`STREX` entre trocas de fatia).
+  - Validação ao vivo em ***Pokémon X* (`.3ds`) na RX 580** com `BIOS/CTRPF-SP.zip` (`shared_font.bin` real) e `BIOS/aes_keys.txt` (`61 slots, generator=sim`, 0 avisos): `CARD2 1.024 KiB` detectado, criação + gravação + recarga de `.sav` (`1.048.576 B`) sem erros, **0 contadores "não suportado"**, menu de idioma (`400×240` + `320×240` com Pikachu e fonte real), confirmação `Begin game` e avanço até o **logo *Pokémon X*** na tela superior inspecionados em PNG.
+  - Compilação Java 17 pura (`--release 17`) dos módulos Android (`core` + 7 consoles) com **0 imports `org.lwjgl.*`** fora de `ui/`; fat JAR auditado com **0 ROMs/BIOS/chaves/saves/SDK Vulkan**.
+- **Parcial / Não verificado (registro honesto):**
+  - **Homebrew `.3dsx` externo pré-compilado do devkitPro (`3ds-examples`):** nenhum arquivo `.3dsx` externo estava presente localmente (e não baixamos binários de terceiros automaticamente); validamos via `.3dsx` sintético fiel à especificação 3dbrew/ctrulib em teste unitário.
+  - **Efeitos de partículas `GEO_PRIM` (Geometry Shader PICA200) durante a animação Game Freak** (os desenhos `GEO_PRIM` ainda passam sem Geometry Shader nativo) e o **avanço completo até a cena 3D jogável do Prof. Sycamore / quarto inicial** após o logo de título, além da sessão Swing manual no monitor e pacotes `.deb`/`.exe`/APK real, permanecem **parciais / não verificados**.
+
+### Como validar o Marco 2
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**238 testes**, 0 falhas).
+2. Abra o **JAR recém-compilado**:
+   `java -Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. *(Opcional — validação com homebrew público `.3dsx`):* se quiser testar um binário externo do **devkitPro/ctrulib**, baixe um exemplo oficial de código aberto (por exemplo `hello-world.3dsx` ou `colored-cube.3dsx`) de `https://github.com/devkitPro/3ds-examples` (versão atual da release / build devkitPro), coloque em sua pasta de ROMs externa (ex.: `~/Downloads/Jogos Testes/`, fora do repositório) e abra no TouEmu para confirmar a imagem nas telas.
+4. Teste ***Pokémon X* (`.3ds`)**:
+   - Confira que o jogo exibe **as duas telas** (`400×240` + `320×240`) com o Pikachu, papel de parede animado e o menu de idioma usando a fonte real de `BIOS/CTRPF-SP.zip`.
+   - Deixe rodar por mais de 30 segundos (ou feche o jogo) e confirme que **não aparece mais o erro `"Falha ao salvar o cartucho do DS: Tamanho inválido para o save de N3DS"`** e que o arquivo `.sav` de `1.048.576 B` é criado em `~/.emulador/saves/N3DS/`.
+   - Opcionalmente abra **Ferramentas de desenvolvedor (GC/3DS)…** (`Ctrl+Shift+D`) e confirme **0 contadores "não suportado"** durante o boot até o menu de idioma.
+
+**Commit sugerido:** `fix(core,3ds,ui): corrige save por metadados, descriptografia NCCH/RomFS, loader 3DSX e servicos HLE de video do 3DS`
+
+## Ciclo GC/3DS + Vulkan — Marco 1: Ferramentas de diagnóstico (Modo desenvolvedor, desligado por padrão) (verificado)
+
+Implementamos as ferramentas de diagnóstico do **Modo Desenvolvedor** para **GameCube** e **Nintendo 3DS** (desligadas por padrão, com caminho rápido de um único `volatile boolean` para custo zero quando desativadas):
+
+- **Contrato comum puro Java 17 / Android-safe ([DeveloperDiagnostics.java](../core/src/main/java/org/example/touemu/core/DeveloperDiagnostics.java)):**
+  - Define `BootStatus`, `LogEntry`, `UnsupportedStat`, `TextureInfo`, `DrawCallInfo`, a interface `DeveloperDiagnostics.Target` e o coletor thread-safe `DeveloperDiagnostics.Collector` (buffer circular de 256 logs, até 512 contadores ordenados de "não suportado", até 64 texturas MRU decodificadas e até 1.024 chamadas de desenho por quadro com controle de passo `drawCallLimit`).
+- **Instrumentação Nintendo 3DS ([N3dsKernelHle.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsKernelHle.java), [Pica200Gpu.java](../3ds/src/main/java/org/example/touemu/n3ds/Pica200Gpu.java), [N3dsConsole.java](../3ds/src/main/java/org/example/touemu/n3ds/N3dsConsole.java)):**
+  - Registra chamadas de SVCs e IPCs (`srv:`, `gsp::Gpu`, `mvd:STD`, `hid:USER`, `apt:U`, `fs:USER`, `fs:dir`, `fs:file`, `dsp::DSP`, `cfg:u`, `ldr:ro`) com contadores explícitos para cada serviço, comando IPC ou SVC não implementado.
+  - Captura chamadas de desenho PICA200, texturas decodificadas em ARGB (formato, endereço, dimensões e paleta), avanço chamada a chamada (`setDrawCallDebugLimit`) e estado ao vivo de onde o jogo parou (etapa do boot, estado da CPU executando/esperando/parada, `PC`/`LR`, último serviço/comando, threads ativas e status de `shared_font.bin`).
+  - Também preservada a `shared_font.bin` real (como `BIOS/CTRPF-SP.zip → shared_font.bin`, 3.348.280 B com cabeçalho `CFNU`) quando remapeada em `svcMapMemoryBlock (0x1F)`.
+- **Instrumentação GameCube ([FlipperGpu.java](../gamecube/src/main/java/org/example/touemu/gamecube/FlipperGpu.java), [GameCubeConsole.java](../gamecube/src/main/java/org/example/touemu/gamecube/GameCubeConsole.java)):**
+  - Registra opcodes GX desconhecidos (`GC-GX`), registradores não implementados em `CP` (`GC-CP`), `XF` (`GC-XF`) e `BP` (`GC-BP`), cópias `EFB→Textura` (`GC-BP:EFB_TO_TEX(0x52)`) e formatos de textura não suportados (`GC-TEX`, como `CI4`/`CI8`/`CI14X2` com endereço/formato da TLUT).
+  - Captura chamadas de desenho (`QUADS`, `TRIANGLES`, `TRI_STRIP`, `TRI_FAN`), texturas decodificadas com informações de TLUT/paleta, avanço chamada a chamada (`setDrawCallDebugLimit`) e painel de estado de boot/CPU/DMA/XFB.
+- **Interface do Modo Desenvolvedor e despejo fora do repositório ([DeveloperDiagnosticsDialog.java](../ui/src/main/java/org/example/touemu/ui/DeveloperDiagnosticsDialog.java), [FrameDumpExporter.java](../ui/src/main/java/org/example/touemu/ui/FrameDumpExporter.java), [EmulatorWindow.java](../ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java), [.gitignore](../.gitignore)):**
+  - Opção **Preferências → Desempenho → Modo desenvolvedor (diagnóstico GC/3DS)** (desligada por padrão) e ação **Ferramentas de desenvolvedor (GC/3DS)…** (`Ctrl+Shift+D`).
+  - Janela não-modal com 3 abas: **(1) Onde o jogo parou & Log** (etapa do boot, estado da CPU, `PC`/`LR`, último serviço/comando, tabela de contadores "não suportado" com botão limpar e filtro "Apenas não suportados"); **(2) Visualizador de texturas** (tabela + prévia com fundo quadriculado e zoom `Ajustar`/`1x`/`2x`/`4x` + metadados); **(3) Chamadas de desenho & Despejo** (controles `0`, `-1`, `+1`, `Todas`, `Avançar 1 quadro` e `Despejar quadro + diagnóstico…`).
+  - Despejo completo salvo fora do Git em `~/.emulador/diagnosticos/<data>_<console>/` (`frame.png`, `diagnostico.txt`, `nao_suportados.csv`, `chamadas_desenho.csv`, `texturas.csv` e `texturas/tex_*.png`), com `diagnosticos/` adicionado ao `.gitignore`.
+
+**Verificação e itens não verificados (Ciclo GC/3DS + Vulkan · Marco 1):**
+
+- **Verificado:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify`: **236/236 testes aprovados** (0 falhas, 0 erros), incluindo os **3 novos testes** de [Marco1DevDiagnosticsTest.java](../ui/src/test/java/org/example/touemu/ui/Marco1DevDiagnosticsTest.java) (desligado por padrão com custo zero, 3DS SVCs/IPCs/texturas/limite de draw calls/`shared_font.bin` em `.zip`, GameCube GX/CP/BP/EFB→Tex/texturas/limite de draw calls e exportação completa `FrameDumpExporter`).
+  - Inspeção ao vivo de `BIOS/` via `N3dsFirmware.inspect` e `GameCubeFirmware.inspect`: `BIOS/CTRPF-SP.zip → shared_font.bin` (**3.269 KiB**, cabeçalho `CFNU` válido) **aceito automaticamente** sem descompactar; `boot9.bin` (retail verificado), `boot11.bin` (retail verificado), `aes_keys.txt` (`61 slots`, `generator=não`), `GCN_BIOS.zip` (USA/EUR/JAP) e `dsp_rom.bin`/`dsp_coef.bin` aceitos.
+  - Compilação pura Java 17 (`--release 17`) dos módulos compartilhados com Android (`core`, `gba`, `gbc`, `nes`, `nds`, `n64`, `3ds`, `gamecube`) com **0 imports `org.lwjgl.*`** fora de `ui/`.
+  - Auditoria do fat JAR (`ui/target/ui-0.1.0-jar-with-dependencies.jar`): **0 ROMs, BIOS, chaves, saves ou binários do SDK Vulkan**.
+- **Parcial / Não verificado (registro honesto):**
+  - Interação manual na janela Swing do `DeveloperDiagnosticsDialog` no monitor, inspeção ao vivo em ROMs comerciais locais (fora do workspace) e pacotes `.deb`/`.exe`/APK real permanecem **não verificados**.
+  - Correções de save/boot/vídeo do 3DS (Marco 2), precisão/cartão de memória/NKit do GameCube (Marco 3) e backend Vulkan nativo (Marco 4) seguem planejadas para os próximos marcos.
+
+### Como validar o Marco 1
+
+1. Compile e rode toda a suíte unitária:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -pl ui -am -Djava.awt.headless=true verify` (**236 testes**, 0 falhas).
+2. Abra o **JAR recém-compilado**:
+   `java -Xms256m -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:+TieredCompilation -Dtouemu.dualcore.gpu=true -jar ui/target/ui-0.1.0-jar-with-dependencies.jar`
+3. Abra um jogo de **GameCube** ou **Nintendo 3DS** e confira que o modo desenvolvedor começa **desligado** (sem impacto no jogo normal).
+4. Ative **Preferências → Desempenho → Modo desenvolvedor (diagnóstico GC/3DS)** e pressione **`Ctrl+Shift+D`** (ou clique em **Ferramentas de desenvolvedor (GC/3DS)…**):
+   - Na aba **Onde o jogo parou & Log**, confira etapa do boot, estado da CPU, `PC`/`LR`, último serviço/comando e a tabela de contadores "não suportado".
+   - Na aba **Visualizador de texturas**, selecione texturas decodificadas e confira formato, endereço, dimensões e paleta/TLUT.
+   - Na aba **Chamadas de desenho & Despejo**, clique em **`0`**, **`+1`**, **`+1`** para ver a cena ser construída chamada por chamada, clique em **`Todas`** para restaurar e em **`Despejar quadro + diagnóstico…`** para exportar os arquivos em `~/.emulador/diagnosticos/`.
+
+**Commit sugerido:** `feat(core,3ds,gamecube,ui): adiciona ferramentas de diagnostico em modo desenvolvedor para GameCube e 3DS`
+
 ## Parte 1 (Pós-Marco 6) — Compatibilidade GameCube (*Luigi's Mansion* pós-`START`) e Nintendo 3DS (*Pokémon X* OpenGL completo, SaveData/ExtData e menu de idioma) (verificado)
 
 Superamos as duas maiores barreiras de compatibilidade em **GameCube** e **Nintendo 3DS** com implementações limpas baseadas em especificações públicas (ARMv6 ARM, 3dbrew e YAGCD), mantendo o alto desempenho na RX 580:

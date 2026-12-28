@@ -1,5 +1,6 @@
 package org.example.touemu.ui.gl;
 
+import org.example.touemu.core.GraphicsBackend;
 import org.example.touemu.n64.RdpGlBackend;
 import org.example.touemu.n64.RdpShaderGen;
 import org.example.touemu.n64.RdpTextures;
@@ -26,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>Single chronological {@code presentFbo} + async PBO ring eliminating VI swap jitter.</li>
  * </ul>
  */
-public final class N64GlBackend implements RdpGlBackend {
+public final class N64GlBackend implements RdpGlBackend, GraphicsBackend {
     private static final int FLOATS_PER_VERTEX = 12; // x, y, z, 1/w, r, g, b, a, u0, v0, u1, v1
     private static final int VERTEX_STRIDE_BYTES = FLOATS_PER_VERTEX * Float.BYTES; // 48 B
     private static final int MAX_BATCH_VERTS = 4096;
@@ -862,6 +863,23 @@ public final class N64GlBackend implements RdpGlBackend {
         pipelineState.invalidate();
         surfaces.put(addr, s);
         return s;
+    }
+
+    @Override
+    public Api api() { return Api.OPENGL; }
+
+    @Override
+    public String deviceName() { return ctx.renderer(); }
+
+    @Override
+    public String apiVersion() { return ctx.version(); }
+
+    @Override
+    public TimingSource timingSource() { return ctx; }
+
+    @Override
+    public void setQuality(int internalScale, boolean textureFiltering, boolean antiAliasing) {
+        setQuality(internalScale, textureFiltering, antiAliasing, false);
     }
 
     @Override

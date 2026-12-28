@@ -43,6 +43,8 @@ public final class GameCubeDvd implements AutoCloseable {
     private int gczBlockSize;
     private long[] gczOffsets;
     private long gczDataStart;
+    private int gczCachedBlockIdx = -1;
+    private byte[] gczCachedBlockData;
 
     public GameCubeDvd(RomImage rom, GameCubeDisc disc) {
         this.rom = rom;
@@ -99,6 +101,9 @@ public final class GameCubeDvd implements AutoCloseable {
         mem.write32(0x8000_00FC, 486_000_000); // CPU clock = 486 MHz
         mem.write32(0x8000_00CC, disc.region() == GameCubeFirmware.Region.EUR ? 1 : 0); // VI TV mode
 
+        if (disc.format() == GameCubeDisc.Format.RVZ) {
+            return new DolLoadResult(false, 0, 0, disc.formatWarning());
+        }
         // Load FST into upper MEM1 if present and small enough
         if (disc.fstOffset() > 0 && disc.fstSize() > 0 && disc.fstSize() <= 4 * 1024 * 1024) {
             int fstAddr = (arenaHi - (int) disc.fstSize()) & ~0x1F;
@@ -225,7 +230,8 @@ public final class GameCubeDvd implements AutoCloseable {
             case 0xAB -> { // Seek -> trigger non-blocking background prefetch at target offset
                 long seekOff = Integer.toUnsignedLong(dicmdbuf1) << 2;
                 try {
-                    if (disc.format() == GameCubeDisc.Format.ISO_GCM) {
+                    if (disc.format() == GameCubeDisc.Format.ISO_GCM
+                            || disc.format() == GameCubeDisc.Format.NKIT_ISO) {
                         ensureReader().hintPrefetch(seekOff);
                     }
                 } catch (IOException ignored) { }
@@ -280,7 +286,9 @@ public final class GameCubeDvd implements AutoCloseable {
         if (dmaScratch.length < length) {
             dmaScratch = new byte[Math.max(length, dmaScratch.length * 2)];
         }
-        if (disc.format() == GameCubeDisc.Format.ISO_GCM || disc.format() == GameCubeDisc.Format.DOL) {
+        if (disc.format() == GameCubeDisc.Format.ISO_GCM
+                || disc.format() == GameCubeDisc.Format.NKIT_ISO
+                || disc.format() == GameCubeDisc.Format.DOL) {
             return ensureReader().readInto(discOffset, dmaScratch, 0, length);
         }
         byte[] chunk = readDiscBytes(discOffset, length);
@@ -292,16 +300,17 @@ public final class GameCubeDvd implements AutoCloseable {
     public byte[] readDiscBytes(long discOffset, int length) throws IOException {
         if (length <= 0) return new byte[0];
         return switch (disc.format()) {
-            case ISO_GCM, DOL -> readRaw(discOffset, length);
+            case ISO_GCM, NKIT_ISO, DOL -> readRaw(discOffset, length);
             case CISO -> readCiso(discOffset, length);
             case GCZ -> readGcz(discOffset, length);
-            case RVZ -> new byte[length]; // Full RVZ zstd/rvzpack stream planned for future milestone
+            case RVZ -> throw new IOException(disc.formatWarning());
         };
     }
 
     private byte[] readCiso(long discOffset, int length) throws IOException {
         if (cisoMap == null) {
             byte[] hdr = readRaw(0, 0x8000);
+            if (hdr.length < 0x8000) return new byte[length];
             cisoBlockSize = ByteBuffer.wrap(hdr, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
             cisoMap = Arrays.copyOfRange(hdr, 8, 0x8000);
             cisoPhysBlocks = new int[cisoMap.length];
@@ -332,6 +341,7 @@ public final class GameCubeDvd implements AutoCloseable {
     private byte[] readGcz(long discOffset, int length) throws IOException {
         if (gczOffsets == null) {
             byte[] hdr = readRaw(0, 32);
+            if (hdr.length < 32) return new byte[length];
             ByteBuffer le = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN);
             gczBlockSize = le.getInt(24);
             int numBlocks = le.getInt(28);
@@ -350,15 +360,22 @@ public final class GameCubeDvd implements AutoCloseable {
             int inBlock = (int) (off % gczBlockSize);
             int chunk = Math.min(length - pos, gczBlockSize - inBlock);
             if (blockIdx >= 0 && blockIdx < gczOffsets.length) {
-                long raw = gczOffsets[blockIdx];
-                boolean uncompressed = (raw & 0x8000_0000_0000_0000L) != 0;
-                long start = raw & 0x7FFF_FFFF_FFFF_FFFFL;
-                long end = blockIdx + 1 < gczOffsets.length
-                        ? (gczOffsets[blockIdx + 1] & 0x7FFF_FFFF_FFFF_FFFFL)
-                        : (rom.contentSize() - gczDataStart);
-                int compLen = (int) Math.max(0, Math.min(1024 * 1024, end - start));
-                byte[] rawBlock = readRaw(gczDataStart + start, compLen);
-                byte[] dec = uncompressed ? rawBlock : inflate(rawBlock, gczBlockSize);
+                byte[] dec;
+                if (blockIdx == gczCachedBlockIdx && gczCachedBlockData != null) {
+                    dec = gczCachedBlockData;
+                } else {
+                    long raw = gczOffsets[blockIdx];
+                    boolean uncompressed = (raw & 0x8000_0000_0000_0000L) != 0;
+                    long start = raw & 0x7FFF_FFFF_FFFF_FFFFL;
+                    long end = blockIdx + 1 < gczOffsets.length
+                            ? (gczOffsets[blockIdx + 1] & 0x7FFF_FFFF_FFFF_FFFFL)
+                            : (rom.contentSize() - gczDataStart);
+                    int compLen = (int) Math.max(0, Math.min(1024 * 1024, end - start));
+                    byte[] rawBlock = readRaw(gczDataStart + start, compLen);
+                    dec = uncompressed ? rawBlock : inflate(rawBlock, gczBlockSize);
+                    gczCachedBlockIdx = blockIdx;
+                    gczCachedBlockData = dec;
+                }
                 if (dec != null && inBlock < dec.length) {
                     System.arraycopy(dec, inBlock, out, pos, Math.min(chunk, dec.length - inBlock));
                 }
@@ -373,8 +390,13 @@ public final class GameCubeDvd implements AutoCloseable {
         try {
             inf.setInput(compressed);
             byte[] out = new byte[maxOut];
-            int n = inf.inflate(out);
-            return n > 0 ? Arrays.copyOf(out, n) : null;
+            int total = 0;
+            while (!inf.finished() && total < maxOut) {
+                int n = inf.inflate(out, total, maxOut - total);
+                if (n <= 0) break;
+                total += n;
+            }
+            return total > 0 ? Arrays.copyOf(out, total) : null;
         } catch (DataFormatException e) {
             return null;
         } finally {

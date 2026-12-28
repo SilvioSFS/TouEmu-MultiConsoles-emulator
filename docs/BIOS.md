@@ -1,6 +1,6 @@
 # BIOS, chaves e boot ROM
 
-> **Regra de segurança e repositório:** o arquivo `.gitignore` bloqueia `/BIOS/`, `BIOS/**`, chaves (`aes_keys.txt`, `boot9.bin`, `boot11.bin`, `seeddb.bin`), `.torrent` e todas as extensões de ROMs/discos (incluindo `.3ds`, `.cci`, `.cia`, `.cxi`, `.3dsx`, `.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz`). O `.gitattributes` também exclui `/BIOS` e esses formatos dos pacotes de código-fonte. **Nenhuma BIOS, chave ou ROM entra nos instaladores `.deb`, `.exe` ou `.apk`.**
+> **Regra de segurança e repositório:** o arquivo `.gitignore` bloqueia `/BIOS/`, `BIOS/**`, `/Vulkan/`, chaves e firmwares (`aes_keys.txt`, `boot9.bin`, `boot11.bin`, `seeddb.bin`, `shared_font.bin`, `dspfirm.cdc`, `dsp_rom.bin`, `dsp_coef.bin`), instaladores de SDK Vulkan (`vulkansdk-*.tar.xz`, `VulkanSDK-*.exe`), `.torrent` e todas as extensões de ROMs/discos (incluindo `.3ds`, `.cci`, `.cia`, `.cxi`, `.3dsx`, `.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz`). O `.gitattributes` também exclui `/BIOS` e esses formatos dos pacotes de código-fonte. **Nenhuma BIOS, chave, ROM ou SDK Vulkan entra nos instaladores `.deb`, `.exe` ou `.apk`.**
 
 ## Inventário atual da pasta `BIOS/` local
 
@@ -13,7 +13,10 @@ Levantamento dos arquivos presentes na pasta `BIOS/` da máquina de desenvolvime
 | `GBC Bios (gbc_bios.bin).zip` | 2.151 B | GB/GBC | Pacote ZIP com `gbc_bios.bin` (2.304 B) |
 | `Nintendo DS Bios and Firmware.rar` | 276.418 B | Nintendo DS | Pacote RAR com `biosnds7.rom` (16 KiB), `biosnds9.rom` (4 KiB) e `firmware.bin` (256 KiB) lidos em memória |
 | `GCN_BIOS.zip` | 5.479.047 B | **GameCube** | **Aceito diretamente em memória:** contém `USA/IPL.bin` (2 MiB), `EUR/IPL.bin` (2 MiB) e `JAP/IPL.bin` (2 MiB) |
-| `3ds.zip` | 63.508 B | **Nintendo 3DS** | **Aceito diretamente em memória:** contém `boot9.bin` (64 KiB · retail verificado; extrai automaticamente os 20 slots KeyX `0x2C..0x3F`) e `boot11.bin` (64 KiB · retail verificado). Para decifrar jogos comerciais 3DS cifrados ainda falta `aes_keys.txt` com `generator` e chaves 7.x/9.x (`seeddb.bin` opcional para títulos 9.6+) |
+| `dsp_rom.bin` / `dsp_coef.bin` | 8.192 B / 4.096 B | **GameCube** | **Aceitos (opcionais):** validados por `GameCubeFirmware` para futuro DSP LLE (áudio atual usa DSP HLE AX + JAudio) |
+| `3ds.zip` | 63.508 B | **Nintendo 3DS** | **Aceito diretamente em memória:** contém `boot9.bin` (64 KiB · retail verificado; extrai automaticamente os 20 slots KeyX `0x2C..0x3F`) e `boot11.bin` (64 KiB · retail verificado) |
+| `aes_keys.txt` | Texto | **Nintendo 3DS** | **Aceito (61 slots, `generator=sim`, 0 avisos):** suporta `generator` / `generatorConstant` e seções `:AES`/`:RSA`/`:ECC` para decifragem AES-128-CTR de NCCH, ExeFS e RomFS |
+| `CTRPF-SP.zip` (`shared_font.bin`) | 3.348.280 B (descomp.) | **Nintendo 3DS** | **Aceito diretamente em memória:** `shared_font.bin` real (3.269 KiB, cabeçalho `CFNU` válido) lido direto do `.zip` sem extrair; renderiza os textos reais do sistema e dos jogos (com fallback CFNT embutido quando ausente) |
 | `Z64 BIOS.7z` | 2.285.529 B | N64 (não aplicável) | Firmware do acessório Mr. Backup Z64 — não serve como `pif.rom` (N64 usa boot HLE) |
 | `SNES Bios.zip` | 214.916 B | SNES (futuro) | Não utilizado pelos consoles atuais |
 | `5422_20240206_archive.torrent` | 1.816 B | — | Arquivo `.torrent` ignorado pelo carregador |
@@ -24,11 +27,13 @@ Use o **Assistente de BIOS e chaves** no desktop (**Arquivo → BIOS → Assiste
 
 | Console | Arquivo / pacote aceito (nomes comuns) | Tamanho esperado | Observação |
 | --- | --- | ---: | --- |
-| **Nintendo 3DS** | `aes_keys.txt`, `keys.txt`, `3ds_aes_keys.txt` (solto ou em `.zip`) | Texto (`key=hex32`) | Obrigatório apenas para cartuchos/CIAs cifrados: fornece `generator` (constante do KeyScrambler de hardware) e chaves 7.x/9.x (`slot0x25KeyX`, `slot0x18KeyX`, `slot0x1BKeyX`); combina-se automaticamente com os slots `0x2C..0x3F` extraídos do `boot9.bin` |
+| **Nintendo 3DS** | `aes_keys.txt`, `keys.txt`, `3ds_aes_keys.txt` (solto ou em `.zip`) | Texto (`key=hex32`) | Obrigatório apenas para cartuchos/CIAs cifrados: fornece `generator`/`generatorConstant` (KeyScrambler de hardware) e chaves 7.x/9.x (`slot0x25KeyX`, `slot0x18KeyX`, `slot0x1BKeyX`); combina-se automaticamente com os slots `0x2C..0x3F` extraídos do `boot9.bin` |
 | **Nintendo 3DS** | `3ds.zip` ou `boot9.bin`, `boot9_prot.bin` | 64 KiB (65.536 B) ou 32 KiB (32.768 B) | Lido solto ou direto em memória de `.zip`; valida SHA-256 retail e extrai automaticamente os 20 slots KeyX `0x2C..0x3F` em memória |
 | **Nintendo 3DS** | `3ds.zip` ou `boot11.bin`, `boot11_prot.bin` | 64 KiB (65.536 B) ou 32 KiB (32.768 B) | Lido solto ou direto em memória de `.zip`; valida tamanho e SHA-256 retail |
+| **Nintendo 3DS** | `shared_font.bin` (solto ou dentro de `.zip`, ex.: `CTRPF-SP.zip`) | ~3,2 MiB (cabeçalho `CFNU`) | Opcional, recomendado para textos fiéis nos menus dos jogos; preservado no mapeamento `svcMapMemoryBlock (0x1F)` |
 | **Nintendo 3DS** | `seeddb.bin` (solto ou em `.zip`) | Múltiplo de 32 B (+ cabeçalho 16 B) | Opcional (para títulos 9.6+ que usam seed criptográfica) |
-| **GameCube** | `GCN_BIOS.zip` (`USA/IPL.bin`, `EUR/IPL.bin`, `JAP/IPL.bin`) ou `IPL.bin`, `ipl.bin`, `ipl_usa.bin`, `ipl_eur.bin`, `ipl_jap.bin`, `gc_ipl.bin` | 2 MiB (2.097.152 B) | Opcional: quando presente e válido, seleciona a região do disco; se ausente, usa inicialização HLE experimental |
+| **GameCube** | `GCN_BIOS.zip` (`USA/IPL.bin`, `EUR/IPL.bin`, `JAP/IPL.bin`) ou `IPL.bin`, `ipl.bin`, `ipl_usa.bin`, `ipl_eur.bin`, `ipl_jap.bin`, `gc_ipl.bin` | 2 MiB (2.097.152 B) | Opcional: quando presente e válido, seleciona a região do disco; se ausente, usa inicialização HLE |
+| **GameCube** | `dsp_rom.bin` e `dsp_coef.bin` (soltos ou em `.zip`) | 8 KiB (8.192 B) e 4 KiB (4.096 B) | Opcionais: validados no assistente de BIOS para futuro DSP LLE (áudio HLE funciona sem eles) |
 
 ### Mensagens de validação (3DS e GameCube)
 

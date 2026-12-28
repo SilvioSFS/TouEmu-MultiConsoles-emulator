@@ -12,6 +12,12 @@ public interface FlipperGlBackend extends AutoCloseable {
 
     void clearEfb(int clearArgb, int clearZ);
 
+    default void clearEfbRect(int clearArgb, int clearZ, int sx, int sy, int sw, int sh) {
+        clearEfb(clearArgb, clearZ);
+    }
+
+    default void invalidateTextureCache() { }
+
     void drawPrimitive(int primType, int vertexCount,
                        float[] vx, float[] vy, float[] vz, int[] vcol, float[] vu, float[] vv,
                        int[] bpRegs, int[] tevRegArgb, FlipperGpu gpu);

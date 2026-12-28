@@ -61,8 +61,8 @@ events:
     checks:
       - "Detecting C compiler ABI info"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-j7km5o"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-j7km5o"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-HBZFPe"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-HBZFPe"
     cmakeVariables:
       CMAKE_C_FLAGS: ""
       CMAKE_C_FLAGS_DEBUG: "-g"
@@ -71,13 +71,13 @@ events:
       variable: "CMAKE_C_ABI_COMPILED"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-j7km5o'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-HBZFPe'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_36e6c/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_36e6c.dir/build.make CMakeFiles/cmTC_36e6c.dir/build
-        gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-j7km5o'
-        Building C object CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o
-        /usr/bin/cc   -v -o CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o -c /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_d6773/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_d6773.dir/build.make CMakeFiles/cmTC_d6773.dir/build
+        gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-HBZFPe'
+        Building C object CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o
+        /usr/bin/cc   -v -o CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o -c /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c
         Using built-in specs.
         COLLECT_GCC=/usr/bin/cc
         OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa
@@ -87,8 +87,8 @@ events:
         Thread model: posix
         Supported LTO compression algorithms: zlib zstd
         gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) 
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_36e6c.dir/'
-         /usr/libexec/gcc/x86_64-linux-gnu/13/cc1 -quiet -v -imultiarch x86_64-linux-gnu /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_36e6c.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccNgwx4M.s
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_d6773.dir/'
+         /usr/libexec/gcc/x86_64-linux-gnu/13/cc1 -quiet -v -imultiarch x86_64-linux-gnu /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_d6773.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccTrxDFu.s
         GNU C17 (Ubuntu 13.3.0-6ubuntu2~24.04.2) version 13.3.0 (x86_64-linux-gnu)
         	compiled by GNU C version 13.3.0, GMP version 6.3.0, MPFR version 4.2.1, MPC version 1.3.1, isl version isl-0.26-GMP
         
@@ -105,15 +105,15 @@ events:
          /usr/include
         End of search list.
         Compiler executable checksum: 1b90ba130aeb4805a1006c8f0834d9f0
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_36e6c.dir/'
-         as -v --64 -o CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o /tmp/ccNgwx4M.s
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_d6773.dir/'
+         as -v --64 -o CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o /tmp/ccTrxDFu.s
         GNU assembler version 2.42 (x86_64-linux-gnu) using BFD version (GNU Binutils for Ubuntu) 2.42
         COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/
         LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.'
-        Linking C executable cmTC_36e6c
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_36e6c.dir/link.txt --verbose=1
-        /usr/bin/cc  -v CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o -o cmTC_36e6c 
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.'
+        Linking C executable cmTC_d6773
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_d6773.dir/link.txt --verbose=1
+        /usr/bin/cc  -v CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o -o cmTC_d6773 
         Using built-in specs.
         COLLECT_GCC=/usr/bin/cc
         COLLECT_LTO_WRAPPER=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper
@@ -126,10 +126,10 @@ events:
         gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) 
         COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/
         LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/
-        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_36e6c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_36e6c.'
-         /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/ccJq2iAB.res -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_36e6c /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o -lgcc --push-state --as-needed -lgcc_s --pop-state -lc -lgcc --push-state --as-needed -lgcc_s --pop-state /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o
-        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_36e6c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_36e6c.'
-        gmake[1]: Leaving directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-j7km5o'
+        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_d6773' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_d6773.'
+         /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/ccI1laHh.res -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_d6773 /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o -lgcc --push-state --as-needed -lgcc_s --pop-state -lc -lgcc --push-state --as-needed -lgcc_s --pop-state /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o
+        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_d6773' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_d6773.'
+        gmake[1]: Leaving directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-HBZFPe'
         
       exitCode: 0
   -
@@ -163,13 +163,13 @@ events:
     message: |
       Parsed C implicit link information:
         link line regex: [^( *|.*[/\\])(ld|CMAKE_LINK_STARTFILE-NOTFOUND|([^/\\]+-)?ld|collect2)[^/\\]*( |$)]
-        ignore line: [Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-j7km5o']
+        ignore line: [Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-HBZFPe']
         ignore line: []
-        ignore line: [Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_36e6c/fast]
-        ignore line: [/usr/bin/gmake  -f CMakeFiles/cmTC_36e6c.dir/build.make CMakeFiles/cmTC_36e6c.dir/build]
-        ignore line: [gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-j7km5o']
-        ignore line: [Building C object CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o]
-        ignore line: [/usr/bin/cc   -v -o CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o -c /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c]
+        ignore line: [Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_d6773/fast]
+        ignore line: [/usr/bin/gmake  -f CMakeFiles/cmTC_d6773.dir/build.make CMakeFiles/cmTC_d6773.dir/build]
+        ignore line: [gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-HBZFPe']
+        ignore line: [Building C object CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o]
+        ignore line: [/usr/bin/cc   -v -o CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o -c /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c]
         ignore line: [Using built-in specs.]
         ignore line: [COLLECT_GCC=/usr/bin/cc]
         ignore line: [OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa]
@@ -179,8 +179,8 @@ events:
         ignore line: [Thread model: posix]
         ignore line: [Supported LTO compression algorithms: zlib zstd]
         ignore line: [gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) ]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_36e6c.dir/']
-        ignore line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/cc1 -quiet -v -imultiarch x86_64-linux-gnu /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_36e6c.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccNgwx4M.s]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_d6773.dir/']
+        ignore line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/cc1 -quiet -v -imultiarch x86_64-linux-gnu /usr/share/cmake-3.28/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_d6773.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccTrxDFu.s]
         ignore line: [GNU C17 (Ubuntu 13.3.0-6ubuntu2~24.04.2) version 13.3.0 (x86_64-linux-gnu)]
         ignore line: [	compiled by GNU C version 13.3.0  GMP version 6.3.0  MPFR version 4.2.1  MPC version 1.3.1  isl version isl-0.26-GMP]
         ignore line: []
@@ -197,15 +197,15 @@ events:
         ignore line: [ /usr/include]
         ignore line: [End of search list.]
         ignore line: [Compiler executable checksum: 1b90ba130aeb4805a1006c8f0834d9f0]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_36e6c.dir/']
-        ignore line: [ as -v --64 -o CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o /tmp/ccNgwx4M.s]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_d6773.dir/']
+        ignore line: [ as -v --64 -o CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o /tmp/ccTrxDFu.s]
         ignore line: [GNU assembler version 2.42 (x86_64-linux-gnu) using BFD version (GNU Binutils for Ubuntu) 2.42]
         ignore line: [COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/]
         ignore line: [LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.']
-        ignore line: [Linking C executable cmTC_36e6c]
-        ignore line: [/usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_36e6c.dir/link.txt --verbose=1]
-        ignore line: [/usr/bin/cc  -v CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o -o cmTC_36e6c ]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o' '-c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.']
+        ignore line: [Linking C executable cmTC_d6773]
+        ignore line: [/usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_d6773.dir/link.txt --verbose=1]
+        ignore line: [/usr/bin/cc  -v CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o -o cmTC_d6773 ]
         ignore line: [Using built-in specs.]
         ignore line: [COLLECT_GCC=/usr/bin/cc]
         ignore line: [COLLECT_LTO_WRAPPER=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper]
@@ -218,13 +218,13 @@ events:
         ignore line: [gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) ]
         ignore line: [COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/]
         ignore line: [LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_36e6c' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_36e6c.']
-        link line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/ccJq2iAB.res -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_36e6c /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o -lgcc --push-state --as-needed -lgcc_s --pop-state -lc -lgcc --push-state --as-needed -lgcc_s --pop-state /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_d6773' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_d6773.']
+        link line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/ccI1laHh.res -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lgcc_s --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_d6773 /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o -lgcc --push-state --as-needed -lgcc_s --pop-state -lc -lgcc --push-state --as-needed -lgcc_s --pop-state /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o]
           arg [/usr/libexec/gcc/x86_64-linux-gnu/13/collect2] ==> ignore
           arg [-plugin] ==> ignore
           arg [/usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so] ==> ignore
           arg [-plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper] ==> ignore
-          arg [-plugin-opt=-fresolution=/tmp/ccJq2iAB.res] ==> ignore
+          arg [-plugin-opt=-fresolution=/tmp/ccI1laHh.res] ==> ignore
           arg [-plugin-opt=-pass-through=-lgcc] ==> ignore
           arg [-plugin-opt=-pass-through=-lgcc_s] ==> ignore
           arg [-plugin-opt=-pass-through=-lc] ==> ignore
@@ -242,7 +242,7 @@ events:
           arg [-znow] ==> ignore
           arg [-zrelro] ==> ignore
           arg [-o] ==> ignore
-          arg [cmTC_36e6c] ==> ignore
+          arg [cmTC_d6773] ==> ignore
           arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o]
           arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o]
           arg [/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o]
@@ -254,7 +254,7 @@ events:
           arg [-L/usr/lib/x86_64-linux-gnu] ==> dir [/usr/lib/x86_64-linux-gnu]
           arg [-L/usr/lib/../lib] ==> dir [/usr/lib/../lib]
           arg [-L/usr/lib/gcc/x86_64-linux-gnu/13/../../..] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../..]
-          arg [CMakeFiles/cmTC_36e6c.dir/CMakeCCompilerABI.c.o] ==> ignore
+          arg [CMakeFiles/cmTC_d6773.dir/CMakeCCompilerABI.c.o] ==> ignore
           arg [-lgcc] ==> lib [gcc]
           arg [--push-state] ==> ignore
           arg [--as-needed] ==> ignore
@@ -294,8 +294,8 @@ events:
     checks:
       - "Detecting CXX compiler ABI info"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-DwDezV"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-DwDezV"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-kJB86Q"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-kJB86Q"
     cmakeVariables:
       CMAKE_CXX_FLAGS: ""
       CMAKE_CXX_FLAGS_DEBUG: "-g"
@@ -304,13 +304,13 @@ events:
       variable: "CMAKE_CXX_ABI_COMPILED"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-DwDezV'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-kJB86Q'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_8ea99/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_8ea99.dir/build.make CMakeFiles/cmTC_8ea99.dir/build
-        gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-DwDezV'
-        Building CXX object CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o
-        /usr/bin/c++   -v -o CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o -c /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_5ca10/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_5ca10.dir/build.make CMakeFiles/cmTC_5ca10.dir/build
+        gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-kJB86Q'
+        Building CXX object CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o
+        /usr/bin/c++   -v -o CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o -c /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp
         Using built-in specs.
         COLLECT_GCC=/usr/bin/c++
         OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa
@@ -320,8 +320,8 @@ events:
         Thread model: posix
         Supported LTO compression algorithms: zlib zstd
         gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) 
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_8ea99.dir/'
-         /usr/libexec/gcc/x86_64-linux-gnu/13/cc1plus -quiet -v -imultiarch x86_64-linux-gnu -D_GNU_SOURCE /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_8ea99.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccUAwZ63.s
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_5ca10.dir/'
+         /usr/libexec/gcc/x86_64-linux-gnu/13/cc1plus -quiet -v -imultiarch x86_64-linux-gnu -D_GNU_SOURCE /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_5ca10.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/cccS3Omw.s
         GNU C++17 (Ubuntu 13.3.0-6ubuntu2~24.04.2) version 13.3.0 (x86_64-linux-gnu)
         	compiled by GNU C version 13.3.0, GMP version 6.3.0, MPFR version 4.2.1, MPC version 1.3.1, isl version isl-0.26-GMP
         
@@ -342,15 +342,15 @@ events:
          /usr/include
         End of search list.
         Compiler executable checksum: dbfae0baff2c0dcaa192faae9072a77b
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_8ea99.dir/'
-         as -v --64 -o CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o /tmp/ccUAwZ63.s
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_5ca10.dir/'
+         as -v --64 -o CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o /tmp/cccS3Omw.s
         GNU assembler version 2.42 (x86_64-linux-gnu) using BFD version (GNU Binutils for Ubuntu) 2.42
         COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/
         LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.'
-        Linking CXX executable cmTC_8ea99
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_8ea99.dir/link.txt --verbose=1
-        /usr/bin/c++  -v CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o -o cmTC_8ea99 
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.'
+        Linking CXX executable cmTC_5ca10
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_5ca10.dir/link.txt --verbose=1
+        /usr/bin/c++  -v CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o -o cmTC_5ca10 
         Using built-in specs.
         COLLECT_GCC=/usr/bin/c++
         COLLECT_LTO_WRAPPER=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper
@@ -363,10 +363,10 @@ events:
         gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) 
         COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/
         LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/
-        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_8ea99' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_8ea99.'
-         /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/cc0xCGQl.res -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_8ea99 /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o -lstdc++ -lm -lgcc_s -lgcc -lc -lgcc_s -lgcc /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o
-        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_8ea99' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_8ea99.'
-        gmake[1]: Leaving directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-DwDezV'
+        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_5ca10' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_5ca10.'
+         /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/ccyJ6Ap9.res -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_5ca10 /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o -lstdc++ -lm -lgcc_s -lgcc -lc -lgcc_s -lgcc /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o
+        COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_5ca10' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_5ca10.'
+        gmake[1]: Leaving directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-kJB86Q'
         
       exitCode: 0
   -
@@ -406,13 +406,13 @@ events:
     message: |
       Parsed CXX implicit link information:
         link line regex: [^( *|.*[/\\])(ld|CMAKE_LINK_STARTFILE-NOTFOUND|([^/\\]+-)?ld|collect2)[^/\\]*( |$)]
-        ignore line: [Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-DwDezV']
+        ignore line: [Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-kJB86Q']
         ignore line: []
-        ignore line: [Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_8ea99/fast]
-        ignore line: [/usr/bin/gmake  -f CMakeFiles/cmTC_8ea99.dir/build.make CMakeFiles/cmTC_8ea99.dir/build]
-        ignore line: [gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-DwDezV']
-        ignore line: [Building CXX object CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o]
-        ignore line: [/usr/bin/c++   -v -o CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o -c /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp]
+        ignore line: [Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_5ca10/fast]
+        ignore line: [/usr/bin/gmake  -f CMakeFiles/cmTC_5ca10.dir/build.make CMakeFiles/cmTC_5ca10.dir/build]
+        ignore line: [gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-kJB86Q']
+        ignore line: [Building CXX object CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o]
+        ignore line: [/usr/bin/c++   -v -o CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o -c /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp]
         ignore line: [Using built-in specs.]
         ignore line: [COLLECT_GCC=/usr/bin/c++]
         ignore line: [OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa]
@@ -422,8 +422,8 @@ events:
         ignore line: [Thread model: posix]
         ignore line: [Supported LTO compression algorithms: zlib zstd]
         ignore line: [gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) ]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_8ea99.dir/']
-        ignore line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/cc1plus -quiet -v -imultiarch x86_64-linux-gnu -D_GNU_SOURCE /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_8ea99.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/ccUAwZ63.s]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_5ca10.dir/']
+        ignore line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/cc1plus -quiet -v -imultiarch x86_64-linux-gnu -D_GNU_SOURCE /usr/share/cmake-3.28/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_5ca10.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mtune=generic -march=x86-64 -version -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -o /tmp/cccS3Omw.s]
         ignore line: [GNU C++17 (Ubuntu 13.3.0-6ubuntu2~24.04.2) version 13.3.0 (x86_64-linux-gnu)]
         ignore line: [	compiled by GNU C version 13.3.0  GMP version 6.3.0  MPFR version 4.2.1  MPC version 1.3.1  isl version isl-0.26-GMP]
         ignore line: []
@@ -444,15 +444,15 @@ events:
         ignore line: [ /usr/include]
         ignore line: [End of search list.]
         ignore line: [Compiler executable checksum: dbfae0baff2c0dcaa192faae9072a77b]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_8ea99.dir/']
-        ignore line: [ as -v --64 -o CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o /tmp/ccUAwZ63.s]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_5ca10.dir/']
+        ignore line: [ as -v --64 -o CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o /tmp/cccS3Omw.s]
         ignore line: [GNU assembler version 2.42 (x86_64-linux-gnu) using BFD version (GNU Binutils for Ubuntu) 2.42]
         ignore line: [COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/]
         ignore line: [LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.']
-        ignore line: [Linking CXX executable cmTC_8ea99]
-        ignore line: [/usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_8ea99.dir/link.txt --verbose=1]
-        ignore line: [/usr/bin/c++  -v CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o -o cmTC_8ea99 ]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o' '-c' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.']
+        ignore line: [Linking CXX executable cmTC_5ca10]
+        ignore line: [/usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_5ca10.dir/link.txt --verbose=1]
+        ignore line: [/usr/bin/c++  -v CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o -o cmTC_5ca10 ]
         ignore line: [Using built-in specs.]
         ignore line: [COLLECT_GCC=/usr/bin/c++]
         ignore line: [COLLECT_LTO_WRAPPER=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper]
@@ -465,13 +465,13 @@ events:
         ignore line: [gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) ]
         ignore line: [COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/]
         ignore line: [LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_8ea99' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_8ea99.']
-        link line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/cc0xCGQl.res -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_8ea99 /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o -lstdc++ -lm -lgcc_s -lgcc -lc -lgcc_s -lgcc /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'cmTC_5ca10' '-shared-libgcc' '-mtune=generic' '-march=x86-64' '-dumpdir' 'cmTC_5ca10.']
+        link line: [ /usr/libexec/gcc/x86_64-linux-gnu/13/collect2 -plugin /usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so -plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper -plugin-opt=-fresolution=/tmp/ccyJ6Ap9.res -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc -plugin-opt=-pass-through=-lc -plugin-opt=-pass-through=-lgcc_s -plugin-opt=-pass-through=-lgcc --build-id --eh-frame-hdr -m elf_x86_64 --hash-style=gnu --as-needed -dynamic-linker /lib64/ld-linux-x86-64.so.2 -pie -z now -z relro -o cmTC_5ca10 /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o -L/usr/lib/gcc/x86_64-linux-gnu/13 -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu -L/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib -L/lib/x86_64-linux-gnu -L/lib/../lib -L/usr/lib/x86_64-linux-gnu -L/usr/lib/../lib -L/usr/lib/gcc/x86_64-linux-gnu/13/../../.. CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o -lstdc++ -lm -lgcc_s -lgcc -lc -lgcc_s -lgcc /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o]
           arg [/usr/libexec/gcc/x86_64-linux-gnu/13/collect2] ==> ignore
           arg [-plugin] ==> ignore
           arg [/usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so] ==> ignore
           arg [-plugin-opt=/usr/libexec/gcc/x86_64-linux-gnu/13/lto-wrapper] ==> ignore
-          arg [-plugin-opt=-fresolution=/tmp/cc0xCGQl.res] ==> ignore
+          arg [-plugin-opt=-fresolution=/tmp/ccyJ6Ap9.res] ==> ignore
           arg [-plugin-opt=-pass-through=-lgcc_s] ==> ignore
           arg [-plugin-opt=-pass-through=-lgcc] ==> ignore
           arg [-plugin-opt=-pass-through=-lc] ==> ignore
@@ -489,7 +489,7 @@ events:
           arg [-znow] ==> ignore
           arg [-zrelro] ==> ignore
           arg [-o] ==> ignore
-          arg [cmTC_8ea99] ==> ignore
+          arg [cmTC_5ca10] ==> ignore
           arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o]
           arg [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o]
           arg [/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o] ==> obj [/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o]
@@ -501,7 +501,7 @@ events:
           arg [-L/usr/lib/x86_64-linux-gnu] ==> dir [/usr/lib/x86_64-linux-gnu]
           arg [-L/usr/lib/../lib] ==> dir [/usr/lib/../lib]
           arg [-L/usr/lib/gcc/x86_64-linux-gnu/13/../../..] ==> dir [/usr/lib/gcc/x86_64-linux-gnu/13/../../..]
-          arg [CMakeFiles/cmTC_8ea99.dir/CMakeCXXCompilerABI.cpp.o] ==> ignore
+          arg [CMakeFiles/cmTC_5ca10.dir/CMakeCXXCompilerABI.cpp.o] ==> ignore
           arg [-lstdc++] ==> lib [stdc++]
           arg [-lm] ==> lib [m]
           arg [-lgcc_s] ==> lib [gcc_s]
@@ -536,8 +536,8 @@ events:
       - "/usr/share/cmake-3.28/Modules/FindJNI.cmake:485 (check_source_compiles)"
       - "CMakeLists.txt:26 (find_package)"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Ld5q6q"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Ld5q6q"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-tmoat7"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-tmoat7"
     cmakeVariables:
       CMAKE_C_FLAGS: ""
       CMAKE_C_FLAGS_DEBUG: "-g"
@@ -548,21 +548,21 @@ events:
       variable: "JNI_INCLUDE_PATH2_OPTIONAL"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Ld5q6q'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-tmoat7'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_c9650/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_c9650.dir/build.make CMakeFiles/cmTC_c9650.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Ld5q6q'
-        Building C object CMakeFiles/cmTC_c9650.dir/src.c.o
-        /usr/bin/cc -DJNI_INCLUDE_PATH2_OPTIONAL -I/home/silviofrancisco/.jdks/openjdk-27.0.1.0.3/include -std=gnu11 -fPIE -o CMakeFiles/cmTC_c9650.dir/src.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Ld5q6q/src.c
-        In file included from /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Ld5q6q/src.c:2:
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_2424d/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_2424d.dir/build.make CMakeFiles/cmTC_2424d.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-tmoat7'
+        Building C object CMakeFiles/cmTC_2424d.dir/src.c.o
+        /usr/bin/cc -DJNI_INCLUDE_PATH2_OPTIONAL -I/home/silviofrancisco/.jdks/openjdk-27.0.1.0.3/include -std=gnu11 -fPIE -o CMakeFiles/cmTC_2424d.dir/src.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-tmoat7/src.c
+        In file included from /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-tmoat7/src.c:2:
         /home/silviofrancisco/.jdks/openjdk-27.0.1.0.3/include/jni.h:45:10: fatal error: jni_md.h: Arquivo ou diretório inexistente
            45 | #include "jni_md.h"
               |          ^~~~~~~~~~
         compilation terminated.
-        gmake[1]: *** [CMakeFiles/cmTC_c9650.dir/build.make:78: CMakeFiles/cmTC_c9650.dir/src.c.o] Erro 1
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Ld5q6q'
-        gmake: *** [Makefile:127: cmTC_c9650/fast] Erro 2
+        gmake[1]: *** [CMakeFiles/cmTC_2424d.dir/build.make:78: CMakeFiles/cmTC_2424d.dir/src.c.o] Erro 1
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-tmoat7'
+        gmake: *** [Makefile:127: cmTC_2424d/fast] Erro 2
         
       exitCode: 2
   -
@@ -574,8 +574,8 @@ events:
     checks:
       - "Looking for strdup"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-lLJGpX"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-lLJGpX"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-vRL5Dl"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-vRL5Dl"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -585,21 +585,21 @@ events:
       variable: "HAVE_STRDUP"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-lLJGpX'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-vRL5Dl'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_f46f5/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_f46f5.dir/build.make CMakeFiles/cmTC_f46f5.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-lLJGpX'
-        Building C object CMakeFiles/cmTC_f46f5.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strdup -fPIE -o CMakeFiles/cmTC_f46f5.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-lLJGpX/CheckFunctionExists.c
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_4332f/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_4332f.dir/build.make CMakeFiles/cmTC_4332f.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-vRL5Dl'
+        Building C object CMakeFiles/cmTC_4332f.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strdup -fPIE -o CMakeFiles/cmTC_4332f.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-vRL5Dl/CheckFunctionExists.c
         <command-line>: warning: conflicting types for built-in function ‘strdup’; expected ‘char *(const char *)’ [-Wbuiltin-declaration-mismatch]
-        /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-lLJGpX/CheckFunctionExists.c:7:3: note: in expansion of macro ‘CHECK_FUNCTION_EXISTS’
+        /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-vRL5Dl/CheckFunctionExists.c:7:3: note: in expansion of macro ‘CHECK_FUNCTION_EXISTS’
             7 |   CHECK_FUNCTION_EXISTS(void);
               |   ^~~~~~~~~~~~~~~~~~~~~
-        Linking C executable cmTC_f46f5
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_f46f5.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strdup -rdynamic CMakeFiles/cmTC_f46f5.dir/CheckFunctionExists.c.o -o cmTC_f46f5 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-lLJGpX'
+        Linking C executable cmTC_4332f
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_4332f.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strdup -rdynamic CMakeFiles/cmTC_4332f.dir/CheckFunctionExists.c.o -o cmTC_4332f 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-vRL5Dl'
         
       exitCode: 0
   -
@@ -611,8 +611,8 @@ events:
     checks:
       - "Looking for strlcpy"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-e5ciDt"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-e5ciDt"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-IWYAfj"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-IWYAfj"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -622,17 +622,17 @@ events:
       variable: "HAVE_STRLCPY"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-e5ciDt'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-IWYAfj'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_f7814/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_f7814.dir/build.make CMakeFiles/cmTC_f7814.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-e5ciDt'
-        Building C object CMakeFiles/cmTC_f7814.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strlcpy -fPIE -o CMakeFiles/cmTC_f7814.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-e5ciDt/CheckFunctionExists.c
-        Linking C executable cmTC_f7814
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_f7814.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strlcpy -rdynamic CMakeFiles/cmTC_f7814.dir/CheckFunctionExists.c.o -o cmTC_f7814 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-e5ciDt'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_8f20d/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_8f20d.dir/build.make CMakeFiles/cmTC_8f20d.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-IWYAfj'
+        Building C object CMakeFiles/cmTC_8f20d.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strlcpy -fPIE -o CMakeFiles/cmTC_8f20d.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-IWYAfj/CheckFunctionExists.c
+        Linking C executable cmTC_8f20d
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_8f20d.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strlcpy -rdynamic CMakeFiles/cmTC_8f20d.dir/CheckFunctionExists.c.o -o cmTC_8f20d 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-IWYAfj'
         
       exitCode: 0
   -
@@ -644,8 +644,8 @@ events:
     checks:
       - "Looking for strndup"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-qRYgmC"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-qRYgmC"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-XTGd41"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-XTGd41"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -655,21 +655,21 @@ events:
       variable: "HAVE_STRNDUP"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-qRYgmC'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-XTGd41'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_c1a48/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_c1a48.dir/build.make CMakeFiles/cmTC_c1a48.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-qRYgmC'
-        Building C object CMakeFiles/cmTC_c1a48.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strndup -fPIE -o CMakeFiles/cmTC_c1a48.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-qRYgmC/CheckFunctionExists.c
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_c47a2/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_c47a2.dir/build.make CMakeFiles/cmTC_c47a2.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-XTGd41'
+        Building C object CMakeFiles/cmTC_c47a2.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strndup -fPIE -o CMakeFiles/cmTC_c47a2.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-XTGd41/CheckFunctionExists.c
         <command-line>: warning: conflicting types for built-in function ‘strndup’; expected ‘char *(const char *, long unsigned int)’ [-Wbuiltin-declaration-mismatch]
-        /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-qRYgmC/CheckFunctionExists.c:7:3: note: in expansion of macro ‘CHECK_FUNCTION_EXISTS’
+        /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-XTGd41/CheckFunctionExists.c:7:3: note: in expansion of macro ‘CHECK_FUNCTION_EXISTS’
             7 |   CHECK_FUNCTION_EXISTS(void);
               |   ^~~~~~~~~~~~~~~~~~~~~
-        Linking C executable cmTC_c1a48
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_c1a48.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strndup -rdynamic CMakeFiles/cmTC_c1a48.dir/CheckFunctionExists.c.o -o cmTC_c1a48 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-qRYgmC'
+        Linking C executable cmTC_c47a2
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_c47a2.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=strndup -rdynamic CMakeFiles/cmTC_c47a2.dir/CheckFunctionExists.c.o -o cmTC_c47a2 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-XTGd41'
         
       exitCode: 0
   -
@@ -681,8 +681,8 @@ events:
     checks:
       - "Looking for vasprintf"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-X24n0q"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-X24n0q"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-leCWtU"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-leCWtU"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -692,17 +692,17 @@ events:
       variable: "HAVE_VASPRINTF"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-X24n0q'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-leCWtU'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_bf56d/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_bf56d.dir/build.make CMakeFiles/cmTC_bf56d.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-X24n0q'
-        Building C object CMakeFiles/cmTC_bf56d.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=vasprintf -fPIE -o CMakeFiles/cmTC_bf56d.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-X24n0q/CheckFunctionExists.c
-        Linking C executable cmTC_bf56d
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_bf56d.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=vasprintf -rdynamic CMakeFiles/cmTC_bf56d.dir/CheckFunctionExists.c.o -o cmTC_bf56d 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-X24n0q'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_09c88/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_09c88.dir/build.make CMakeFiles/cmTC_09c88.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-leCWtU'
+        Building C object CMakeFiles/cmTC_09c88.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=vasprintf -fPIE -o CMakeFiles/cmTC_09c88.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-leCWtU/CheckFunctionExists.c
+        Linking C executable cmTC_09c88
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_09c88.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=vasprintf -rdynamic CMakeFiles/cmTC_09c88.dir/CheckFunctionExists.c.o -o cmTC_09c88 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-leCWtU'
         
       exitCode: 0
   -
@@ -714,8 +714,8 @@ events:
     checks:
       - "Looking for freelocale"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-gmjle2"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-gmjle2"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-MnwPBo"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-MnwPBo"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -725,17 +725,17 @@ events:
       variable: "HAVE_FREELOCALE"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-gmjle2'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-MnwPBo'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_d3d72/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_d3d72.dir/build.make CMakeFiles/cmTC_d3d72.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-gmjle2'
-        Building C object CMakeFiles/cmTC_d3d72.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=freelocale -fPIE -o CMakeFiles/cmTC_d3d72.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-gmjle2/CheckFunctionExists.c
-        Linking C executable cmTC_d3d72
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_d3d72.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=freelocale -rdynamic CMakeFiles/cmTC_d3d72.dir/CheckFunctionExists.c.o -o cmTC_d3d72 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-gmjle2'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_474d4/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_474d4.dir/build.make CMakeFiles/cmTC_474d4.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-MnwPBo'
+        Building C object CMakeFiles/cmTC_474d4.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=freelocale -fPIE -o CMakeFiles/cmTC_474d4.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-MnwPBo/CheckFunctionExists.c
+        Linking C executable cmTC_474d4
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_474d4.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=freelocale -rdynamic CMakeFiles/cmTC_474d4.dir/CheckFunctionExists.c.o -o cmTC_474d4 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-MnwPBo'
         
       exitCode: 0
   -
@@ -747,8 +747,8 @@ events:
     checks:
       - "Looking for newlocale"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-wSFRhs"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-wSFRhs"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-l4iqZO"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-l4iqZO"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -758,17 +758,17 @@ events:
       variable: "HAVE_NEWLOCALE"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-wSFRhs'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-l4iqZO'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_2d100/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_2d100.dir/build.make CMakeFiles/cmTC_2d100.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-wSFRhs'
-        Building C object CMakeFiles/cmTC_2d100.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=newlocale -fPIE -o CMakeFiles/cmTC_2d100.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-wSFRhs/CheckFunctionExists.c
-        Linking C executable cmTC_2d100
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_2d100.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=newlocale -rdynamic CMakeFiles/cmTC_2d100.dir/CheckFunctionExists.c.o -o cmTC_2d100 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-wSFRhs'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_9e96d/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_9e96d.dir/build.make CMakeFiles/cmTC_9e96d.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-l4iqZO'
+        Building C object CMakeFiles/cmTC_9e96d.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=newlocale -fPIE -o CMakeFiles/cmTC_9e96d.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-l4iqZO/CheckFunctionExists.c
+        Linking C executable cmTC_9e96d
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_9e96d.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=newlocale -rdynamic CMakeFiles/cmTC_9e96d.dir/CheckFunctionExists.c.o -o cmTC_9e96d 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-l4iqZO'
         
       exitCode: 0
   -
@@ -780,8 +780,8 @@ events:
     checks:
       - "Looking for setlocale"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-PILD1t"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-PILD1t"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-sXCdxW"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-sXCdxW"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -791,17 +791,17 @@ events:
       variable: "HAVE_SETLOCALE"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-PILD1t'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-sXCdxW'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_6770e/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_6770e.dir/build.make CMakeFiles/cmTC_6770e.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-PILD1t'
-        Building C object CMakeFiles/cmTC_6770e.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=setlocale -fPIE -o CMakeFiles/cmTC_6770e.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-PILD1t/CheckFunctionExists.c
-        Linking C executable cmTC_6770e
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_6770e.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=setlocale -rdynamic CMakeFiles/cmTC_6770e.dir/CheckFunctionExists.c.o -o cmTC_6770e 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-PILD1t'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_b19ae/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_b19ae.dir/build.make CMakeFiles/cmTC_b19ae.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-sXCdxW'
+        Building C object CMakeFiles/cmTC_b19ae.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=setlocale -fPIE -o CMakeFiles/cmTC_b19ae.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-sXCdxW/CheckFunctionExists.c
+        Linking C executable cmTC_b19ae
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_b19ae.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=setlocale -rdynamic CMakeFiles/cmTC_b19ae.dir/CheckFunctionExists.c.o -o cmTC_b19ae 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-sXCdxW'
         
       exitCode: 0
   -
@@ -813,8 +813,8 @@ events:
     checks:
       - "Looking for snprintf_l"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7igF1j"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7igF1j"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GYcFqC"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GYcFqC"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -824,22 +824,22 @@ events:
       variable: "HAVE_SNPRINTF_L"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7igF1j'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GYcFqC'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_88648/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_88648.dir/build.make CMakeFiles/cmTC_88648.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7igF1j'
-        Building C object CMakeFiles/cmTC_88648.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=snprintf_l -fPIE -o CMakeFiles/cmTC_88648.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7igF1j/CheckFunctionExists.c
-        Linking C executable cmTC_88648
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_88648.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=snprintf_l -rdynamic CMakeFiles/cmTC_88648.dir/CheckFunctionExists.c.o -o cmTC_88648 
-        /usr/bin/ld: CMakeFiles/cmTC_88648.dir/CheckFunctionExists.c.o: na função "main":
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_f581d/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_f581d.dir/build.make CMakeFiles/cmTC_f581d.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GYcFqC'
+        Building C object CMakeFiles/cmTC_f581d.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=snprintf_l -fPIE -o CMakeFiles/cmTC_f581d.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GYcFqC/CheckFunctionExists.c
+        Linking C executable cmTC_f581d
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_f581d.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=snprintf_l -rdynamic CMakeFiles/cmTC_f581d.dir/CheckFunctionExists.c.o -o cmTC_f581d 
+        /usr/bin/ld: CMakeFiles/cmTC_f581d.dir/CheckFunctionExists.c.o: na função "main":
         CheckFunctionExists.c:(.text+0x14): referência não definida para "snprintf_l"
         collect2: error: ld returned 1 exit status
-        gmake[1]: *** [CMakeFiles/cmTC_88648.dir/build.make:99: cmTC_88648] Erro 1
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7igF1j'
-        gmake: *** [Makefile:127: cmTC_88648/fast] Erro 2
+        gmake[1]: *** [CMakeFiles/cmTC_f581d.dir/build.make:99: cmTC_f581d] Erro 1
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GYcFqC'
+        gmake: *** [Makefile:127: cmTC_f581d/fast] Erro 2
         
       exitCode: 2
   -
@@ -851,8 +851,8 @@ events:
     checks:
       - "Looking for uselocale"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-I5Cdaq"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-I5Cdaq"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-S2ZRVZ"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-S2ZRVZ"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -862,17 +862,17 @@ events:
       variable: "HAVE_USELOCALE"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-I5Cdaq'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-S2ZRVZ'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_78854/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_78854.dir/build.make CMakeFiles/cmTC_78854.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-I5Cdaq'
-        Building C object CMakeFiles/cmTC_78854.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=uselocale -fPIE -o CMakeFiles/cmTC_78854.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-I5Cdaq/CheckFunctionExists.c
-        Linking C executable cmTC_78854
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_78854.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=uselocale -rdynamic CMakeFiles/cmTC_78854.dir/CheckFunctionExists.c.o -o cmTC_78854 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-I5Cdaq'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_3ea04/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_3ea04.dir/build.make CMakeFiles/cmTC_3ea04.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-S2ZRVZ'
+        Building C object CMakeFiles/cmTC_3ea04.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=uselocale -fPIE -o CMakeFiles/cmTC_3ea04.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-S2ZRVZ/CheckFunctionExists.c
+        Linking C executable cmTC_3ea04
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_3ea04.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=uselocale -rdynamic CMakeFiles/cmTC_3ea04.dir/CheckFunctionExists.c.o -o cmTC_3ea04 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-S2ZRVZ'
         
       exitCode: 0
   -
@@ -884,8 +884,8 @@ events:
     checks:
       - "Looking for popcount32"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-0K64sF"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-0K64sF"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-48cyLQ"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-48cyLQ"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -895,22 +895,22 @@ events:
       variable: "HAVE_POPCOUNT32"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-0K64sF'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-48cyLQ'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_42339/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_42339.dir/build.make CMakeFiles/cmTC_42339.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-0K64sF'
-        Building C object CMakeFiles/cmTC_42339.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=popcount32 -fPIE -o CMakeFiles/cmTC_42339.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-0K64sF/CheckFunctionExists.c
-        Linking C executable cmTC_42339
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_42339.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=popcount32 -rdynamic CMakeFiles/cmTC_42339.dir/CheckFunctionExists.c.o -o cmTC_42339 
-        /usr/bin/ld: CMakeFiles/cmTC_42339.dir/CheckFunctionExists.c.o: na função "main":
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_1ad2b/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_1ad2b.dir/build.make CMakeFiles/cmTC_1ad2b.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-48cyLQ'
+        Building C object CMakeFiles/cmTC_1ad2b.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=popcount32 -fPIE -o CMakeFiles/cmTC_1ad2b.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-48cyLQ/CheckFunctionExists.c
+        Linking C executable cmTC_1ad2b
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_1ad2b.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=popcount32 -rdynamic CMakeFiles/cmTC_1ad2b.dir/CheckFunctionExists.c.o -o cmTC_1ad2b 
+        /usr/bin/ld: CMakeFiles/cmTC_1ad2b.dir/CheckFunctionExists.c.o: na função "main":
         CheckFunctionExists.c:(.text+0x14): referência não definida para "popcount32"
         collect2: error: ld returned 1 exit status
-        gmake[1]: *** [CMakeFiles/cmTC_42339.dir/build.make:99: cmTC_42339] Erro 1
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-0K64sF'
-        gmake: *** [Makefile:127: cmTC_42339/fast] Erro 2
+        gmake[1]: *** [CMakeFiles/cmTC_1ad2b.dir/build.make:99: cmTC_1ad2b] Erro 1
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-48cyLQ'
+        gmake: *** [Makefile:127: cmTC_1ad2b/fast] Erro 2
         
       exitCode: 2
   -
@@ -922,8 +922,8 @@ events:
     checks:
       - "Looking for futimens"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-9lmRhQ"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-9lmRhQ"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-nUVhzo"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-nUVhzo"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -933,17 +933,17 @@ events:
       variable: "HAVE_FUTIMENS"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-9lmRhQ'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-nUVhzo'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_76c0d/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_76c0d.dir/build.make CMakeFiles/cmTC_76c0d.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-9lmRhQ'
-        Building C object CMakeFiles/cmTC_76c0d.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=futimens -fPIE -o CMakeFiles/cmTC_76c0d.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-9lmRhQ/CheckFunctionExists.c
-        Linking C executable cmTC_76c0d
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_76c0d.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=futimens -rdynamic CMakeFiles/cmTC_76c0d.dir/CheckFunctionExists.c.o -o cmTC_76c0d 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-9lmRhQ'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_0056c/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_0056c.dir/build.make CMakeFiles/cmTC_0056c.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-nUVhzo'
+        Building C object CMakeFiles/cmTC_0056c.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=futimens -fPIE -o CMakeFiles/cmTC_0056c.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-nUVhzo/CheckFunctionExists.c
+        Linking C executable cmTC_0056c
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_0056c.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=futimens -rdynamic CMakeFiles/cmTC_0056c.dir/CheckFunctionExists.c.o -o cmTC_0056c 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-nUVhzo'
         
       exitCode: 0
   -
@@ -955,8 +955,8 @@ events:
     checks:
       - "Looking for futimes"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-dwwYAV"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-dwwYAV"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-xhsJ45"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-xhsJ45"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -966,17 +966,17 @@ events:
       variable: "HAVE_FUTIMES"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-dwwYAV'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-xhsJ45'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_5536f/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_5536f.dir/build.make CMakeFiles/cmTC_5536f.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-dwwYAV'
-        Building C object CMakeFiles/cmTC_5536f.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=futimes -fPIE -o CMakeFiles/cmTC_5536f.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-dwwYAV/CheckFunctionExists.c
-        Linking C executable cmTC_5536f
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_5536f.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=futimes -rdynamic CMakeFiles/cmTC_5536f.dir/CheckFunctionExists.c.o -o cmTC_5536f 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-dwwYAV'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_c84fa/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_c84fa.dir/build.make CMakeFiles/cmTC_c84fa.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-xhsJ45'
+        Building C object CMakeFiles/cmTC_c84fa.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=futimes -fPIE -o CMakeFiles/cmTC_c84fa.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-xhsJ45/CheckFunctionExists.c
+        Linking C executable cmTC_c84fa
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_c84fa.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=futimes -rdynamic CMakeFiles/cmTC_c84fa.dir/CheckFunctionExists.c.o -o cmTC_c84fa 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-xhsJ45'
         
       exitCode: 0
   -
@@ -988,8 +988,8 @@ events:
     checks:
       - "Looking for localtime_r"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-J94QXp"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-J94QXp"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GfNimh"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GfNimh"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -999,17 +999,17 @@ events:
       variable: "HAVE_LOCALTIME_R"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-J94QXp'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GfNimh'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_3a9ef/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_3a9ef.dir/build.make CMakeFiles/cmTC_3a9ef.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-J94QXp'
-        Building C object CMakeFiles/cmTC_3a9ef.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=localtime_r -fPIE -o CMakeFiles/cmTC_3a9ef.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-J94QXp/CheckFunctionExists.c
-        Linking C executable cmTC_3a9ef
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_3a9ef.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=localtime_r -rdynamic CMakeFiles/cmTC_3a9ef.dir/CheckFunctionExists.c.o -o cmTC_3a9ef 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-J94QXp'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_76639/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_76639.dir/build.make CMakeFiles/cmTC_76639.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GfNimh'
+        Building C object CMakeFiles/cmTC_76639.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=localtime_r -fPIE -o CMakeFiles/cmTC_76639.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GfNimh/CheckFunctionExists.c
+        Linking C executable cmTC_76639
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_76639.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -DCHECK_FUNCTION_EXISTS=localtime_r -rdynamic CMakeFiles/cmTC_76639.dir/CheckFunctionExists.c.o -o cmTC_76639 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GfNimh'
         
       exitCode: 0
   -
@@ -1020,8 +1020,8 @@ events:
     checks:
       - "Looking for include file xlocale.h"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-ROmT11"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-ROmT11"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-VNNOyT"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-VNNOyT"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -1031,20 +1031,20 @@ events:
       variable: "HAVE_XLOCALE"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-ROmT11'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-VNNOyT'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_7e789/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_7e789.dir/build.make CMakeFiles/cmTC_7e789.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-ROmT11'
-        Building C object CMakeFiles/cmTC_7e789.dir/HAVE_XLOCALE.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  -fPIE -o CMakeFiles/cmTC_7e789.dir/HAVE_XLOCALE.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-ROmT11/HAVE_XLOCALE.c
-        /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-ROmT11/HAVE_XLOCALE.c:2:10: fatal error: xlocale.h: Arquivo ou diretório inexistente
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_ec22f/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_ec22f.dir/build.make CMakeFiles/cmTC_ec22f.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-VNNOyT'
+        Building C object CMakeFiles/cmTC_ec22f.dir/HAVE_XLOCALE.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  -fPIE -o CMakeFiles/cmTC_ec22f.dir/HAVE_XLOCALE.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-VNNOyT/HAVE_XLOCALE.c
+        /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-VNNOyT/HAVE_XLOCALE.c:2:10: fatal error: xlocale.h: Arquivo ou diretório inexistente
             2 | #include <xlocale.h>
               |          ^~~~~~~~~~~
         compilation terminated.
-        gmake[1]: *** [CMakeFiles/cmTC_7e789.dir/build.make:78: CMakeFiles/cmTC_7e789.dir/HAVE_XLOCALE.c.o] Erro 1
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-ROmT11'
-        gmake: *** [Makefile:127: cmTC_7e789/fast] Erro 2
+        gmake[1]: *** [CMakeFiles/cmTC_ec22f.dir/build.make:78: CMakeFiles/cmTC_ec22f.dir/HAVE_XLOCALE.c.o] Erro 1
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-VNNOyT'
+        gmake: *** [Makefile:127: cmTC_ec22f/fast] Erro 2
         
       exitCode: 2
   -
@@ -1055,8 +1055,8 @@ events:
     checks:
       - "Looking for include file pthread.h"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-BeyP15"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-BeyP15"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-FDI9Fp"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-FDI9Fp"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -1066,17 +1066,17 @@ events:
       variable: "HAVE_PTHREAD_H"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-BeyP15'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-FDI9Fp'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_c01f2/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_c01f2.dir/build.make CMakeFiles/cmTC_c01f2.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-BeyP15'
-        Building C object CMakeFiles/cmTC_c01f2.dir/HAVE_PTHREAD_H.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  -fPIE -o CMakeFiles/cmTC_c01f2.dir/HAVE_PTHREAD_H.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-BeyP15/HAVE_PTHREAD_H.c
-        Linking C executable cmTC_c01f2
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_c01f2.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  -rdynamic CMakeFiles/cmTC_c01f2.dir/HAVE_PTHREAD_H.c.o -o cmTC_c01f2 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-BeyP15'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_85330/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_85330.dir/build.make CMakeFiles/cmTC_85330.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-FDI9Fp'
+        Building C object CMakeFiles/cmTC_85330.dir/HAVE_PTHREAD_H.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  -fPIE -o CMakeFiles/cmTC_85330.dir/HAVE_PTHREAD_H.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-FDI9Fp/HAVE_PTHREAD_H.c
+        Linking C executable cmTC_85330
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_85330.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  -rdynamic CMakeFiles/cmTC_85330.dir/HAVE_PTHREAD_H.c.o -o cmTC_85330 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-FDI9Fp'
         
       exitCode: 0
   -
@@ -1089,8 +1089,8 @@ events:
     checks:
       - "Performing Test HAVE_PTHREAD"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-TOpCbv"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-TOpCbv"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-QC16Qv"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-QC16Qv"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration"
       CMAKE_C_FLAGS_DEBUG: "-g"
@@ -1102,17 +1102,17 @@ events:
       variable: "HAVE_PTHREAD"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-TOpCbv'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-QC16Qv'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_9f9b8/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_9f9b8.dir/build.make CMakeFiles/cmTC_9f9b8.dir/build
-        gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-TOpCbv'
-        Building C object CMakeFiles/cmTC_9f9b8.dir/src.c.o
-        /usr/bin/cc -DHAVE_PTHREAD  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  -std=c11 -fPIE   -pthread -o CMakeFiles/cmTC_9f9b8.dir/src.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-TOpCbv/src.c
-        Linking C executable cmTC_9f9b8
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_9f9b8.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  CMakeFiles/cmTC_9f9b8.dir/src.c.o -o cmTC_9f9b8 
-        gmake[1]: Leaving directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-TOpCbv'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_ce278/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_ce278.dir/build.make CMakeFiles/cmTC_ce278.dir/build
+        gmake[1]: Entering directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-QC16Qv'
+        Building C object CMakeFiles/cmTC_ce278.dir/src.c.o
+        /usr/bin/cc -DHAVE_PTHREAD  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  -std=c11 -fPIE   -pthread -o CMakeFiles/cmTC_ce278.dir/src.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-QC16Qv/src.c
+        Linking C executable cmTC_ce278
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_ce278.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration  CMakeFiles/cmTC_ce278.dir/src.c.o -o cmTC_ce278 
+        gmake[1]: Leaving directory '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-QC16Qv'
         
       exitCode: 0
   -
@@ -1124,8 +1124,8 @@ events:
     checks:
       - "Looking for pthread_create"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-fYi1cS"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-fYi1cS"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Nwt9uL"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Nwt9uL"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -1135,17 +1135,17 @@ events:
       variable: "HAVE_PTHREAD_CREATE"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-fYi1cS'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Nwt9uL'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_1e27c/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_1e27c.dir/build.make CMakeFiles/cmTC_1e27c.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-fYi1cS'
-        Building C object CMakeFiles/cmTC_1e27c.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_create -fPIE -o CMakeFiles/cmTC_1e27c.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-fYi1cS/CheckFunctionExists.c
-        Linking C executable cmTC_1e27c
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_1e27c.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_create -rdynamic CMakeFiles/cmTC_1e27c.dir/CheckFunctionExists.c.o -o cmTC_1e27c 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-fYi1cS'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_a45c9/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_a45c9.dir/build.make CMakeFiles/cmTC_a45c9.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Nwt9uL'
+        Building C object CMakeFiles/cmTC_a45c9.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_create -fPIE -o CMakeFiles/cmTC_a45c9.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Nwt9uL/CheckFunctionExists.c
+        Linking C executable cmTC_a45c9
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_a45c9.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_create -rdynamic CMakeFiles/cmTC_a45c9.dir/CheckFunctionExists.c.o -o cmTC_a45c9 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-Nwt9uL'
         
       exitCode: 0
   -
@@ -1156,8 +1156,8 @@ events:
     checks:
       - "Looking for include file pthread_np.h"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-6kgl6k"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-6kgl6k"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-3M4b3B"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-3M4b3B"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -1167,20 +1167,20 @@ events:
       variable: "HAVE_PTHREAD_NP_H"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-6kgl6k'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-3M4b3B'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_c62f3/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_c62f3.dir/build.make CMakeFiles/cmTC_c62f3.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-6kgl6k'
-        Building C object CMakeFiles/cmTC_c62f3.dir/HAVE_PTHREAD_NP_H.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread  -fPIE -o CMakeFiles/cmTC_c62f3.dir/HAVE_PTHREAD_NP_H.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-6kgl6k/HAVE_PTHREAD_NP_H.c
-        /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-6kgl6k/HAVE_PTHREAD_NP_H.c:2:10: fatal error: pthread_np.h: Arquivo ou diretório inexistente
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_7d215/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_7d215.dir/build.make CMakeFiles/cmTC_7d215.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-3M4b3B'
+        Building C object CMakeFiles/cmTC_7d215.dir/HAVE_PTHREAD_NP_H.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread  -fPIE -o CMakeFiles/cmTC_7d215.dir/HAVE_PTHREAD_NP_H.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-3M4b3B/HAVE_PTHREAD_NP_H.c
+        /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-3M4b3B/HAVE_PTHREAD_NP_H.c:2:10: fatal error: pthread_np.h: Arquivo ou diretório inexistente
             2 | #include <pthread_np.h>
               |          ^~~~~~~~~~~~~~
         compilation terminated.
-        gmake[1]: *** [CMakeFiles/cmTC_c62f3.dir/build.make:78: CMakeFiles/cmTC_c62f3.dir/HAVE_PTHREAD_NP_H.c.o] Erro 1
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-6kgl6k'
-        gmake: *** [Makefile:127: cmTC_c62f3/fast] Erro 2
+        gmake[1]: *** [CMakeFiles/cmTC_7d215.dir/build.make:78: CMakeFiles/cmTC_7d215.dir/HAVE_PTHREAD_NP_H.c.o] Erro 1
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-3M4b3B'
+        gmake: *** [Makefile:127: cmTC_7d215/fast] Erro 2
         
       exitCode: 2
   -
@@ -1192,8 +1192,8 @@ events:
     checks:
       - "Looking for pthread_setname_np"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-zmXkWr"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-zmXkWr"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7PHsk1"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7PHsk1"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -1203,17 +1203,17 @@ events:
       variable: "HAVE_PTHREAD_SETNAME_NP"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-zmXkWr'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7PHsk1'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_3b619/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_3b619.dir/build.make CMakeFiles/cmTC_3b619.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-zmXkWr'
-        Building C object CMakeFiles/cmTC_3b619.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_setname_np -fPIE -o CMakeFiles/cmTC_3b619.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-zmXkWr/CheckFunctionExists.c
-        Linking C executable cmTC_3b619
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_3b619.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_setname_np -rdynamic CMakeFiles/cmTC_3b619.dir/CheckFunctionExists.c.o -o cmTC_3b619 
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-zmXkWr'
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_3c7e5/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_3c7e5.dir/build.make CMakeFiles/cmTC_3c7e5.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7PHsk1'
+        Building C object CMakeFiles/cmTC_3c7e5.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_setname_np -fPIE -o CMakeFiles/cmTC_3c7e5.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7PHsk1/CheckFunctionExists.c
+        Linking C executable cmTC_3c7e5
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_3c7e5.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_setname_np -rdynamic CMakeFiles/cmTC_3c7e5.dir/CheckFunctionExists.c.o -o cmTC_3c7e5 
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-7PHsk1'
         
       exitCode: 0
   -
@@ -1225,8 +1225,8 @@ events:
     checks:
       - "Looking for pthread_set_name_np"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-65vIWc"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-65vIWc"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-KgLJtB"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-KgLJtB"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -1236,22 +1236,22 @@ events:
       variable: "HAVE_PTHREAD_SET_NAME_NP"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-65vIWc'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-KgLJtB'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_c00d8/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_c00d8.dir/build.make CMakeFiles/cmTC_c00d8.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-65vIWc'
-        Building C object CMakeFiles/cmTC_c00d8.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_set_name_np -fPIE -o CMakeFiles/cmTC_c00d8.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-65vIWc/CheckFunctionExists.c
-        Linking C executable cmTC_c00d8
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_c00d8.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_set_name_np -rdynamic CMakeFiles/cmTC_c00d8.dir/CheckFunctionExists.c.o -o cmTC_c00d8 
-        /usr/bin/ld: CMakeFiles/cmTC_c00d8.dir/CheckFunctionExists.c.o: na função "main":
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_535b6/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_535b6.dir/build.make CMakeFiles/cmTC_535b6.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-KgLJtB'
+        Building C object CMakeFiles/cmTC_535b6.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_set_name_np -fPIE -o CMakeFiles/cmTC_535b6.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-KgLJtB/CheckFunctionExists.c
+        Linking C executable cmTC_535b6
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_535b6.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=pthread_set_name_np -rdynamic CMakeFiles/cmTC_535b6.dir/CheckFunctionExists.c.o -o cmTC_535b6 
+        /usr/bin/ld: CMakeFiles/cmTC_535b6.dir/CheckFunctionExists.c.o: na função "main":
         CheckFunctionExists.c:(.text+0x14): referência não definida para "pthread_set_name_np"
         collect2: error: ld returned 1 exit status
-        gmake[1]: *** [CMakeFiles/cmTC_c00d8.dir/build.make:99: cmTC_c00d8] Erro 1
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-65vIWc'
-        gmake: *** [Makefile:127: cmTC_c00d8/fast] Erro 2
+        gmake[1]: *** [CMakeFiles/cmTC_535b6.dir/build.make:99: cmTC_535b6] Erro 1
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-KgLJtB'
+        gmake: *** [Makefile:127: cmTC_535b6/fast] Erro 2
         
       exitCode: 2
   -
@@ -1262,8 +1262,8 @@ events:
     checks:
       - "Looking for crc32"
     directories:
-      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GxEXp0"
-      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GxEXp0"
+      source: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-oDh8jS"
+      binary: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-oDh8jS"
     cmakeVariables:
       CMAKE_C_FLAGS: " -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread"
       CMAKE_MODULE_PATH: "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/_deps/mgba-src/src/platform/cmake/"
@@ -1273,22 +1273,22 @@ events:
       variable: "HAVE_CRC32"
       cached: true
       stdout: |
-        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GxEXp0'
+        Change Dir: '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-oDh8jS'
         
-        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_46556/fast
-        /usr/bin/gmake  -f CMakeFiles/cmTC_46556.dir/build.make CMakeFiles/cmTC_46556.dir/build
-        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GxEXp0'
-        Building C object CMakeFiles/cmTC_46556.dir/CheckFunctionExists.c.o
-        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=crc32 -fPIE -o CMakeFiles/cmTC_46556.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GxEXp0/CheckFunctionExists.c
-        Linking C executable cmTC_46556
-        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_46556.dir/link.txt --verbose=1
-        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=crc32 -rdynamic CMakeFiles/cmTC_46556.dir/CheckFunctionExists.c.o -o cmTC_46556 
-        /usr/bin/ld: CMakeFiles/cmTC_46556.dir/CheckFunctionExists.c.o: na função "main":
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_37ff7/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_37ff7.dir/build.make CMakeFiles/cmTC_37ff7.dir/build
+        gmake[1]: Entrando no diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-oDh8jS'
+        Building C object CMakeFiles/cmTC_37ff7.dir/CheckFunctionExists.c.o
+        /usr/bin/cc   -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=crc32 -fPIE -o CMakeFiles/cmTC_37ff7.dir/CheckFunctionExists.c.o -c /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-oDh8jS/CheckFunctionExists.c
+        Linking C executable cmTC_37ff7
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_37ff7.dir/link.txt --verbose=1
+        /usr/bin/cc  -Wall -Wextra -Wno-missing-field-initializers -Werror=implicit-function-declaration -pthread -DCHECK_FUNCTION_EXISTS=crc32 -rdynamic CMakeFiles/cmTC_37ff7.dir/CheckFunctionExists.c.o -o cmTC_37ff7 
+        /usr/bin/ld: CMakeFiles/cmTC_37ff7.dir/CheckFunctionExists.c.o: na função "main":
         CheckFunctionExists.c:(.text+0x14): referência não definida para "crc32"
         collect2: error: ld returned 1 exit status
-        gmake[1]: *** [CMakeFiles/cmTC_46556.dir/build.make:99: cmTC_46556] Erro 1
-        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-GxEXp0'
-        gmake: *** [Makefile:127: cmTC_46556/fast] Erro 2
+        gmake[1]: *** [CMakeFiles/cmTC_37ff7.dir/build.make:99: cmTC_37ff7] Erro 1
+        gmake[1]: Saindo do diretório '/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/native/CMakeFiles/CMakeScratch/TryCompile-oDh8jS'
+        gmake: *** [Makefile:127: cmTC_37ff7/fast] Erro 2
         
       exitCode: 2
 ...

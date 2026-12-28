@@ -46,8 +46,13 @@ dsp_coef.bin
 *.sav
 *.state
 cenas-problematicas/
+diagnosticos/
 *.touemu-scene
 *.jfr
 /Vulkan/
+vulkansdk-*.tar.xz
+VulkanSDK-*.exe
+*.vkcache
+*.spv
 
 android/dist/

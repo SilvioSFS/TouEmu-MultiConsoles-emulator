@@ -28,6 +28,9 @@ public final class N3dsFileSystem implements AutoCloseable {
     private AsyncDiscReader streamedReader;
     private long streamedRomFsOffset;
     private long streamedRomFsSize;
+    private byte[] streamedRomFsKey;
+    private byte[] streamedRomFsIv;
+    private long streamedRomFsLevel3Rel;
 
     public void reset() {
         romFsFiles.clear();
@@ -38,6 +41,9 @@ public final class N3dsFileSystem implements AutoCloseable {
         streamedRom = null;
         streamedRomFsOffset = 0;
         streamedRomFsSize = 0;
+        streamedRomFsKey = null;
+        streamedRomFsIv = null;
+        streamedRomFsLevel3Rel = 0;
     }
 
     @Override
@@ -56,16 +62,31 @@ public final class N3dsFileSystem implements AutoCloseable {
 
     /** Mounts a large NCCH RomFS via memory-mapped AsyncDiscReader with background prefetch. */
     public void mountStreamedRomFs(RomImage rom, long romFsAbsOff, long romFsSize) throws IOException {
+        mountStreamedRomFs(rom, romFsAbsOff, romFsSize, null, null);
+    }
+
+    /**
+     * Mounts a large NCCH RomFS (plaintext or AES-128-CTR encrypted) via memory-mapped
+     * AsyncDiscReader with transparent on-the-fly CTR decryption when aesKey/baseIv are provided.
+     */
+    public void mountStreamedRomFs(RomImage rom, long romFsAbsOff, long romFsSize,
+                                   byte[] aesKey, byte[] baseIv) throws IOException {
         romFsFiles.clear();
         rawRomFs = new byte[0];
         closeStreamedReader();
         streamedRom = null;
         streamedRomFsOffset = 0;
         streamedRomFsSize = 0;
+        streamedRomFsKey = null;
+        streamedRomFsIv = null;
+        streamedRomFsLevel3Rel = 0;
         if (rom == null || romFsSize < 0x28) return;
         AsyncDiscReader reader = new AsyncDiscReader(rom);
         try {
             byte[] head = reader.readBytes(romFsAbsOff, (int) Math.min(0x2000, romFsSize));
+            if (aesKey != null && baseIv != null) {
+                head = N3dsKeys.decryptAesCtrAtOffset(aesKey, baseIv, 0L, head, 0, head.length);
+            }
             long level3Rel = 0;
             if (head.length >= 0x60 && head[0] == 'I' && head[1] == 'V' && head[2] == 'F' && head[3] == 'C') {
                 ByteBuffer le = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
@@ -75,6 +96,9 @@ public final class N3dsFileSystem implements AutoCloseable {
                 long candidate = ((0x60L + masterHashSize) + (blockAlign - 1)) & ~(blockAlign - 1);
                 if (candidate < romFsSize) {
                     byte[] l3 = reader.readBytes(romFsAbsOff + candidate, 0x28);
+                    if (aesKey != null && baseIv != null) {
+                        l3 = N3dsKeys.decryptAesCtrAtOffset(aesKey, baseIv, candidate, l3, 0, l3.length);
+                    }
                     if (l3.length >= 4 && ByteBuffer.wrap(l3).order(ByteOrder.LITTLE_ENDIAN).getInt(0) == 0x28) {
                         level3Rel = candidate;
                     } else {
@@ -86,6 +110,9 @@ public final class N3dsFileSystem implements AutoCloseable {
             streamedReader = reader;
             streamedRomFsOffset = romFsAbsOff + level3Rel;
             streamedRomFsSize = Math.max(0L, romFsSize - level3Rel);
+            streamedRomFsKey = aesKey == null ? null : aesKey.clone();
+            streamedRomFsIv = baseIv == null ? null : baseIv.clone();
+            streamedRomFsLevel3Rel = level3Rel;
             reader.hintPrefetch(streamedRomFsOffset);
         } catch (IOException | RuntimeException e) {
             reader.close();
@@ -102,7 +129,13 @@ public final class N3dsFileSystem implements AutoCloseable {
             if (offset >= streamedRomFsSize) return 0;
             int avail = (int) Math.min(len, streamedRomFsSize - offset);
             try {
-                return streamedReader.readInto(streamedRomFsOffset + offset, dst, dstOff, avail);
+                int got = streamedReader.readInto(streamedRomFsOffset + offset, dst, dstOff, avail);
+                if (got > 0 && streamedRomFsKey != null && streamedRomFsIv != null) {
+                    byte[] dec = N3dsKeys.decryptAesCtrAtOffset(streamedRomFsKey, streamedRomFsIv,
+                            streamedRomFsLevel3Rel + offset, dst, dstOff, got);
+                    System.arraycopy(dec, 0, dst, dstOff, got);
+                }
+                return got;
             } catch (IOException e) {
                 return 0;
             }
@@ -132,15 +165,19 @@ public final class N3dsFileSystem implements AutoCloseable {
         int fileMetaOff = le.getInt(0x1C);
         int fileMetaLen = le.getInt(0x20);
         int dataOff = le.getInt(0x24);
-        if (dirMetaOff < 0 || fileMetaOff < 0 || dataOff < 0
+        if (dirMetaOff < 0x28 || dirMetaLen < 24 || fileMetaOff < 0 || dataOff < 0
                 || base + dirMetaOff + dirMetaLen > rawRomFs.length
                 || base + fileMetaOff + fileMetaLen > rawRomFs.length) {
             return;
         }
-        walkDir(base, dirMetaOff, fileMetaOff, dataOff, 0, "");
+        walkDir(base, dirMetaOff, dirMetaLen, fileMetaOff, dataOff, 0, "", new java.util.HashSet<>());
     }
 
-    private void walkDir(int base, int dirMetaOff, int fileMetaOff, int dataOff, int dirEntryOff, String prefix) {
+    private void walkDir(int base, int dirMetaOff, int dirMetaLen, int fileMetaOff, int dataOff,
+                         int dirEntryOff, String prefix, java.util.Set<Integer> visited) {
+        if (dirEntryOff < 0 || dirEntryOff + 24 > dirMetaLen || !visited.add(dirEntryOff) || visited.size() > 4096) {
+            return;
+        }
         int pos = base + dirMetaOff + dirEntryOff;
         if (pos < 0 || pos + 24 > rawRomFs.length) return;
         ByteBuffer le = ByteBuffer.wrap(rawRomFs).order(ByteOrder.LITTLE_ENDIAN);
@@ -168,13 +205,14 @@ public final class N3dsFileSystem implements AutoCloseable {
                 romFsFiles.put(normalize(currentPath + "/" + fName),
                         Arrays.copyOfRange(rawRomFs, (int) abs, (int) (abs + fDataLen)));
             }
+            if (fSibling == f) break;
             f = fSibling;
         }
-        if (childDir != -1 && childDir >= 0) {
-            walkDir(base, dirMetaOff, fileMetaOff, dataOff, childDir, currentPath);
+        if (childDir != -1 && childDir > 0) {
+            walkDir(base, dirMetaOff, dirMetaLen, fileMetaOff, dataOff, childDir, currentPath, visited);
         }
-        if (sibling != -1 && sibling >= 0 && dirEntryOff != 0) {
-            walkDir(base, dirMetaOff, fileMetaOff, dataOff, sibling, prefix);
+        if (sibling != -1 && sibling > 0 && dirEntryOff != 0) {
+            walkDir(base, dirMetaOff, dirMetaLen, fileMetaOff, dataOff, sibling, prefix, visited);
         }
     }
 
@@ -201,17 +239,31 @@ public final class N3dsFileSystem implements AutoCloseable {
         return data.length;
     }
 
+    public boolean deleteFile(int archiveId, String path) {
+        if (archiveId == ARCHIVE_ROMFS) return false;
+        return mapFor(archiveId).remove(normalize(path)) != null;
+    }
+
     public int romFsFileCount() { return romFsFiles.size(); }
     public int saveFileCount() { return saveFiles.size(); }
     public byte[] rawRomFs() { return rawRomFs; }
 
     /** Serializes SaveData archive into a deterministic binary blob for .sav persistence. */
     public byte[] serializeSaveData() {
-        if (saveFiles.isEmpty()) return new byte[0];
-        int total = 8;
+        return serializeSaveData(0);
+    }
+
+    /**
+     * Serializes SaveData archive into a deterministic 3DSV binary blob, padded to
+     * {@code minPaddedBytes} (e.g. the cartridge's ExHeader SaveDataSize) when > 0.
+     */
+    public byte[] serializeSaveData(int minPaddedBytes) {
+        if (saveFiles.isEmpty() && minPaddedBytes <= 0) return new byte[0];
+        int content = 8;
         for (var e : saveFiles.entrySet()) {
-            total += 8 + e.getKey().getBytes(StandardCharsets.UTF_8).length + e.getValue().length;
+            content += 8 + e.getKey().getBytes(StandardCharsets.UTF_8).length + e.getValue().length;
         }
+        int total = Math.max(content, minPaddedBytes);
         ByteBuffer out = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN);
         out.put((byte) '3').put((byte) 'D').put((byte) 'S').put((byte) 'V');
         out.putInt(saveFiles.size());

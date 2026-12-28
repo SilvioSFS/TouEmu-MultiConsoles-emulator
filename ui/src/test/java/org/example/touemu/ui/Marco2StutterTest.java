@@ -56,7 +56,7 @@ class Marco2StutterTest {
         bp[0xC1] = 0x08_0040; // d=tex.a, clamp=1
         bp[0x28] = 0x040;
         String key = FlipperShaderGen.stateKey(1, bp, 1);
-        assertTrue(key.startsWith("v3_s1_t1_"));
+        assertTrue(key.startsWith("v4_s1_t1_"));
         String frag = FlipperShaderGen.generateSpecializedFragment(1,
                 new int[]{bp[0xC0]}, new int[]{bp[0xC1]}, new int[]{bp[0x28]}, new int[]{bp[0xF6]}, 1);
         assertTrue(frag.contains("uKonst"));

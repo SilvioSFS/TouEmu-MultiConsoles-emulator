@@ -141,14 +141,14 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           jar tf ui/target/jpackage-input/*-jar-with-dependencies.jar | tr -d '\r' > "$RUNNER_TEMP/touemu-classes.txt"
-          for item in nds/NdsConsole n64/N64Console n3ds/N3dsConsole gamecube/GameCubeConsole; do
+          for item in nds/NdsConsole n64/N64Console n3ds/N3dsConsole gamecube/GameCubeConsole ui/vulkan/VkContext; do
             if ! grep -Fxq "org/example/touemu/$item.class" "$RUNNER_TEMP/touemu-classes.txt"; then
               echo "::error::Módulo ausente no JAR do instalador: $item"
               exit 1
             fi
           done
-          if grep -Eiq '(^|/)BIOS/|boot9\.bin|boot11\.bin|aes_keys\.txt|IPL\.bin' "$RUNNER_TEMP/touemu-classes.txt"; then
-            echo "::error::Arquivo proprietário de BIOS ou chave encontrado no JAR do instalador."
+          if grep -Eiq '(^|/)BIOS/|boot9\.bin|boot11\.bin|aes_keys\.txt|IPL\.bin|shared_font\.bin|dsp_rom\.bin|dsp_coef\.bin|vulkansdk|VulkanSDK|\.spv$|\.vkcache$' "$RUNNER_TEMP/touemu-classes.txt"; then
+            echo "::error::Arquivo proprietário de BIOS, chave ou SDK Vulkan encontrado no JAR do instalador."
             exit 1
           fi
           packages=(ui/target/installers/*."$EXTENSION")

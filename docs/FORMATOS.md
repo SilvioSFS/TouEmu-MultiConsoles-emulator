@@ -9,6 +9,10 @@
 | NES | `.nes`, `.ines` | Assinatura iNES/NES 2.0, PRG presente e tamanho suficiente para PRG, CHR e trainer opcional |
 | DS | `.nds`, `.srl` | Mínimo de `0x160` bytes, CRC16 do cabeçalho e seções ARM9 e ARM7 não vazias dentro do arquivo |
 | N64 | `.z64`, `.n64`, `.v64`, `.u64` | Mínimo de `0x1000` bytes, tamanho múltiplo de quatro e uma das quatro assinaturas abaixo |
+| GameCube | `.iso`, `.gcm`, `.ciso`, `.gcz`, `.rvz`*, `.dol` (e `.nkit.iso`*) | Magic GameCube `0xC2339F3D` em `0x1C` (`.iso`/`.gcm`), contêiner `CISO`/`GCZ` (`0xB10BC001`, zlib), executável `.dol` (seções texto/dados válidas) ou detecção explícita de `.nkit.iso` (`"NKIT"` em `0x0200`) e `.rvz` (`"RVZ\x01"`) |
+| 3DS | `.3ds`, `.cci`, `.cia`, `.cxi`, `.3dsx` | Assinatura `NCSD` em `0x100` (`.3ds`/`.cci`), `NCCH` em `0x100` (`.cxi`), cabeçalho `CIA` válido ou magic `"3DSX"` (homebrew devkitPro/ctrulib) |
+
+*\* **Notas de formatos de disco do GameCube e 3DS:** imagens grandes (> 64 MiB) de GameCube e 3DS são lidas diretamente do disco via `AsyncDiscReader` (janelas `MappedByteBuffer` + prefetch), sem exigir carga integral na RAM. Em **`.nkit.iso`**, o TouEmu detecta a assinatura `"NKIT"`, lê pelos offsets reescritos e exibe aviso claro explicando que se trata de imagem reduzida sem o preenchimento original (recomendando `.iso`/`.gcm`/`.ciso`/`.gcz`). Para **`.rvz`**, o emulador detecta o formato e exibe mensagem clara pedindo `.iso`, `.gcm`, `.ciso` ou `.gcz` (leitura direta de blocos RVZ ainda não suportada).*
 
 O carregador compara as extensões sem distinguir maiúsculas de minúsculas. A extensão escolhe o validador e o cabeçalho confirma se a entrada é aceita. Arquivos soltos têm limite de **128 MiB**. No NES, o binjnes verifica se o cartucho pode ser executado após a leitura do cabeçalho. Um mapeador incompatível ou tamanho NES 2.0 codificado por expoente gera uma mensagem ao abrir.
 
@@ -42,14 +46,16 @@ No desktop, a biblioteca conserva o caminho do ZIP e o da entrada em `~/.emulado
 
 ## Estados e save de bateria
 
-O save de bateria guarda dados gravados pelo jogo. Um estado salvo registra a execução inteira e permite retomar aquele instante. Todos os cinco consoles (GBA, GB/GBC, NES, DS e N64) oferecem estados salvos e rebobinagem no desktop; DS e N64 também gravam saves de bateria `.sav` automaticamente.
+O save de bateria guarda dados gravados pelo jogo. Um estado salvo registra a execução inteira e permite retomar aquele instante. Todos os sete consoles (**GBA, GB/GBC, NES, DS, N64, GameCube e 3DS**) oferecem estados salvos e rebobinagem no desktop; DS, N64, GameCube e 3DS também gravam saves de bateria / cartão de memória automaticamente.
 
-### Saves de DS e N64
+### Saves de DS, N64, GameCube e 3DS
 
-| Console | Caminho no desktop | Conteúdo de um arquivo `.sav` do TouEmu |
+| Console | Caminho no desktop | Conteúdo de um arquivo de save do TouEmu |
 | --- | --- | --- |
 | DS | `~/.emulador/saves/NDS/<sha256>.sav` | EEPROM de 512 B, 8, 32 ou 64 KiB. Flash de 256, 512 KiB ou 1 MiB |
 | N64 | `~/.emulador/saves/N64/<sha256>.sav` | EEPROM de 512 B ou 2 KiB, SRAM de 32 KiB ou FlashRAM de 128 KiB. Em seguida, quatro blocos de 32 KiB dos Controller Paks na ordem das portas |
+| **GameCube** | `~/.emulador/saves/GAMECUBE/<sha256>.sav` (Slot A) e `<sha256>.slotb.raw` (Slot B) | Cartão de memória virtual oficial de 512 KiB (59 blocos livres) formatado automaticamente conforme **YAGCD §12.1–§12.3** (serial de 12 bytes, somas de verificação, Diretório/BAT com backup e `OSSramEx.flashID`); cartões legados em branco são reformatados automaticamente |
+| **3DS** | `~/.emulador/saves/N3DS/<sha256>.sav` | `SaveData` dimensionado automaticamente pelos metadados do cartucho (`SaveDataSize` no ExHeader `0x1C0`, mídia `CARD1`/`CARD2`/`SD_VIRTUAL` — ex.: `1.024 KiB` em *Pokémon X*), criado automaticamente no tamanho correto quando ausente |
 
 Na janela principal, DS e N64 carregam o arquivo ao abrir a ROM e gravam alterações a cada 30 segundos de execução, ao trocar de jogo e ao fechar. **Preferências → Memória de novos cartuchos do DS** permite indicar o tamanho antes de abrir a ROM. O modo automático estima 512 B para ROMs menores que 1 MiB e 64 KiB para as demais. O tamanho de um arquivo existente válido tem prioridade. Um save antigo de 512 B pode ser pequeno demais para o jogo. Faça uma cópia de segurança antes de movê-lo para testar outra capacidade.
 
@@ -59,15 +65,15 @@ O [leitor de saves](../core/src/main/java/org/example/touemu/core/ExperimentalCo
 
 No N64, escolha **Preferências → Memória de novos cartuchos do N64** antes de abrir um jogo sem save. A seleção vale para novos arquivos até ser alterada. O padrão é SRAM e preserva o formato anterior de 160 KiB. Os demais totais são 131.584 bytes para EEPROM 4 Kbit, 133.120 para EEPROM 16 Kbit e 262.144 para FlashRAM. Um save válido define o tipo pelo tamanho em bytes e prevalece sobre o menu. Para testar outra capacidade, feche o jogo e guarde uma cópia do arquivo anterior fora da pasta de saves.
 
-### Estados salvos no desktop (GBA, GB/GBC, NES, DS e N64)
+### Estados salvos no desktop (GBA, GB/GBC, NES, DS, N64, GameCube e 3DS)
 
-**Emulação → Estados salvos…** usa `~/.emulador/games/<sha256-da-rom>/` e guarda os cinco slots em `slot1.state` a `slot5.state`. `auto.state` é o slot dedicado ao estado automático. Os arquivos incluem uma miniatura de 120 × 80, data, versão do TouEmu, plataforma e o estado do núcleo (em DS e N64, serializado com páginas esparsas de 4 KiB e CRC32). O TouEmu confere esses dados e a integridade do estado antes de restaurá-lo. Já **F5/F7** salva ou carrega o estado rápido em memória. Estados ficam indisponíveis durante o cabo link e o netplay.
+**Emulação → Estados salvos…** usa `~/.emulador/games/<sha256-da-rom>/` e guarda os cinco slots em `slot1.state` a `slot5.state`. `auto.state` é o slot dedicado ao estado automático. Os arquivos incluem uma miniatura de 120 × 80, data, versão do TouEmu, plataforma e o estado do núcleo (em DS, N64, GameCube `TGCS` e 3DS `T3DS`, serializado com páginas esparsas de 4 KiB e CRC32). O TouEmu confere esses dados e a integridade do estado antes de restaurá-lo. Já **F5/F7** salva ou carrega o estado rápido em memória. Estados ficam indisponíveis durante o cabo link e o netplay.
 
 **Preferências → Estado automático** grava a cada 30 segundos durante a partida, na troca de jogo e ao fechar a janela. Ao abrir a mesma ROM, o TouEmu tenta restaurar o slot automático. Em GBA, GB/GBC e NES, a gravação independente do save de bateria `.sav` segue pendente. [Caminhos previstos para saves de bateria](../core/src/main/java/org/example/touemu/core/SaveStorage.java)
 
 ## Códigos de trapaça
 
-No desktop, abra **Sessão → Trapaças…** nas prévias de DS e N64 ou **Emulação → Códigos de trapaça…** na janela principal, inclusive no DS e no N64. Digite um código por linha e use `#` no início de uma linha para desativar o código ou inserir uma anotação. A lista fica em `~/.emulador/games/<sha256>/cheats.txt`.
+No desktop, abra **Sessão → Trapaças…** nas prévias experimentais ou **Emulação → Códigos de trapaça…** na janela principal, para todos os sete consoles. Digite um código por linha e use `#` no início de uma linha para desativar o código ou inserir uma anotação. A lista fica em `~/.emulador/games/<sha256>/cheats.txt`.
 
 | Console | Formato | Sintaxe |
 | --- | --- | --- |
@@ -76,6 +82,8 @@ No desktop, abra **Sessão → Trapaças…** nas prévias de DS e N64 ou **Emul
 | GB/GBC | GameShark ou CodeBreaker | `XXXXXXXX` ou `XXXXXX-XX`, respectivamente |
 | DS | Action Replay parcial | `XXXXXXXX XXXXXXXX` com primeiro dígito `0`, `1` ou `2` para 32, 16 ou 8 bits, respectivamente |
 | N64 | GameShark parcial | `XXXXXXXX XXXX` com prefixo `80` ou `A0` para 8 bits e `81` ou `A1` para 16 bits |
+| **GameCube** | Gecko / Action Replay parcial | `XXXXXXXX XXXXXXXX` com prefixo `00` (8 bits), `02` (16 bits) ou `04` (32 bits) em MEM1 (`0x80000000..0x817FFFFF`) |
+| **3DS** | Gateway / Action Replay parcial | `XXXXXXXX XXXXXXXX` com prefixo `0` (32 bits), `1` (16 bits) ou `2` (8 bits) em endereços mapeados |
 
 O [interpretador de códigos](../ui/src/main/java/org/example/touemu/ui/ExperimentalCheats.java) aplica escritas incondicionais ao cartucho principal antes de cada quadro do DS e do N64 na janela principal. Na prévia, faz isso antes de cada lote de instruções. O endereço deve estar alinhado à largura da escrita e caber na RAM principal do DS (`0x02000000` a `0x023FFFFF`) ou nos 4 MiB de RDRAM do N64. Comandos condicionais e sequências avançadas ficam de fora.
 

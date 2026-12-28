@@ -5,6 +5,7 @@ import org.example.touemu.core.AppInfo;
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.Console;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.DeveloperDiagnostics;
 import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.GraphicsQuality;
 import org.example.touemu.core.LinkedConsole;
@@ -110,6 +111,7 @@ final class EmulatorWindow extends JFrame {
     private final JCheckBoxMenuItem gcDeveloper = new JCheckBoxMenuItem("Modo desenvolvedor do GameCube");
     private final JCheckBoxMenuItem n3dsDeveloper = new JCheckBoxMenuItem("Modo desenvolvedor do 3DS");
     private byte[] previousBattery;
+    private boolean batterySaveErrorShown;
     private final JPanel viewport = new GameViewport();
     private final JPanel footer = new JPanel(new BorderLayout(0, 4));
     private final JLabel status = new JLabel();
@@ -127,6 +129,9 @@ final class EmulatorWindow extends JFrame {
     private final JMenuItem saveState = new JMenuItem("Salvar estado rápido");
     private final JMenuItem loadState = new JMenuItem("Carregar estado rápido");
     private final JMenuItem markProblemScene = new JMenuItem("Marcar cena problemática…");
+    private final JCheckBoxMenuItem devDiagnostics = new JCheckBoxMenuItem("Modo desenvolvedor (diagnóstico GC/3DS)");
+    private final JMenuItem openDevDiagnostics = new JMenuItem("Ferramentas de desenvolvedor (GC/3DS)…");
+    private DeveloperDiagnosticsDialog devDiagnosticsDialog;
     private final JCheckBoxMenuItem showPerfPanel = new JCheckBoxMenuItem("Painel de desempenho (gráfico por etapa)");
     private final PerformancePanel perfPanel = new PerformancePanel();
     private final ProblematicSceneStore sceneStore = new ProblematicSceneStore();
@@ -261,6 +266,11 @@ final class EmulatorWindow extends JFrame {
                 }
                 housekeeping.stop();
                 perfPanelTimer.stop();
+                if (devDiagnosticsDialog != null) {
+                    devDiagnosticsDialog.hideAndReset();
+                    devDiagnosticsDialog.dispose();
+                    devDiagnosticsDialog = null;
+                }
                 if (themeTransition != null) {
                     themeTransition.stop();
                     themeTransition = null;
@@ -780,6 +790,18 @@ final class EmulatorWindow extends JFrame {
         perf.add(markProblemScene);
 
         perf.addSeparator();
+        devDiagnostics.setSelected(settings.flag("developer.diagnostics", false));
+        devDiagnostics.setToolTipText("Desligado por padrão. Ativa log de SVCs/serviços (3DS), comandos GX/registradores não implementados (GC), texturas e depurador de chamadas.");
+        devDiagnostics.addActionListener(event -> toggleDeveloperDiagnostics(devDiagnostics.isSelected()));
+        perf.add(devDiagnostics);
+
+        openDevDiagnostics.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_D,
+                InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
+        openDevDiagnostics.setToolTipText("Abre o painel de diagnóstico: onde o jogo parou, não suportados, visualizador de texturas, depurador de chamadas e despejo de quadro.");
+        openDevDiagnostics.addActionListener(event -> openDeveloperDiagnosticsDialog());
+        perf.add(openDevDiagnostics);
+
+        perf.addSeparator();
         JMenu gpuMenu = new JMenu("Renderizador 3D (N64, DS, GC, 3DS)");
         ButtonGroup gpuGroup = new ButtonGroup();
         GpuRendererConfig.Backend savedBackend = settings.option("performance.gpuBackend", GpuRendererConfig.Backend.AUTO);
@@ -788,7 +810,7 @@ final class EmulatorWindow extends JFrame {
         }
         for (GpuRendererConfig.Backend b : GpuRendererConfig.Backend.values()) {
             JRadioButtonMenuItem item = new JRadioButtonMenuItem(b.label(), b == savedBackend);
-            item.setToolTipText("Aplica na próxima abertura de jogo (OpenGL 3.3+ acelera GPU; Software prioriza precisão).");
+            item.setToolTipText("Aplica na próxima abertura de jogo (Vulkan nativo para GC/3DS com fallback automático para OpenGL 3.3+; Software prioriza precisão).");
             item.addActionListener(event -> {
                 settings.set("performance.gpuBackend", b.name());
                 GpuRendererConfig.setPreferredBackend(b);
@@ -796,8 +818,81 @@ final class EmulatorWindow extends JFrame {
             gpuGroup.add(item);
             gpuMenu.add(item);
         }
+        gpuMenu.addSeparator();
+        boolean savedDirectVk = settings.flag("performance.vulkanDirectWindow", GpuRendererConfig.isVulkanDirectWindow());
+        if (System.getProperty("touemu.vk.directWindow") == null) {
+            GpuRendererConfig.setVulkanDirectWindow(savedDirectVk);
+        }
+        JCheckBoxMenuItem directVk = new JCheckBoxMenuItem("Janela Vulkan direta (GLFW sem readback)", savedDirectVk);
+        directVk.setToolTipText("Abre janela de renderização Vulkan GLFW dedicada para GameCube/3DS eliminando leitura GPU→CPU a cada quadro (aplica na próxima abertura).");
+        directVk.addActionListener(event -> {
+            settings.set("performance.vulkanDirectWindow", directVk.isSelected());
+            GpuRendererConfig.setVulkanDirectWindow(directVk.isSelected());
+        });
+        gpuMenu.add(directVk);
         perf.add(gpuMenu);
         return perf;
+    }
+
+    private void toggleDeveloperDiagnostics(boolean enabled) {
+        settings.set("developer.diagnostics", enabled);
+        if (console instanceof DeveloperDiagnostics.Target target) {
+            target.setDeveloperDiagnosticsEnabled(enabled);
+        }
+        if (!enabled && devDiagnosticsDialog != null && devDiagnosticsDialog.isVisible()) {
+            devDiagnosticsDialog.hideAndReset();
+        } else if (enabled && devDiagnosticsDialog != null && devDiagnosticsDialog.isVisible()) {
+            devDiagnosticsDialog.refreshNow();
+        }
+    }
+
+    private void openDeveloperDiagnosticsDialog() {
+        if (!(console instanceof DeveloperDiagnostics.Target target)) {
+            JOptionPane.showMessageDialog(this,
+                    UiText.text("Abra um jogo de GameCube ou Nintendo 3DS para usar as ferramentas de desenvolvedor."),
+                    UiText.text("Modo Desenvolvedor"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        if (!devDiagnostics.isSelected()) {
+            devDiagnostics.setSelected(true);
+            settings.set("developer.diagnostics", true);
+        }
+        target.setDeveloperDiagnosticsEnabled(true);
+        if (devDiagnosticsDialog == null) {
+            devDiagnosticsDialog = new DeveloperDiagnosticsDialog(
+                    this,
+                    () -> console,
+                    this::stepOneFrameForDebugger,
+                    this::exportDeveloperFrameDump);
+        }
+        devDiagnosticsDialog.openAndStart();
+    }
+
+    private void stepOneFrameForDebugger() {
+        if (console == null) return;
+        if (!pause.isSelected()) {
+            pause.setSelected(true);
+            stopEmulation();
+            controls.setPaused(true);
+            updateStatus();
+        }
+        synchronized (emulation) {
+            console.runFrame();
+            display.showVideo(console.type(), console.video());
+        }
+    }
+
+    private Path exportDeveloperFrameDump() {
+        if (!(console instanceof DeveloperDiagnostics.Target target)) {
+            return null;
+        }
+        try {
+            synchronized (emulation) {
+                return FrameDumpExporter.exportDump(FrameDumpExporter.defaultRootDirectory(), console, target);
+            }
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     private void applyPerformanceSettings() {
@@ -1129,11 +1224,44 @@ final class EmulatorWindow extends JFrame {
                     return new RomLoad(n64, List.of(), null);
                 }
                 if (loaded instanceof GameCubeConsole gc && !debugGc) {
-                    gc.load().ifPresent(gc::restoreBatteryData);
+                    try {
+                        var savedA = gc.load();
+                        if (savedA.isPresent()) {
+                            gc.restoreBatteryData(savedA.get());
+                        } else {
+                            gc.store(gc.batteryData());
+                        }
+                        var savedB = gc.loadAuxiliary(".slotb.raw");
+                        if (savedB.isPresent()) {
+                            gc.memoryCardB().restore(savedB.get());
+                        } else {
+                            gc.storeAuxiliary(".slotb.raw", gc.memoryCardB().snapshot());
+                        }
+                    } catch (IOException e) {
+                        backgroundWarning("Memory Card do GameCube não carregado: " + e.getMessage());
+                    }
+                    if (!gc.disc().formatWarning().isEmpty()) {
+                        backgroundWarning(gc.disc().formatWarning());
+                    }
+                    if (gc.disc().format() == org.example.touemu.gamecube.GameCubeDisc.Format.RVZ) {
+                        return new RomLoad(gc, List.of(), gc.disc().formatWarning() + "\n\n" + gc.firmwareSummary());
+                    }
                     return new RomLoad(gc, List.of(), null);
                 }
                 if (loaded instanceof N3dsConsole n3ds && !debug3ds) {
-                    n3ds.load().ifPresent(n3ds::restoreBatteryData);
+                    try {
+                        var saved = n3ds.load();
+                        if (saved.isPresent()) {
+                            n3ds.restoreBatteryData(saved.get());
+                        } else {
+                            byte[] initial = n3ds.initialSaveData();
+                            if (initial.length > 0) {
+                                n3ds.store(initial);
+                            }
+                        }
+                    } catch (IOException e) {
+                        backgroundWarning("Save do 3DS não carregado: " + e.getMessage());
+                    }
                     return new RomLoad(n3ds, List.of(), null);
                 }
                 if (loaded instanceof ExperimentalConsole experimental) {
@@ -1187,6 +1315,7 @@ final class EmulatorWindow extends JFrame {
                             dsTouch.attach(null, dsLayout, dsSwap.isSelected());
                         }
                         previousBattery = console instanceof ExperimentalConsole cart ? cart.batteryData() : null;
+                        batterySaveErrorShown = false;
                         emulation.cartridgeCheats(console.type(), List.of());
                         rememberThemeConsole(console.type());
                         applyTheme();
@@ -1201,6 +1330,12 @@ final class EmulatorWindow extends JFrame {
                         else if (console instanceof N3dsConsole active3ds) controls.attach3ds(active3ds);
                         else if (console instanceof GameCubeConsole activeGc) controls.attachGameCube(activeGc);
                         else controls.attach(console.type(), console.input(), console.secondInput());
+                        if (console instanceof DeveloperDiagnostics.Target devTarget) {
+                            devTarget.setDeveloperDiagnosticsEnabled(devDiagnostics.isSelected());
+                        }
+                        if (devDiagnosticsDialog != null && devDiagnosticsDialog.isVisible()) {
+                            devDiagnosticsDialog.refreshNow();
+                        }
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -1283,6 +1418,7 @@ final class EmulatorWindow extends JFrame {
         saveState.setEnabled(snapshots);
         loadState.setEnabled(snapshots && quickState != null);
         markProblemScene.setEnabled(snapshots);
+        openDevDiagnostics.setEnabled(enabled && console instanceof DeveloperDiagnostics.Target);
         screenshot.setEnabled(enabled);
         savedStates.setEnabled(snapshots);
         boolean ds = enabled && console instanceof NdsConsole;
@@ -1689,14 +1825,35 @@ final class EmulatorWindow extends JFrame {
         if (console instanceof ExperimentalConsole cartridge && previousBattery != null) {
             byte[] data;
             synchronized (emulation) { data = cartridge.batteryData(); }
-            if (!java.util.Arrays.equals(previousBattery, data)) {
+            if (data.length > 0 && !java.util.Arrays.equals(previousBattery, data)) {
                 try {
                     cartridge.store(data);
                     previousBattery = data;
+                    batterySaveErrorShown = false;
                 } catch (IOException e) {
-                    String system = cartridge instanceof N64Console ? "N64" : "DS";
-                    JOptionPane.showMessageDialog(this, e.getMessage(), "Falha ao salvar o cartucho do " + system,
-                            JOptionPane.ERROR_MESSAGE);
+                    String system = switch (cartridge.type()) {
+                        case N64 -> "N64";
+                        case GAMECUBE -> "GameCube";
+                        case N3DS -> "3DS";
+                        case NDS -> "DS";
+                        default -> cartridge.type().name();
+                    };
+                    backgroundWarning("Falha ao salvar o cartucho do " + system + ": " + e.getMessage());
+                    if (!batterySaveErrorShown) {
+                        batterySaveErrorShown = true;
+                        JOptionPane.showMessageDialog(this, e.getMessage(),
+                                "Falha ao salvar o cartucho do " + system,
+                                JOptionPane.ERROR_MESSAGE);
+                    }
+                }
+            }
+            if (console instanceof GameCubeConsole gc && gc.memoryCardB().isDirty()) {
+                byte[] slotB;
+                synchronized (emulation) { slotB = gc.memoryCardB().snapshot(); }
+                try {
+                    gc.storeAuxiliary(".slotb.raw", slotB);
+                } catch (IOException e) {
+                    backgroundWarning("Falha ao salvar Memory Card Slot B do GameCube: " + e.getMessage());
                 }
             }
         }

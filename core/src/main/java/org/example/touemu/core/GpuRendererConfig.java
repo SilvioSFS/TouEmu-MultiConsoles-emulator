@@ -8,9 +8,9 @@ import java.util.Locale;
  */
 public final class GpuRendererConfig {
     public enum Backend {
-        AUTO("Automático (OpenGL/Vulkan se disponível)"),
+        AUTO("Automático (Vulkan/OpenGL se disponível)"),
+        VULKAN("Vulkan 1.1+ nativo (fallback automático OpenGL)"),
         OPENGL("OpenGL 3.3+ (GPU)"),
-        VULKAN("Vulkan 1.1+ nativo (experimental, fallback OpenGL)"),
         SOFTWARE("Software (Precisão)");
 
         private final String label;
@@ -42,6 +42,9 @@ public final class GpuRendererConfig {
     private static volatile String vulkanVersion = "";
     private static volatile String vulkanDeviceType = "";
     private static volatile long vulkanVramMiB;
+    private static volatile boolean vulkanDirectWindow = Boolean.parseBoolean(
+            System.getProperty("touemu.vk.directWindow", "false"));
+    private static volatile GraphicsBackend.SelectionReport lastSelectionReport;
 
     private GpuRendererConfig() { }
 
@@ -62,9 +65,31 @@ public final class GpuRendererConfig {
         preferredBackend = backend == null ? Backend.AUTO : backend;
     }
 
-    /** Returns true when the current configuration requests OpenGL (AUTO or OPENGL). */
+    /** Returns true when the current configuration requests a GPU backend (AUTO, VULKAN or OPENGL). */
     public static boolean wantsOpenGl() {
         return preferredBackend != Backend.SOFTWARE;
+    }
+
+    /** Returns true when the configuration allows or prefers native Vulkan (AUTO or VULKAN). */
+    public static boolean wantsVulkan() {
+        return preferredBackend == Backend.VULKAN || preferredBackend == Backend.AUTO;
+    }
+
+    /** True when native Vulkan direct GLFW swapchain presentation (zero per-frame CPU readback) is enabled. */
+    public static boolean isVulkanDirectWindow() {
+        return vulkanDirectWindow;
+    }
+
+    public static void setVulkanDirectWindow(boolean enabled) {
+        vulkanDirectWindow = enabled;
+    }
+
+    public static GraphicsBackend.SelectionReport lastSelectionReport() {
+        return lastSelectionReport;
+    }
+
+    public static void reportSelection(GraphicsBackend.SelectionReport report) {
+        lastSelectionReport = report;
     }
 
     public static boolean isOpenGlProbed() { return openGlProbed; }
@@ -110,7 +135,8 @@ public final class GpuRendererConfig {
                 return Math.max(1, Math.min(2, Integer.parseInt(prop.trim())));
             } catch (NumberFormatException ignored) { }
         }
-        return openGlAvailable && isDedicatedDesktopGpu(glRenderer) ? 2 : 1;
+        return (openGlAvailable && isDedicatedDesktopGpu(glRenderer))
+                || (vulkanAvailable && isDedicatedDesktopGpu(vulkanDevice)) ? 2 : 1;
     }
 
     public static boolean isVulkanProbed() { return vulkanProbed; }
@@ -131,14 +157,20 @@ public final class GpuRendererConfig {
     }
 
     public static String activeGpuName() {
-        if (glRenderer != null && !glRenderer.isBlank()) return glRenderer;
         if (vulkanDevice != null && !vulkanDevice.isBlank()) return vulkanDevice;
+        if (glRenderer != null && !glRenderer.isBlank()) return glRenderer;
         return "";
     }
 
     public static String summary() {
-        if (!openGlProbed) return preferredBackend.label();
-        if (!openGlAvailable) return "Software (OpenGL 3.3+ indisponível)";
+        GraphicsBackend.SelectionReport report = lastSelectionReport;
+        if (report != null && report.activeApi() == GraphicsBackend.Api.VULKAN && vulkanAvailable) {
+            return "Vulkan " + vulkanVersion + " (" + vulkanDevice + ")"
+                    + (openGlAvailable ? " · OpenGL " + glVersion + " pronto" : "");
+        }
+        if (!openGlProbed && !vulkanProbed) return preferredBackend.label();
+        if (vulkanAvailable && !openGlAvailable) return "Vulkan " + vulkanVersion + " (" + vulkanDevice + ")";
+        if (!openGlAvailable) return "Software (GPU indisponível)";
         return "OpenGL " + glVersion + " (" + glRenderer + ")"
                 + (vulkanAvailable ? " · Vulkan " + vulkanVersion + " pronto" : "");
     }

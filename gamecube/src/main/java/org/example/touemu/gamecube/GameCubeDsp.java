@@ -29,6 +29,7 @@ public final class GameCubeDsp {
     private boolean iromParamPending;
     private boolean iromBootPending;
     private boolean axListAddrPending;
+    private boolean pendingUcodeDspInt;
     private GameCubeAudio audio;
 
     public void attachAudio(GameCubeAudio audio) {
@@ -38,6 +39,17 @@ public final class GameCubeDsp {
     public void signalAiDmaInterrupt(GameCubeMemory mem) {
         csr |= 0x0008; // AIDINT
         updatePiIrq(mem);
+    }
+
+    /** Delivers deferred HLE ucode DSPINT (e.g. JAudio subframe completion) once per scheduler slice. */
+    public void tickSlice(GameCubeMemory mem) {
+        if (pendingUcodeDspInt) {
+            pendingUcodeDspInt = false;
+            if ((csr & 4) == 0 && (csr & 0x0100) != 0) {
+                csr |= 0x0080; // DSPINT
+                updatePiIrq(mem);
+            }
+        }
     }
 
     public boolean isInterruptActive() {
@@ -65,6 +77,7 @@ public final class GameCubeDsp {
         iromParamPending = false;
         iromBootPending = false;
         axListAddrPending = false;
+        pendingUcodeDspInt = false;
     }
 
     public int arDmaTransfers() { return arDmaTransfers; }
@@ -162,9 +175,19 @@ public final class GameCubeDsp {
                     csr |= 0x0080;
                     updatePiIrq(mem);
                 } else if ((csr & 4) == 0) {
-                    // Running HLE ucode mail reply (post ready mail without unsolicited DSPINT storm)
-                    dspMailboxHi = 0xDCD1;
-                    dspMailboxLo = 0x0000;
+                    // Running HLE ucode mail reply (JAudio / Zelda ucode):
+                    // Post ready/sync mail and defer DSPINT to the next scheduler slice once AI DMA is active
+                    // so high-priority JAudio threads never enter a synchronous IRQ storm.
+                    if ((mail & 0xFFFF_0000) == 0xF355_0000) {
+                        dspMailboxHi = 0xF355;
+                        dspMailboxLo = mail & 0xFFFF;
+                    } else {
+                        dspMailboxHi = 0xDCD1;
+                        dspMailboxLo = 0x0000;
+                    }
+                    if ((csr & 0x0100) != 0 && audio != null && audio.dmaCompletedTransfers() > 0) {
+                        pendingUcodeDspInt = true;
+                    }
                 }
             }
             case 0x0A -> {

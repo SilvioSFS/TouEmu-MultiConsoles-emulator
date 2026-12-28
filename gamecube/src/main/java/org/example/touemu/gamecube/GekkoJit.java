@@ -32,7 +32,7 @@ final class GekkoJit {
     static final int CACHE_MASK = CACHE_SIZE - 1;
     static final int MAX_BLOCK_INSNS = 32;
     static final int COMPILE_THRESHOLD = 256;
-    private static final int MAX_COMPILED_CLASSES = 128;
+    private static final int MAX_COMPILED_CLASSES = 512;
     private static final int MIN_JIT_BLOCK_INSNS = 3;
 
     private static final String CPU_CLASS = "org/example/touemu/gamecube/GekkoCpu";

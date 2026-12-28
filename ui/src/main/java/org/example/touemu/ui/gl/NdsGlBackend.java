@@ -1,5 +1,6 @@
 package org.example.touemu.ui.gl;
 
+import org.example.touemu.core.GraphicsBackend;
 import org.example.touemu.nds.DsGlBackend;
 import org.example.touemu.nds.DsShaderGen;
 import org.lwjgl.opengl.GL11;
@@ -14,7 +15,7 @@ import org.lwjgl.opengl.GL30;
  * Supports 1x/2x internal resolution, 4x MSAA, texture filtering, all 7 DS texture formats
  * via {@link GlTextureCache}, alpha test/blending, depth test/equal, and depth fog.
  */
-public final class NdsGlBackend implements DsGlBackend {
+public final class NdsGlBackend implements DsGlBackend, GraphicsBackend {
     private static final int WIDTH = 256;
     private static final int HEIGHT = 192;
     private static final int FLOATS_PER_VERTEX = 10; // x, y, z, invW, r, g, b, a, s/w, t/w
@@ -366,6 +367,18 @@ public final class NdsGlBackend implements DsGlBackend {
     }
 
     GlContext glContext() { return ctx; }
+
+    @Override
+    public Api api() { return Api.OPENGL; }
+
+    @Override
+    public String deviceName() { return ctx.renderer(); }
+
+    @Override
+    public String apiVersion() { return ctx.version(); }
+
+    @Override
+    public TimingSource timingSource() { return ctx; }
 
     @Override
     public String backendInfo() {

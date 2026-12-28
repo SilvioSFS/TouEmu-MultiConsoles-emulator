@@ -3,4 +3,5 @@
 --linux-app-release 1
 --linux-app-category games
 --linux-menu-group Game
+--linux-package-deps "libvulkan1, mesa-vulkan-drivers | vulkan-icd"
 --linux-shortcut

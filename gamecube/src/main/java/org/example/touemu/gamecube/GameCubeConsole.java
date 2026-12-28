@@ -2,6 +2,7 @@ package org.example.touemu.gamecube;
 
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.DeveloperDiagnostics;
 import org.example.touemu.core.EventScheduler;
 import org.example.touemu.core.ExperimentalAudio;
 import org.example.touemu.core.ExperimentalConsole;
@@ -18,7 +19,7 @@ import java.util.Arrays;
  * MEM1 24 MiB + ARAM 16 MiB, DSP mailboxes/DMA, DVD DI/DOL loader and EXI Slot A Memory Card).
  * Flipper 3D GPU (TEV/EFB) and DSP/AI audio follow in Milestones 3-4.
  */
-public final class GameCubeConsole extends ExperimentalConsole {
+public final class GameCubeConsole extends ExperimentalConsole implements DeveloperDiagnostics.Target {
     public static final int WIDTH = 640;
     public static final int HEIGHT = 480;
     private static final int STATE_MAGIC = 0x5447_4353; // "TGCS"
@@ -39,11 +40,13 @@ public final class GameCubeConsole extends ExperimentalConsole {
     private final GameCubeDsp dsp = new GameCubeDsp();
     private final GameCubeThpHle thpVideo = new GameCubeThpHle();
     private final GameCubeDvd dvd;
-    private final GameCubeMemoryCard memoryCard = new GameCubeMemoryCard();
+    private final GameCubeMemoryCard memoryCard = new GameCubeMemoryCard(0);
+    private final GameCubeMemoryCard memoryCardB = new GameCubeMemoryCard(1);
     private final GameCubeMemory memory;
     private final FlipperGpu gpu;
     private final GekkoCpu cpu;
     private final GameCubeAudio audio;
+    private final DeveloperDiagnostics.Collector diagnostics = new DeveloperDiagnostics.Collector();
     private final int[] framebuffer = new int[WIDTH * HEIGHT];
     private GameCubeDvd.DolLoadResult loadResult = new GameCubeDvd.DolLoadResult(false, 0, 0, "");
     private int frameCounter;
@@ -56,8 +59,9 @@ public final class GameCubeConsole extends ExperimentalConsole {
         this.firmware = GameCubeFirmware.inspect(firmwareDirectory);
         this.disc = GameCubeDisc.parse(rom);
         this.dvd = new GameCubeDvd(rom, disc);
-        this.memory = new GameCubeMemory(dsp, dvd, memoryCard);
+        this.memory = new GameCubeMemory(dsp, dvd, memoryCard, memoryCardB);
         this.gpu = new FlipperGpu(memory);
+        this.gpu.attachDiagnostics(diagnostics);
         this.memory.attachGpu(gpu);
         this.audio = new GameCubeAudio(memory, dsp);
         this.dsp.attachAudio(audio);
@@ -77,6 +81,7 @@ public final class GameCubeConsole extends ExperimentalConsole {
     public GameCubeThpHle thpVideo() { return thpVideo; }
     public GameCubeDvd dvd() { return dvd; }
     public GameCubeMemoryCard memoryCard() { return memoryCard; }
+    public GameCubeMemoryCard memoryCardB() { return memoryCardB; }
     public GameCubeDvd.DolLoadResult loadResult() { return loadResult; }
     public GameCubeController port(int portOneBased) { return memory.controller(portOneBased); }
 
@@ -187,6 +192,8 @@ public final class GameCubeConsole extends ExperimentalConsole {
     private void onScheduledEvent(int eventId, long ts) {
         if (eventId == EVENT_VI_AUDIO_SLICE) {
             dvd.tickSlice(memory);
+            dsp.tickSlice(memory);
+            memory.tickExiSlice();
             memory.advanceViLine((currentSliceIndex * currentTotalHalfLines) / FRAME_SLICES, currentTotalHalfLines);
             if (currentSliceIndex + 1 < FRAME_SLICES) {
                 scheduler.schedule(EVENT_VI_AUDIO_SLICE, ts + currentSliceCycles);
@@ -197,6 +204,7 @@ public final class GameCubeConsole extends ExperimentalConsole {
     @Override
     public void runFrame() {
         frameCounter++;
+        diagnostics.beginFrame(frameCounter);
         memory.pollControllers();
         int totalHalfLines = disc.region() == GameCubeFirmware.Region.EUR ? 625 : 525;
         if (!cpu.isHalted()) {
@@ -262,24 +270,68 @@ public final class GameCubeConsole extends ExperimentalConsole {
         System.arraycopy(framebuffer, 0, destination, 0, Math.min(framebuffer.length, destination.length));
     }
 
+    @Override public boolean isDeveloperDiagnosticsEnabled() { return diagnostics.isEnabled(); }
+    @Override public void setDeveloperDiagnosticsEnabled(boolean enabled) { diagnostics.setEnabled(enabled); }
+    @Override public java.util.List<DeveloperDiagnostics.LogEntry> recentDiagnosticLog() { return diagnostics.recentLog(); }
+    @Override public java.util.List<DeveloperDiagnostics.UnsupportedStat> unsupportedCounters() { return diagnostics.unsupportedStats(); }
+    @Override public java.util.List<DeveloperDiagnostics.TextureInfo> capturedTextures() { return diagnostics.capturedTextures(); }
+    @Override public java.util.List<DeveloperDiagnostics.DrawCallInfo> frameDrawCalls() { return diagnostics.frameDrawCalls(); }
+    @Override public int drawCallDebugLimit() { return diagnostics.drawCallLimit(); }
+    @Override public void setDrawCallDebugLimit(int limit) { diagnostics.setDrawCallLimit(limit); }
+    @Override public void clearDiagnosticCounters() { diagnostics.clear(); }
+
+    @Override
+    public DeveloperDiagnostics.BootStatus diagnosticBootStatus() {
+        String stage;
+        if (!loadResult.loaded()) {
+            stage = "Falha/aguardando carga do DOL (" + loadResult.note() + ")";
+        } else if (cpu.isHalted()) {
+            stage = "CPU parada (halted / OSPanic)";
+        } else if (memory.xfbPhysicalAddress() != 0 && gpu.efbCopies() > 0) {
+            stage = "Vídeo ativo em tela (GX + EFB→XFB + VI)";
+        } else if (gpu.drawCallCount() > 0) {
+            stage = "GX FIFO desenhando (aguardando EFB→XFB)";
+        } else if (dvd.dmaReadCount() > 0) {
+            stage = "Carregando arquivos do disco via DVD DMA";
+        } else {
+            stage = "Boot inicial PowerPC Gekko";
+        }
+        String cpuState = cpu.isHalted() ? "Parada (halted)" : "Executando";
+        String extra = String.format(
+                "Formato=%s | DVD DMAs=%d | ARAM DMAs=%d | Draws=%d | Tris=%d | EFB→XFB=%d | XFB=0x%08X | DSP ROM=%s",
+                disc.format(), dvd.dmaReadCount(), dsp.arDmaTransfers(), gpu.drawCallCount(),
+                gpu.trianglesDrawn(), gpu.efbCopies(), memory.xfbPhysicalAddress(),
+                firmware.hasDspRoms() ? "presente" : "HLE");
+        return new DeveloperDiagnostics.BootStatus(
+                "Nintendo GameCube", stage, cpuState,
+                String.format("0x%08X", cpu.pc()),
+                String.format("0x%08X", cpu.lr()),
+                diagnostics.lastCall(),
+                cpu.executedInstructions(),
+                1,
+                extra);
+    }
+
     @Override
     public String firmwareSummary() {
         GameCubeFirmware.Entry matched = firmware.entry(disc.region());
-        return "Nintendo GameCube (Experimental — Marco 3: Gekko PowerPC/FPU, Memória, DVD, MemCard e GPU Flipper)\n"
+        String warnLine = disc.formatWarning().isEmpty() ? "" : (disc.formatWarning() + "\n");
+        return "Nintendo GameCube (Experimental — Marco 3: Gekko PowerPC/FPU, Memória, DVD, MemCard A/B e GPU Flipper)\n"
                 + "Formato: " + disc.format()
                 + " | Game ID: " + disc.gameId()
                 + " | Região: " + disc.region()
                 + " | Título: " + disc.title() + "\n"
+                + warnLine
                 + "Offsets: DOL=0x" + Long.toHexString(disc.dolOffset())
                 + " | FST=0x" + Long.toHexString(disc.fstOffset()) + " (" + disc.fstSize() + " B)\n"
                 + "Carregamento: " + loadResult.note() + "\n"
                 + "Execução: Gekko=" + cpu.executedInstructions() + " instr (PC=0x"
                 + Integer.toHexString(cpu.pc()) + ") | DVD DMAs=" + dvd.dmaReadCount()
-                + " | ARAM DMAs=" + dsp.arDmaTransfers() + " | MemCard 512 KiB (Slot A)\n"
+                + " | ARAM DMAs=" + dsp.arDmaTransfers() + " | MemCard 512 KiB (Slots A e B)\n"
                 + "Flipper: draws=" + gpu.drawCallCount() + " | tris=" + gpu.trianglesDrawn()
                 + " | EFB→XFB=" + gpu.efbCopies() + "\n"
                 + "Áudio DSP/AI: " + audio.aiSampleRate() + " Hz | AI DMAs=" + audio.dmaCompletedTransfers() + "\n"
-                + "Controles: 4 portas Joybus (P1 conectado) | MemCard 512 KiB (Slot A)\n"
+                + "Controles: 4 portas Joybus (P1 conectado) | MemCard 512 KiB (Slots A e B)\n"
                 + "IPL da região (" + disc.region() + "): " + matched.detail() + "\n"
                 + firmware.summary();
     }

@@ -2,6 +2,7 @@ package org.example.touemu.n3ds;
 
 import org.example.touemu.core.BootRom;
 import org.example.touemu.core.ConsoleType;
+import org.example.touemu.core.DeveloperDiagnostics;
 import org.example.touemu.core.ExperimentalAudio;
 import org.example.touemu.core.ExperimentalConsole;
 import org.example.touemu.core.Input;
@@ -17,7 +18,7 @@ import java.util.Arrays;
  * virtual/physical memory, HLE Kernel/SVCs/Services and RomFS/SDMC/SaveData filesystem).
  * PICA200 3D GPU and DSP audio follow in Milestones 3-4.
  */
-public final class N3dsConsole extends ExperimentalConsole {
+public final class N3dsConsole extends ExperimentalConsole implements DeveloperDiagnostics.Target {
     public static final int WIDTH = 400;
     public static final int HEIGHT = 480;
     private static final int STATE_MAGIC = 0x5433_4453; // "T3DS"
@@ -33,6 +34,7 @@ public final class N3dsConsole extends ExperimentalConsole {
     private final N3dsInput n3dsInput = new N3dsInput();
     private final N3dsMvdVideoHle mvdVideo = new N3dsMvdVideoHle();
     private final N3dsKernelHle kernel = new N3dsKernelHle(memory, fileSystem);
+    private final DeveloperDiagnostics.Collector diagnostics = new DeveloperDiagnostics.Collector();
     private final Arm11Cpu[] arm11Cores = {
             new Arm11Cpu(0, memory, kernel),
             new Arm11Cpu(1, memory, kernel)
@@ -54,6 +56,8 @@ public final class N3dsConsole extends ExperimentalConsole {
         this.kernel.attachDspAudio(audio);
         this.kernel.attachInput(n3dsInput);
         this.kernel.attachMvdVideo(mvdVideo);
+        this.kernel.attachDiagnostics(diagnostics);
+        this.gpu.attachDiagnostics(diagnostics);
         reset();
     }
 
@@ -98,8 +102,41 @@ public final class N3dsConsole extends ExperimentalConsole {
     @Override public BootRom bootRom() { return BootRom.notRequired(); }
     @Override public double frameRate() { return 60.0; }
     @Override public ExperimentalAudio audio() { return audio; }
-    @Override protected int batterySize() { return 0; }
-    @Override public byte[] batteryData() { return fileSystem.serializeSaveData(); }
+
+    @Override
+    protected int batterySize() {
+        long declared = cartridge.saveDataSize();
+        if (declared > 0) {
+            return (int) Math.min(16L * 1024 * 1024, declared);
+        }
+        return 128 * 1024;
+    }
+
+    @Override
+    protected int maxLoadBatteryBytes() {
+        return Math.min(32 * 1024 * 1024, Math.max(batterySize(), 512 * 1024) + 512 * 1024);
+    }
+
+    @Override
+    protected boolean validBatterySize(int size) {
+        return size >= 0 && size <= maxLoadBatteryBytes();
+    }
+
+    /** Creates an initial save container sized to the cartridge's declared ExHeader SaveDataSize. */
+    public byte[] initialSaveData() {
+        int declared = cartridge.saveDataSize() > 0 ? batterySize() : 0;
+        return fileSystem.serializeSaveData(declared);
+    }
+
+    @Override
+    public byte[] batteryData() {
+        if (fileSystem.saveFileCount() == 0) {
+            return new byte[0];
+        }
+        int padTo = cartridge.saveDataSize() > 0 ? batterySize() : 0;
+        return fileSystem.serializeSaveData(padTo);
+    }
+
     @Override public void restoreBatteryData(byte[] data) { fileSystem.restoreSaveData(data); }
     @Override public boolean supportsSnapshots() { return true; }
 
@@ -153,6 +190,7 @@ public final class N3dsConsole extends ExperimentalConsole {
         n3dsInput.reset();
         mvdVideo.reset();
         kernel.reset();
+        kernel.configureSaveFormatSize(cartridge.saveDataSize());
         kernel.loadSharedFont(firmware.sharedFontBytes());
         float slider = gpu.stereoMode() == Pica200Gpu.Stereo3DMode.OFF ? 0.0f : 1.0f;
         memory.write32(N3dsMemory.SHARED_PAGE + 0x80, Float.floatToRawIntBits(slider));
@@ -206,6 +244,7 @@ public final class N3dsConsole extends ExperimentalConsole {
     @Override
     public void runFrame() {
         frameCounter++;
+        diagnostics.beginFrame(frameCounter);
         // Cooperative round-robin slices across main ARM11 core and any spawned worker threads
         int rounds = kernel.workerThreadCount() > 0 ? 6 : 1;
         int mainSlice = INSTRUCTIONS_PER_FRAME / rounds;
@@ -254,6 +293,58 @@ public final class N3dsConsole extends ExperimentalConsole {
         System.arraycopy(framebuffer, 0, destination, 0, Math.min(framebuffer.length, destination.length));
     }
 
+    @Override public boolean isDeveloperDiagnosticsEnabled() { return diagnostics.isEnabled(); }
+    @Override public void setDeveloperDiagnosticsEnabled(boolean enabled) { diagnostics.setEnabled(enabled); }
+    @Override public java.util.List<DeveloperDiagnostics.LogEntry> recentDiagnosticLog() { return diagnostics.recentLog(); }
+    @Override public java.util.List<DeveloperDiagnostics.UnsupportedStat> unsupportedCounters() { return diagnostics.unsupportedStats(); }
+    @Override public java.util.List<DeveloperDiagnostics.TextureInfo> capturedTextures() { return diagnostics.capturedTextures(); }
+    @Override public java.util.List<DeveloperDiagnostics.DrawCallInfo> frameDrawCalls() { return diagnostics.frameDrawCalls(); }
+    @Override public int drawCallDebugLimit() { return diagnostics.drawCallLimit(); }
+    @Override public void setDrawCallDebugLimit(int limit) { diagnostics.setDrawCallLimit(limit); }
+    @Override public void clearDiagnosticCounters() { diagnostics.clear(); }
+
+    @Override
+    public DeveloperDiagnostics.BootStatus diagnosticBootStatus() {
+        Arm11Cpu c0 = arm11Cores[0];
+        String stage;
+        if (!loadResult.loaded()) {
+            stage = "Falha/aguardando carga do cartucho (" + loadResult.note() + ")";
+        } else if (kernel.hasGspFramebuffer() && gpu.displayTransferCount() > 0) {
+            stage = "Vídeo ativo nas telas (GSP + DisplayTransfer)";
+        } else if (gpu.drawCallCount() > 0) {
+            stage = "PICA200 desenhando (aguardando DisplayTransfer/Swap)";
+        } else if (kernel.ipcCount() > 0) {
+            stage = "Serviços HLE/FS inicializando (sem vídeo ainda)";
+        } else {
+            stage = "Boot inicial ARM11";
+        }
+        String cpuState;
+        if (c0.isHalted()) cpuState = "Parada (halted)";
+        else if (c0.isSleeping()) cpuState = "Esperando (sleep / WaitSync)";
+        else cpuState = "Executando";
+
+        int runningWorkers = 0, sleepingWorkers = 0, haltedWorkers = 0;
+        for (int i = 0; i < kernel.workerThreadCount(); i++) {
+            Arm11Cpu w = kernel.workerThread(i);
+            if (w.isHalted()) haltedWorkers++;
+            else if (w.isSleeping()) sleepingWorkers++;
+            else runningWorkers++;
+        }
+        String extra = String.format(
+                "SVCs=%d | IPCs=%d | Draws=%d | Tris=%d | Xfers=%d | SaveFiles=%d | Workers=%d (at=%d, esp=%d, fim=%d) | Font=%s",
+                kernel.svcCount(), kernel.ipcCount(), gpu.drawCallCount(), gpu.trianglesDrawn(),
+                gpu.displayTransferCount(), fileSystem.saveFileCount(), kernel.workerThreadCount(),
+                runningWorkers, sleepingWorkers, haltedWorkers, firmware.sharedFontItem().status());
+        return new DeveloperDiagnostics.BootStatus(
+                "Nintendo 3DS", stage, cpuState,
+                String.format("0x%08X", c0.pc()),
+                String.format("0x%08X", c0.reg(14)),
+                diagnostics.lastCall(),
+                c0.executedInstructions(),
+                1 + runningWorkers,
+                extra);
+    }
+
     @Override
     public String firmwareSummary() {
         return "Nintendo 3DS (Experimental — Marco 3: CPUs ARM11/ARM9, HLE, FS e GPU PICA200)\n"
@@ -271,7 +362,8 @@ public final class N3dsConsole extends ExperimentalConsole {
                 + "DSP Áudio: vozes=" + audio.activeVoiceCount() + "/24 | comp=" + (audio.isComponentLoaded() ? "sim" : "não") + "\n"
                 + "Entrada: Circle Pad (" + n3dsInput.circleX() + "," + n3dsInput.circleY()
                 + ") | C-stick (" + n3dsInput.cStickX() + "," + n3dsInput.cStickY() + ") | SaveData="
-                + fileSystem.saveFileCount() + " arq.\n"
+                + fileSystem.saveFileCount() + " arq. (" + cartridge.saveMediaType().label()
+                + ", " + (batterySize() / 1024) + " KiB)\n"
                 + firmware.summary();
     }
 

@@ -538,6 +538,60 @@ pelos perfis JFR dos jogos reais:
   `RdpTextures` (~16%) — que poderão ser acelerados futuramente com HLE opcional de microcódigos ou
   rasterizador RDP multithread/OpenGL se cenas ainda mais pesadas precisarem de folga adicional.
 
+## 0.13. Ciclo GC/3DS + Vulkan — Marco 4: Comparativo OpenGL 3.3+ (`radeonsi`) vs. Vulkan 1.4 (`RADV`) na RX 580
+
+Medido em **27 de dezembro de 2026** no hardware de referência (**Intel Core i3-8100 4C/4T**, **AMD Radeon RX 580 8 GB**, Linux Mint, OpenJDK `27.0.1.0.3`, resolução interna **`2×`**, `dualCoreGpu=ON`, `60` quadros de aquecimento + `240` quadros medidos com caches quentes em disco; nenhuma cena problemática marcada ainda em `~/.emulador/cenas-problematicas/`):
+
+| Jogo real (externo ao Git, `2×`) | Backend | FPS médio | 1% mais lento (`p99` / máx) | Picos `> 2×` | Comandos GPU | Texturas | Shaders | Readback FB | Hash CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **GameCube** · *Luigi's Mansion* | **OpenGL 3.3+ (`radeonsi`)** | **84,04 FPS** | **25,76 FPS** (`28,36` / `41,51 ms`) | `2/240` (`0,83%`) | `6,67 ms/q` | `0,372 ms/q` | `0,006 ms/q` | `0,292 ms/q` | `0xeb95e14e2e51f5dc` |
+| **GameCube** · *Luigi's Mansion* | **Vulkan 1.4.318 (`RADV`)** | **81,36 FPS** (`spvHits=2`) | **22,32 FPS** (`23,42` / `54,91 ms`) | `2/240` (`0,83%`) | `6,76 ms/q` | `0,444 ms/q` | **`0,002 ms/q`** | `0,454 ms/q` | `0xeb95e14e2e51f5dc` |
+| **3DS** · *Pokémon X* | **OpenGL 3.3+ (`radeonsi`)** | **142,95 FPS** | **31,92 FPS** (`29,48` / `32,65 ms`) | `0/240` (`0,00%`) | `3,84 ms/q` | `0,023 ms/q` | `0,001 ms/q` | `0,261 ms/q` | `0xe9ed4d641420b22a` |
+| **3DS** · *Pokémon X* | **Vulkan 1.4.318 (`RADV`)** | **144,97 FPS** (`+1,4%`, `spvHits=5`) | **29,41 FPS** (`29,52` / `37,27 ms`) | `1/240` (`0,42%`) | `3,92 ms/q` | **`0,007 ms/q` (3,3× menor)** | **`0,000 ms/q`** | `0,300 ms/q` | `0xe9ed4d641420b22a` |
+
+### Análise honesta e medição de apresentação (Swing vs. Swapchain Vulkan)
+
+- **Ganho medido com `VK_FORMAT_B8G8R8A8_UNORM` zero-swizzle + submissão única por quadro (3DS):** na primeira execução Vulkan, o 3DS fazia duas submissões separadas (tela superior + inferior) causando `Readback FB = 2,514 ms/q` (`94,84 FPS`). Ao compor as duas telas na GPU em um único alvo `400×480` e trocar para `B8G8R8A8_UNORM` em massa (`IntBuffer`), `Readback FB` caiu **8,4×** (`2,514` → **`0,300 ms/q`**), `Texturas` caiu **4,1×** (`0,029` → **`0,007 ms/q`**) e o FPS saltou para **`144,97 FPS`** (superando OpenGL em `+1,4%`, com `0,000 ms` de shader graças ao cache SPIR-V `spvHits=5`).
+- **GameCube (`Luigi's Mansion`):** Vulkan (`81,36 FPS`) empatou praticamente com OpenGL (`84,04 FPS`) em modo headless, já obtendo **`p99` menor (`23,42 ms` vs. `28,36 ms`)** e `Shaders` 3× menor (`0,002 ms/q`), com `Hash CPU` 100% idêntico.
+- **Custo medido do readback Swing vs. `VkSwapchainWindow`:** no modo Swing/headless, `Readback FB` consome `0,30–0,45 ms/q` (e até `14 ms` em picos isolados de sincronização); com a janela GLFW Vulkan dedicada (`Preferências → Desempenho → Renderizador 3D → Janela Vulkan direta`), o blit ocorre 100% na GPU (`vkCmdBlitImage` → `vkQueuePresentKHR`) eliminando completamente o readback (`0,000 ms/q`).
+- **Gargalo restante para o Marco 5:** tanto em OpenGL quanto em Vulkan, **`Comandos GPU` na CPU** (`6,76 ms/q` no GC e `3,92 ms/q` no 3DS) + **CPU emulada** (`4,34 ms/q` GC / `2,49 ms/q` 3DS) representam ~90% do tempo de quadro — serão atacados diretamente no Marco 5 (batching por estado, vertex shaders na GPU, otimizações de CPU/JIT e compatibilidade de progressão).
+
+## 0.14. Ciclo GC/3DS + Vulkan — Marco 5: Desempenho de GameCube e 3DS (batching, shaders SPIR-V especializados, renderpass persistente, JIT e desbloqueio da cutscene 3D de *Luigi's Mansion*)
+
+Medido em **27 de dezembro de 2026** no hardware de referência (`Intel Core i3-8100 3.60 GHz` 4C/4T, **`AMD Radeon RX 580 2048SP`** — Mesa `RADV POLARIS10` Vulkan `1.4.318` vs. Mesa `radeonsi ACO` OpenGL `4.6 Core`, `15,6 GiB RAM`, `Linux Mint 22.3`, `OpenJDK 27.0.1.0.3`, resolução interna **`2×`** com cache de shaders aquecido):
+
+### Tabela antes (Marco 4) vs. depois (Marco 5) na RX 580 (`2×`, 120 quadros medidos por cena)
+
+| Cena real (externa ao Git) | Backend (`2×`) | FPS médio (M4 → M5) | 1% mais lento (`p99` / `máx`) | Picos >2× (meta 30 FPS) | `CPU` / `GPU real` | `Texturas` / `Shaders` / `Readback` | Agrupamento & Cache / JIT |
+| --- | --- | ---: | ---: | :---: | --- | --- | --- |
+| **GameCube** · *Luigi's Mansion* — **Cutscene 3D Floresta** (`~1.220 draws/q`, desbloqueada pós-`FILE 1`!) | **Vulkan 1.4 (`RADV`)** | *(travava em `FILE 1`)* → **`74,80 FPS`** | **`25,68 FPS`** (`28,70` / `38,95 ms`) | **`0/120 (0%)`** | `9,48` / **`0,26 ms/q`** | `0,183` / **`0,000`** / `0,670 ms` | **`merges=253.092`**, `spec=16`, `spvHits=18`, `JIT=512` (`29,19M` execs) |
+| **GameCube** · *Luigi's Mansion* — **Cutscene 3D Floresta** (`~1.220 draws/q`) | **OpenGL 3.3+ (`radeonsi`)** | *(travava em `FILE 1`)* → **`74,32 FPS`** | `18,28 FPS` (`46,02` / `54,71 ms`) | **`0/120 (0%)`** | `9,65` / `0,21 ms/q` | `0,727` / `0,000` / `0,442 ms` | `cacheHits=21`, `JIT=512`, `GC=0,000 ms` |
+| **GameCube** · *Luigi's Mansion* — **File Select 3D + `EFB→Tex`** (`f=330..450`) | **Vulkan 1.4 (`RADV`)** | **`29,18 FPS`** | `14,99 FPS` (`64,91` / `66,69 ms`) | `54/120`* | `14,10` / `0,84 ms/q` | **`1,830`** / `0,003` / `4,517 ms` | **`merges=61.549`**, `spec=16`, `spvHits=18`, `VkImage` in-place |
+| **GameCube** · *Luigi's Mansion* — **File Select 3D + `EFB→Tex`** (`f=330..450`) | **OpenGL 3.3+ (`radeonsi`)** | **`38,23 FPS`** | `17,34 FPS` (`54,19` / `57,66 ms`) | `14/120`* | `10,92` / `0,85 ms/q` | `8,779` / `0,000` / `1,612 ms` | `cacheHits=21`, `tex=166`, `GC=0,000 ms` |
+| **3DS** · *Pokémon X* — **Idioma + 2 telas** (`400×240 + 320×240`) | **Vulkan 1.4 (`RADV`)** | `144,97` → **`169,74 FPS`** (**+17,1%**) | `29,41` → **`80,11 FPS`** (**+172%!** `10,51` / `12,48 ms`) | **`0/120 (0%)`** | `1,94` / **`0,16 ms/q`** | **`0,000`** / **`0,000`** / **`0,217 ms`** | **`merges=767`**, **`rp=175`**, `spec=6`, `spvHits=11`, `JIT=512` |
+| **3DS** · *Pokémon X* — **Idioma + 2 telas** (`400×240 + 320×240`) | **OpenGL 3.3+ (`radeonsi`)** | `142,95` → **`203,30 FPS`** (**+42,2%**) | `31,92` → **`123,46 FPS`** (`7,28` / `8,10 ms`) | **`0/120 (0%)`** | `1,66` / `0,15 ms/q` | **`0,000`** / **`0,000`** / `0,263 ms` | `cacheHits=9`, `JIT=512`, `GC=0,000 ms` |
+
+*\* No File Select 3D de Luigi's Mansion, o orçamento de referência da tabela de medição foi 60 Hz (`16,67 ms`); o jogo nativo roda a 30 FPS (`33,33 ms`).*
+
+### Avaliação honesta do Marco 5 (metas e gargalos restantes)
+
+- **Meta de 30 FPS estáveis atingida nas cenas 3D de GameCube e 3DS:**
+  - **Cutscene 3D da Floresta em *Luigi's Mansion* (`~1.220 draw calls/quadro`):** **Vulkan 1.4 atingiu `74,80 FPS`** com **`1% mais lento = 25,68 FPS` (85,6% da meta de 30 FPS)**, **`0/120` picos >2×**, `0,000 ms` de compilação de shaders (`spvHits=18`, `spec=16`), **`253.092` agrupamentos de chamadas GX** e **0 ms de GC** — superando o OpenGL (`74,32 FPS`, `1% low 18,28 FPS`, `p99 46,02 ms`) em fluidez de cauda (`+40,5%` no 1% mais lento!).
+  - ***Pokémon X* (3DS):** **Vulkan 1.4 saltou para `169,74 FPS`** com **`1% mais lento = 80,11 FPS` (+172% vs. Marco 4)**, `p99 = 10,51 ms` (2,8× menor) e **`0/120` picos >2×**, graças ao renderpass aberto persistente por superfície (`rp=175`), agrupamento de `TRIANGLE_LIST` (`merges=767`) e 6 shaders PICA200 SPIR-V especializados (`spvHits=11`).
+- **Gargalo restante honestamente documentado (`File Select 3D` em Vulkan):**
+  - No File Select de *Luigi's Mansion*, o jogo executa cópias `EFB → Textura` síncronas (`FlipperGpu.readEfbArgb`), gerando `Readback = 4,517 ms/q` no Vulkan (`29,18 FPS`, vs. `38,23 FPS` no OpenGL). A atualização in-place de `VkImage` no `VkTextureCache` cortou `Texturas` para **`1,830 ms/q` (4,8× menor que os `8,779 ms/q` do OpenGL)**, mas manter `EFB → Textura` 100% em imagem GPU (sem baixar a EFB para MEM1) segue como próxima melhoria natural para elevar também cenas com `EFB→Tex` intenso.
+  - Em *Pokémon X*, após o logo de título, o jogo ainda entra em laço de espera na Core 0 (`0x0011095C`) / Core 5 (`dsp::DSP::ReadPipeIfPossible` canal 3) antes da cena 3D do Prof. Sycamore; o desbloqueio completo do gameplay 3D de *Pokémon X* e a execução de bytecode de Geometry Shader (`GSH`) continuam registrados como **parciais**.
+
+## 0.15. Ciclo GC/3DS + Vulkan — Marco 6 (Fechamento): resumo consolidado e instaladores
+
+Fechamento consolidado em **27 de dezembro de 2026** no hardware de referência (`Intel Core i3-8100 4C/4T` + `AMD Radeon RX 580 8 GB`, Mesa `RADV` Vulkan `1.4.318` / `radeonsi` OpenGL `4.6`):
+
+- **Evolução de ponta a ponta (Marco 1 → Marco 6):**
+  - **GameCube (*Luigi's Mansion*):** de `11,86 FPS` (`1% low 5,25`, software, artefatos e travamento no menu/save corrompido) para **`74,80 FPS` (`1% low 25,68 FPS`, `0/120` picos >2×)** na **Cutscene 3D da Floresta (`~1.220 draws/q`)** em **Vulkan 1.4 (`2×`)**, sem artefatos e com cartão de memória YAGCD Slots A/B limpo.
+  - **Nintendo 3DS (*Pokémon X*):** de `30,97 FPS` (`1% low 6,78`, software, sem textos/ETC1 e erro de save) para **`169,74 FPS` (`1% low 80,11 FPS`, `0/120` picos >2×)** em **Vulkan 1.4 (`2×`)** e **`203,30 FPS` (`1% low 123,46 FPS`)** em **OpenGL (`2×`)**, com duas telas completas (`400×240 + 320×240`), `shared_font.bin`, SaveData `CARD2` sem erros e `y2r:u` real com 0 não suportados.
+  - **N64 (*Zelda OoT*) e DS (*Metroid Prime Hunters*):** preservados sem regressões (`86,63–97,96 FPS` em `2×` no N64; `181,75–190,87 FPS` em `2×` no DS, ambos sem piscadas nem artefatos).
+- **Instalador Linux `.deb` verificado ao vivo (`mvn -o -Pinstaller verify`):** gerado `touemu_0.1.0-1_amd64.deb` (**53 MiB**, sem SDK Vulkan embutido), `Depends: ..., libvulkan1, mesa-vulkan-drivers | vulkan-icd`, runtime `jpackage` com `java.desktop,java.management,jdk.unsupported` e flags G1GC para 4 núcleos. `.exe` (Windows) e `.apk` (Android) ficam a cargo do workflow `.github/workflows/release.yml` (com `proguard-rules.pro` protegendo `NativeVulkan` e fontes Android verificados em `--release 17` com 0 LWJGL fora de `ui/`).
+
 ## 5. Modo desempenho, opções de JVM e Android
 
 - **Apresentação com buffer duplo sem bloqueio ([EmulationLoop.java](../ui/src/main/java/org/example/touemu/ui/EmulationLoop.java), [DisplayPanel.java](../ui/src/main/java/org/example/touemu/ui/DisplayPanel.java)):**

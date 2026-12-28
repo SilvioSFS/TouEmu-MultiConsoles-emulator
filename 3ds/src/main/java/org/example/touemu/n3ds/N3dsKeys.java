@@ -121,12 +121,21 @@ public final class N3dsKeys {
         byte[] gen = null;
         List<String> warns = new ArrayList<>();
         String[] lines = text.split("\\r?\\n");
+        String section = "aes";
         for (int i = 0; i < lines.length; i++) {
             String raw = lines[i];
             int comment = raw.indexOf('#');
             if (comment >= 0) raw = raw.substring(0, comment);
             raw = raw.trim();
             if (raw.isEmpty()) continue;
+            if (raw.startsWith(":")) {
+                section = raw.substring(1).trim().toLowerCase(Locale.ROOT);
+                continue;
+            }
+            if (!section.isEmpty() && !section.equals("aes") && !section.equals("common")) {
+                // Skip non-AES sections (e.g. :RSA, :ECC) cleanly without false warnings.
+                continue;
+            }
             int eq = raw.indexOf('=');
             if (eq <= 0) {
                 warns.add("Linha " + (i + 1) + " ignorada (esperado chave=valor): " + raw);
@@ -134,22 +143,26 @@ public final class N3dsKeys {
             }
             String name = raw.substring(0, eq).trim();
             String val = raw.substring(eq + 1).trim();
+            String lower = name.toLowerCase(Locale.ROOT);
+            // Ignore known non-128-bit auxiliary fields (e.g. NFC phrase/seed) cleanly
+            if (lower.startsWith("nfcsecret")) {
+                continue;
+            }
             byte[] bytes = parseHex16(val);
             if (bytes == null) {
                 warns.add("Linha " + (i + 1) + ": chave '" + name + "' não tem 32 dígitos hexadecimais (128 bits).");
                 continue;
             }
-            String lower = name.toLowerCase(Locale.ROOT);
-            if (lower.equals("generator")) {
+            if (lower.equals("generator") || lower.equals("generatorconstant")) {
                 gen = bytes;
-            } else if (lower.startsWith("slot0x") && lower.length() >= 12) {
+            } else if (lower.startsWith("slot0x") && lower.length() >= 11) {
                 try {
                     int slot = Integer.parseInt(lower.substring(6, 8), 16);
                     String kind = lower.substring(8);
                     switch (kind) {
                         case "keyx" -> kx.put(slot, bytes);
                         case "keyy" -> ky.put(slot, bytes);
-                        case "keyn" -> kn.put(slot, bytes);
+                        case "keyn", "key" -> kn.put(slot, bytes);
                         default -> warns.add("Linha " + (i + 1) + ": tipo de chave desconhecido (" + name + ").");
                     }
                 } catch (NumberFormatException e) {
@@ -192,12 +205,35 @@ public final class N3dsKeys {
     }
 
     public byte[] deriveNcchKey(int slot, byte[] keyYOverride) {
+        // Per 3dbrew NCCH crypto, when a cartridge supplies its per-title KeyY (NCCH signature[0..15]),
+        // NormalKey MUST be scrambled with (slot KeyX, cartridge KeyY, generatorConstant) rather than
+        // returning a static boot9 KeyN default.
+        if (keyYOverride != null) {
+            byte[] x = keyX.get(slot);
+            if (x != null && generator != null) {
+                return scramble(x, keyYOverride, generator);
+            }
+            return null;
+        }
         byte[] direct = keyN.get(slot);
         if (direct != null) return direct.clone();
         byte[] x = keyX.get(slot);
-        byte[] y = keyYOverride != null ? keyYOverride : keyY.get(slot);
+        byte[] y = keyY.get(slot);
         if (x == null || y == null || generator == null) return null;
         return scramble(x, y, generator);
+    }
+
+    /** Derives the 9.6+ SeedCrypto KeyY: first 16 bytes of SHA-256(ncchKeyY || seed16). */
+    public static byte[] deriveSeedKeyY(byte[] ncchKeyY, byte[] seed16) {
+        if (ncchKeyY == null || seed16 == null || ncchKeyY.length != 16 || seed16.length != 16) return null;
+        try {
+            var md = java.security.MessageDigest.getInstance("SHA-256");
+            md.update(ncchKeyY);
+            md.update(seed16);
+            return Arrays.copyOf(md.digest(), 16);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return null;
+        }
     }
 
     /**
@@ -211,6 +247,36 @@ public final class N3dsKeys {
         }
         iv[8] = (byte) sectionType;
         return iv;
+    }
+
+    /** Adds a 128-bit AES block delta (byteOffset >>> 4) to a big-endian 16-byte CTR IV. */
+    public static byte[] addCtrBlocks(byte[] baseIv16, long blockDelta) {
+        if (blockDelta == 0) return baseIv16.clone();
+        BigInteger iv = new BigInteger(1, baseIv16);
+        BigInteger next = iv.add(BigInteger.valueOf(blockDelta)).and(MASK_128);
+        return toBytes16(next);
+    }
+
+    /** Decrypts AES-128-CTR starting at an arbitrary byte offset inside an NCCH section (handles unaligned offsets). */
+    public static byte[] decryptAesCtrAtOffset(byte[] normalKey, byte[] baseIv16, long sectionByteOffset,
+                                               byte[] input, int offset, int length) throws IOException {
+        if (length <= 0) return new byte[0];
+        long blockDelta = sectionByteOffset >>> 4;
+        int skip = (int) (sectionByteOffset & 15L);
+        byte[] iv = addCtrBlocks(baseIv16, blockDelta);
+        try {
+            Cipher cipher = Cipher.getInstance("AES/CTR/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(normalKey, "AES"), new IvParameterSpec(iv));
+            if (skip == 0) {
+                return cipher.doFinal(input, offset, length);
+            }
+            byte[] padded = new byte[skip + length];
+            System.arraycopy(input, offset, padded, skip, length);
+            byte[] dec = cipher.doFinal(padded);
+            return Arrays.copyOfRange(dec, skip, skip + length);
+        } catch (GeneralSecurityException e) {
+            throw new IOException("Falha ao decifrar conteúdo AES-128-CTR do 3DS: " + e.getMessage(), e);
+        }
     }
 
     public static byte[] decryptAesCtr(byte[] normalKey, byte[] iv16, byte[] input, int offset, int length)

@@ -2,6 +2,7 @@ package org.example.touemu.ui.gl;
 
 import org.example.touemu.core.CoreThreadPolicy;
 import org.example.touemu.core.GpuRendererConfig;
+import org.example.touemu.core.GraphicsBackend;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.egl.EGL;
 import org.lwjgl.egl.EGL10;
@@ -40,7 +41,7 @@ import java.util.function.BooleanSupplier;
  *       with {@code EGL_PLATFORM_SURFACELESS_MESA} fallback) without touching X11/Wayland/SDL video.</li>
  * </ul>
  */
-public final class GlContext implements AutoCloseable {
+public final class GlContext implements AutoCloseable, GraphicsBackend.TimingSource {
     private enum Mode { SDL3, EGL }
 
     public static final boolean DEBUG_GL = Boolean.getBoolean("touemu.gl.debug");
