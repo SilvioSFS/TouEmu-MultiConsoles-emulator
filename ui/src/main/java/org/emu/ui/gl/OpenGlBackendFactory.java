@@ -175,6 +175,118 @@ public final class OpenGlBackendFactory {
         return Math.max(profileScale, GpuRendererConfig.recommended3dInternalScale());
     }
 
+    public record RecoveryResult(boolean recovered, GraphicsBackend.Api activeApi, String message) {}
+
+    /**
+     * Handles fatal GPU runtime failures ({@code VK_ERROR_DEVICE_LOST}, GPU/host out-of-memory,
+     * or fence timeouts) without crashing or freezing the UI:
+     * <ol>
+     *   <li>Detaches and closes the broken backend safely;</li>
+     *   <li>On a first transient {@code VK_ERROR_DEVICE_LOST}, attempts to recreate Vulkan once
+     *       when {@code allowVulkanRecreate} is {@code true};</li>
+     *   <li>Otherwise (or on OOM / failed recreate), falls back automatically to OpenGL 3.3+,
+     *       and if OpenGL is unavailable, falls back cleanly to precision Software rendering.</li>
+     * </ol>
+     */
+    public static RecoveryResult recoverFromGpuError(Console console, Throwable error, boolean allowVulkanRecreate) {
+        if (console == null) {
+            return new RecoveryResult(false, null, "Nenhum console ativo para recuperação GPU.");
+        }
+        String errDesc = error != null && error.getMessage() != null ? error.getMessage()
+                : (error != null ? error.getClass().getSimpleName() : "erro GPU desconhecido");
+        boolean isOom = isOutOfMemoryCause(error);
+        boolean directWindow = GpuRendererConfig.isVulkanDirectWindow();
+
+        // Detach and close broken backend without letting a wedged device propagate another throwable
+        GraphicsBackend old = activeBackend(console);
+        detachBackend(console);
+        if (old != null) {
+            try {
+                old.close();
+            } catch (Throwable ignored) { }
+        }
+
+        if (console instanceof GameCubeConsole gc) {
+            if (allowVulkanRecreate && !isOom && GpuRendererConfig.wantsVulkan()) {
+                GameCubeVulkanBackend recreated = GameCubeVulkanBackend.tryCreate(directWindow);
+                if (recreated != null) {
+                    gc.gpu().attachGlBackend(recreated);
+                    applyProfileQuality(ConsoleType.GAMECUBE, recreated::setQuality);
+                    String msg = "Vulkan recriado após " + errDesc;
+                    GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                            GpuRendererConfig.preferredBackend(), GraphicsBackend.Api.VULKAN, false, msg));
+                    LOG.warning("TouEmu recuperação GPU (GameCube): " + msg);
+                    return new RecoveryResult(true, GraphicsBackend.Api.VULKAN, msg);
+                }
+            }
+            GameCubeGlBackend gl = GameCubeGlBackend.tryCreate();
+            if (gl != null) {
+                gc.gpu().attachGlBackend(gl);
+                applyProfileQuality(ConsoleType.GAMECUBE, gl::setQuality);
+                String msg = "Fallback automático para OpenGL após falha Vulkan (" + errDesc + ")";
+                GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                        GpuRendererConfig.preferredBackend(), GraphicsBackend.Api.OPENGL, true, msg));
+                LOG.warning("TouEmu recuperação GPU (GameCube): " + msg);
+                return new RecoveryResult(true, GraphicsBackend.Api.OPENGL, msg);
+            }
+            String swMsg = "Fallback automático para Software (CPU) após falha GPU (" + errDesc + ")";
+            GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                    GpuRendererConfig.preferredBackend(), null, true, swMsg));
+            LOG.warning("TouEmu recuperação GPU (GameCube): " + swMsg);
+            return new RecoveryResult(true, null, swMsg);
+        }
+
+        if (console instanceof N3dsConsole n3ds) {
+            if (allowVulkanRecreate && !isOom && GpuRendererConfig.wantsVulkan()) {
+                N3dsVulkanBackend recreated = N3dsVulkanBackend.tryCreate(directWindow);
+                if (recreated != null) {
+                    n3ds.gpu().attachGlBackend(recreated);
+                    applyProfileQuality(ConsoleType.N3DS, recreated::setQuality);
+                    String msg = "Vulkan recriado após " + errDesc;
+                    GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                            GpuRendererConfig.preferredBackend(), GraphicsBackend.Api.VULKAN, false, msg));
+                    LOG.warning("TouEmu recuperação GPU (3DS): " + msg);
+                    return new RecoveryResult(true, GraphicsBackend.Api.VULKAN, msg);
+                }
+            }
+            N3dsGlBackend gl = N3dsGlBackend.tryCreate();
+            if (gl != null) {
+                n3ds.gpu().attachGlBackend(gl);
+                applyProfileQuality(ConsoleType.N3DS, gl::setQuality);
+                String msg = "Fallback automático para OpenGL após falha Vulkan (" + errDesc + ")";
+                GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                        GpuRendererConfig.preferredBackend(), GraphicsBackend.Api.OPENGL, true, msg));
+                LOG.warning("TouEmu recuperação GPU (3DS): " + msg);
+                return new RecoveryResult(true, GraphicsBackend.Api.OPENGL, msg);
+            }
+            String swMsg = "Fallback automático para Software (CPU) após falha GPU (" + errDesc + ")";
+            GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                    GpuRendererConfig.preferredBackend(), null, true, swMsg));
+            LOG.warning("TouEmu recuperação GPU (3DS): " + swMsg);
+            return new RecoveryResult(true, null, swMsg);
+        }
+
+        String swMsg = "Fallback automático para Software (CPU) após falha GPU (" + errDesc + ")";
+        GpuRendererConfig.reportSelection(new GraphicsBackend.SelectionReport(
+                GpuRendererConfig.preferredBackend(), null, true, swMsg));
+        return new RecoveryResult(true, null, swMsg);
+    }
+
+    private static void detachBackend(Console console) {
+        if (console instanceof GameCubeConsole gc) gc.gpu().attachGlBackend(null);
+        else if (console instanceof N3dsConsole n3ds) n3ds.gpu().attachGlBackend(null);
+        else if (console instanceof N64Console n64) n64.attachGlBackend(null);
+        else if (console instanceof NdsConsole ds) ds.attachGlBackend(null);
+    }
+
+    private static boolean isOutOfMemoryCause(Throwable t) {
+        for (Throwable cur = t; cur != null; cur = cur.getCause()) {
+            if (cur instanceof OutOfMemoryError) return true;
+            if (cur instanceof VkContext.VulkanFatalException vfe && vfe.isOutOfMemory()) return true;
+        }
+        return false;
+    }
+
     public static GraphicsBackend activeBackend(Console console) {
         if (console instanceof GameCubeConsole gc && gc.gpu().glBackend() instanceof GraphicsBackend gb) return gb;
         if (console instanceof N3dsConsole n3ds && n3ds.gpu().glBackend() instanceof GraphicsBackend gb) return gb;

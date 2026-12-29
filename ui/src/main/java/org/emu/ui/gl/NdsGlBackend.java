@@ -381,6 +381,19 @@ public final class NdsGlBackend implements DsGlBackend, GraphicsBackend {
     public TimingSource timingSource() { return ctx; }
 
     @Override
+    public CacheStats cacheStats() {
+        int progs = shaders.cachedProgramCount();
+        return new CacheStats(texCache.size(), progs, progs,
+                "glComp=" + shaders.compiledCount() + ", diskHits=" + shaders.diskCacheHits());
+    }
+
+    @Override
+    public GpuError lastGpuError() { return ctx.lastGlError(); }
+
+    @Override
+    public String queueLockStateSummary() { return ctx.queueLockStateSummary(); }
+
+    @Override
     public String backendInfo() {
         return "OpenGL 3.3+ DS 3D (" + ctx.renderer() + ", " + internalScale + "x"
                 + (antiAliasing ? ", MSAA" : "")

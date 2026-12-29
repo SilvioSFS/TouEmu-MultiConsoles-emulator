@@ -642,6 +642,20 @@ public final class N3dsGlBackend implements Pica200GlBackend, GraphicsBackend {
     public TimingSource timingSource() { return ctx; }
 
     @Override
+    public CacheStats cacheStats() {
+        int progs = shaders.cachedProgramCount();
+        return new CacheStats(texCache.size(), progs, progs,
+                "glComp=" + shaders.compiledCount() + ", diskHits=" + shaders.diskCacheHits()
+                        + ", surf=" + surfaces.size());
+    }
+
+    @Override
+    public GpuError lastGpuError() { return ctx.lastGlError(); }
+
+    @Override
+    public String queueLockStateSummary() { return ctx.queueLockStateSummary(); }
+
+    @Override
     public void close() {
         if (closed) return;
         closed = true;

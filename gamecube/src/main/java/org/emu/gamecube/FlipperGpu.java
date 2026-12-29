@@ -207,23 +207,53 @@ public final class FlipperGpu {
         drawCallCount = 0;
         trianglesDrawn = 0;
         efbCopies = 0;
+        efbToTexCopies = 0;
+        efbCopyNanos = 0L;
         glEfbDirty = false;
         if (glBackend != null) {
             glBackend.reset();
         }
     }
 
+    private int efbToTexCopies;
+    private long efbCopyNanos;
+    private long v2RenderNanos;
+
     public int drawCallCount() { return drawCallCount; }
     public int trianglesDrawn() { return trianglesDrawn; }
     public int efbCopies() { return efbCopies; }
+    public int efbToTexCopies() { return efbToTexCopies; }
     public void setTimingEnabled(boolean enabled) {
         this.timingEnabled = enabled;
         this.renderNanos = 0;
+        this.v2RenderNanos = 0;
+        this.efbCopyNanos = 0;
     }
     public long takeRenderNanos() {
         long nanos = renderNanos;
         renderNanos = 0;
         return nanos;
+    }
+    public long takeV2RenderNanos() {
+        long nanos = v2RenderNanos;
+        v2RenderNanos = 0;
+        return nanos;
+    }
+    public long takeEfbCopyNanos() {
+        long nanos = efbCopyNanos;
+        efbCopyNanos = 0;
+        return nanos;
+    }
+
+    /** Captures the current internal EFB (640x480 ARGB8888) from GPU or software buffer for diagnostics. */
+    public int[] captureInternalEfbArgb() {
+        int[] out = new int[EFB_WIDTH * EFB_HEIGHT];
+        if (glBackend != null) {
+            glBackend.readEfbArgb(out, EFB_WIDTH, EFB_HEIGHT);
+        } else {
+            System.arraycopy(efbColor, 0, out, 0, out.length);
+        }
+        return out;
     }
     public int fifoPendingBytes() { return fifoWrite - fifoRead; }
     public int fifoPeekCmd() { return fifoRead < fifoWrite ? (fifo[fifoRead] & 0xFF) : -1; }
@@ -277,7 +307,11 @@ public final class FlipperGpu {
         if (fifoRead == fifoWrite) {
             fifoRead = fifoWrite = 0;
         }
-        if (timingEnabled) renderNanos += System.nanoTime() - t0;
+        if (timingEnabled) {
+            long dt = System.nanoTime() - t0;
+            renderNanos += dt;
+            v2RenderNanos += dt;
+        }
     }
 
     /** Parses GX FIFO / Display List commands cleanly without desynchronizing on 0x20..0x48 opcodes. */
@@ -592,6 +626,7 @@ public final class FlipperGpu {
         drawCallCount++;
         DeveloperDiagnostics.Collector diag = diagnostics;
         if (diag != null && (diag.isEnabled() || diag.drawCallLimit() >= 0)) {
+            long diagT0 = diag.isEnabled() ? System.nanoTime() : 0L;
             boolean allow = diag.shouldExecuteDrawCall();
             int callIdx = diag.nextDrawCallIndex();
             if (diag.isEnabled()) {
@@ -603,41 +638,51 @@ public final class FlipperGpu {
                 int texW = hasTex ? ((img0 & 0x3FF) + 1) : 0;
                 int texH = hasTex ? (((img0 >>> 10) & 0x3FF) + 1) : 0;
                 int texFmt = hasTex ? ((img0 >>> 20) & 0xF) : -1;
-                String fmtName = hasTex ? flipperTexFormatName(texFmt) : "NONE";
-                int tlutAddr = (tlutReg & 0x3FF) << 9;
-                String palFmt = (texFmt == 0x8 || texFmt == 0x9 || texFmt == 0xA)
-                        ? ("TLUT " + tlutFormatName((tlutReg >>> 10) & 3) + " @TMEM+0x" + Integer.toHexString(tlutAddr))
-                        : "Direto";
                 if (hasTex && (texFmt == 0x7 || texFmt == 0xB || texFmt == 0xC || texFmt == 0xD || texFmt > 0xE)) {
+                    String fmtName = flipperTexFormatName(texFmt);
                     diag.recordUnsupported("GC-TEX", fmtName,
-                            String.format("addr=0x%08X %dx%d %s", texAddr, texW, texH, palFmt));
+                            String.format("addr=0x%08X %dx%d", texAddr, texW, texH));
                 }
-                String primName = switch (primType) {
-                    case 0x80 -> "QUADS";
-                    case 0x90 -> "TRIANGLES";
-                    case 0x98 -> "TRI_STRIP";
-                    case 0xA0 -> "TRI_FAN";
-                    case 0xA8 -> "LINES";
-                    case 0xB0 -> "LINE_STRIP";
-                    case 0xB8 -> "POINTS";
-                    default -> String.format("PRIM(0x%02X)", primType);
-                };
-                int numStages = ((bpRegs[0x00] >>> 10) & 0xF) + 1;
-                String state = String.format("vat=%d tev=%d blend=%s z=%s",
-                        vat, numStages,
-                        (bpRegs[0x41] & 1) != 0 ? "ON" : "OFF",
-                        (bpRegs[0x40] & 1) != 0 ? "ON" : "OFF");
-                diag.recordCall("GC-GX", "DRAW_" + primName,
-                        String.format("vtx=%d tex=%s(%dx%d) %s", count, fmtName, texW, texH, state), false);
-                diag.recordDrawCall(callIdx, primName, count, texAddr, fmtName, texW, texH, state);
+                if (diag.wantsDrawCallDetails()) {
+                    String fmtName = hasTex ? flipperTexFormatName(texFmt) : "NONE";
+                    String primName = switch (primType) {
+                        case 0x80 -> "QUADS";
+                        case 0x90 -> "TRIANGLES";
+                        case 0x98 -> "TRI_STRIP";
+                        case 0xA0 -> "TRI_FAN";
+                        case 0xA8 -> "LINES";
+                        case 0xB0 -> "LINE_STRIP";
+                        case 0xB8 -> "POINTS";
+                        default -> String.format("PRIM(0x%02X)", primType);
+                    };
+                    int numStages = ((bpRegs[0x00] >>> 10) & 0xF) + 1;
+                    String state = "vat=" + vat + " tev=" + numStages
+                            + " blend=" + ((bpRegs[0x41] & 1) != 0 ? "ON" : "OFF")
+                            + " z=" + ((bpRegs[0x40] & 1) != 0 ? "ON" : "OFF");
+                    if ((callIdx & 15) == 0) {
+                        diag.recordCall("GC-GX", "DRAW_" + primName,
+                                "vtx=" + count + " tex=" + fmtName + "(" + texW + "x" + texH + ") " + state, false);
+                    }
+                    diag.recordDrawCall(callIdx, primName, count, texAddr, fmtName, texW, texH, state);
+                }
                 if (hasTex && texW <= 512 && texH <= 512) {
-                    long key = (((long) texAddr) << 24) ^ (((long) texW) << 12) ^ texH ^ ((long) texFmt << 56);
-                    int needed = texW * texH;
-                    if (diagTexPreview.length < needed) diagTexPreview = new int[needed];
-                    decodeTextureToArgb(0, diagTexPreview);
-                    int[] exact = Arrays.copyOf(diagTexPreview, needed);
-                    diag.captureTexture(key, fmtName, texFmt, texAddr, texW, texH, tlutAddr, palFmt, exact);
+                    int tlutAddr = (tlutReg & 0x3FF) << 9;
+                    long key = (((long) texAddr) << 24) ^ (((long) texW) << 12) ^ texH ^ ((long) texFmt << 56) ^ ((long) tlutAddr << 40);
+                    int contentHash = textureContentHash(0, bpRegs);
+                    long hashTag = (((long) contentHash) << 1) | 1L;
+                    if (diag.needsTextureCapture(key, hashTag)) {
+                        String fmtName = flipperTexFormatName(texFmt);
+                        String palFmt = (texFmt == 0x8 || texFmt == 0x9 || texFmt == 0xA)
+                                ? ("TLUT " + tlutFormatName((tlutReg >>> 10) & 3) + " @TMEM+0x" + Integer.toHexString(tlutAddr))
+                                : "Direto";
+                        int needed = texW * texH;
+                        if (diagTexPreview.length < needed) diagTexPreview = new int[needed];
+                        decodeTextureToArgb(0, diagTexPreview);
+                        int[] exact = Arrays.copyOf(diagTexPreview, needed);
+                        diag.captureTextureOwned(key, hashTag, fmtName, texFmt, texAddr, texW, texH, tlutAddr, palFmt, exact);
+                    }
                 }
+                diag.addOverheadNanos(System.nanoTime() - diagT0);
             }
             if (!allow) return;
         }
@@ -1120,15 +1165,41 @@ public final class FlipperGpu {
         return decodeTextureBytes(mem.mem1Raw(), phys, w, h, fmt, tmemTlut, tlutOff, tlutFmt, outArgb);
     }
 
+    private static final int[] LUT5 = new int[32];
+    private static final int[] LUT6 = new int[64];
+    private static final int[] LUT3 = new int[8];
+    static {
+        for (int i = 0; i < 32; i++) LUT5[i] = (i * 255) / 31;
+        for (int i = 0; i < 64; i++) LUT6[i] = (i * 255) / 63;
+        for (int i = 0; i < 8; i++) LUT3[i] = (i * 255) / 7;
+    }
+
     /**
      * Clean-room reference CPU decoder for all 11 Nintendo GameCube Flipper tiled texture formats
      * ({@code I4, I8, IA4, IA8, RGB565, RGB5A3, RGBA8, CI4, CI8, CI14X2, CMPR}) per public YAGCD specs.
+     * Uses bit-exact tile-by-tile loops and lookup tables (zero allocations).
      */
     public static int decodeTextureBytes(byte[] src, int srcPhys, int w, int h, int fmt,
                                          byte[] tlutMem, int tlutOff, int tlutFmt, int[] outArgb) {
         if (src == null || w <= 0 || h <= 0 || srcPhys < 0 || srcPhys >= src.length) return 0;
         int count = w * h;
         if (outArgb == null || outArgb.length < count) return 0;
+        int byteLen = textureByteLength(w, h, fmt);
+        if (srcPhys + byteLen <= src.length) {
+            switch (fmt) {
+                case 0x4 -> { decodeRgb565Tiled(src, srcPhys, w, h, outArgb); return count; }
+                case 0x5 -> { decodeRgb5a3Tiled(src, srcPhys, w, h, outArgb); return count; }
+                case 0x6 -> { decodeRgba8Tiled(src, srcPhys, w, h, outArgb); return count; }
+                case 0xE -> { decodeCmprTiled(src, srcPhys, w, h, outArgb); return count; }
+                case 0x0 -> { decodeI4Tiled(src, srcPhys, w, h, outArgb); return count; }
+                case 0x1 -> { decodeI8Tiled(src, srcPhys, w, h, outArgb); return count; }
+                case 0x2 -> { decodeIa4Tiled(src, srcPhys, w, h, outArgb); return count; }
+                case 0x3 -> { decodeIa8Tiled(src, srcPhys, w, h, outArgb); return count; }
+                case 0x8 -> { decodeCi4Tiled(src, srcPhys, w, h, tlutMem, tlutOff, tlutFmt, outArgb); return count; }
+                case 0x9 -> { decodeCi8Tiled(src, srcPhys, w, h, tlutMem, tlutOff, tlutFmt, outArgb); return count; }
+                default -> { }
+            }
+        }
         for (int ty = 0; ty < h; ty++) {
             int row = ty * w;
             for (int tx = 0; tx < w; tx++) {
@@ -1136,6 +1207,286 @@ public final class FlipperGpu {
             }
         }
         return count;
+    }
+
+    private static void decodeI4Tiled(byte[] src, int base, int w, int h, int[] out) {
+        int tilesX = (w + 7) >>> 3;
+        int tilesY = (h + 7) >>> 3;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 3;
+            int maxY = Math.min(8, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 3;
+                int maxX = Math.min(8, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int rOff = off + (ly << 2);
+                    for (int lx = 0; lx < maxX; lx += 2) {
+                        int b = src[rOff + (lx >>> 1)] & 0xFF;
+                        int lum0 = (b >>> 4) * 17;
+                        out[dstRow + lx] = (lum0 << 24) | (lum0 << 16) | (lum0 << 8) | lum0;
+                        if (lx + 1 < maxX) {
+                            int lum1 = (b & 0xF) * 17;
+                            out[dstRow + lx + 1] = (lum1 << 24) | (lum1 << 16) | (lum1 << 8) | lum1;
+                        }
+                    }
+                }
+                off += 32;
+            }
+        }
+    }
+
+    private static void decodeI8Tiled(byte[] src, int base, int w, int h, int[] out) {
+        int tilesX = (w + 7) >>> 3;
+        int tilesY = (h + 3) >>> 2;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 2;
+            int maxY = Math.min(4, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 3;
+                int maxX = Math.min(8, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int rOff = off + (ly << 3);
+                    for (int lx = 0; lx < maxX; lx++) {
+                        int lum = src[rOff + lx] & 0xFF;
+                        out[dstRow + lx] = (lum << 24) | (lum << 16) | (lum << 8) | lum;
+                    }
+                }
+                off += 32;
+            }
+        }
+    }
+
+    private static void decodeIa4Tiled(byte[] src, int base, int w, int h, int[] out) {
+        int tilesX = (w + 7) >>> 3;
+        int tilesY = (h + 3) >>> 2;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 2;
+            int maxY = Math.min(4, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 3;
+                int maxX = Math.min(8, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int rOff = off + (ly << 3);
+                    for (int lx = 0; lx < maxX; lx++) {
+                        int v8 = src[rOff + lx] & 0xFF;
+                        int a = (v8 >>> 4) * 17;
+                        int lum = (v8 & 0xF) * 17;
+                        out[dstRow + lx] = (a << 24) | (lum << 16) | (lum << 8) | lum;
+                    }
+                }
+                off += 32;
+            }
+        }
+    }
+
+    private static void decodeIa8Tiled(byte[] src, int base, int w, int h, int[] out) {
+        int tilesX = (w + 3) >>> 2;
+        int tilesY = (h + 3) >>> 2;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 2;
+            int maxY = Math.min(4, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 2;
+                int maxX = Math.min(4, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int rOff = off + (ly << 3);
+                    for (int lx = 0; lx < maxX; lx++) {
+                        int a = src[rOff + (lx << 1)] & 0xFF;
+                        int lum = src[rOff + (lx << 1) + 1] & 0xFF;
+                        out[dstRow + lx] = (a << 24) | (lum << 16) | (lum << 8) | lum;
+                    }
+                }
+                off += 32;
+            }
+        }
+    }
+
+    private static void decodeRgb565Tiled(byte[] src, int base, int w, int h, int[] out) {
+        int tilesX = (w + 3) >>> 2;
+        int tilesY = (h + 3) >>> 2;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 2;
+            int maxY = Math.min(4, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 2;
+                int maxX = Math.min(4, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int rOff = off + (ly << 3);
+                    for (int lx = 0; lx < maxX; lx++) {
+                        int p = ((src[rOff + (lx << 1)] & 0xFF) << 8) | (src[rOff + (lx << 1) + 1] & 0xFF);
+                        out[dstRow + lx] = 0xFF00_0000 | (LUT5[(p >>> 11) & 31] << 16)
+                                | (LUT6[(p >>> 5) & 63] << 8) | LUT5[p & 31];
+                    }
+                }
+                off += 32;
+            }
+        }
+    }
+
+    private static void decodeRgb5a3Tiled(byte[] src, int base, int w, int h, int[] out) {
+        int tilesX = (w + 3) >>> 2;
+        int tilesY = (h + 3) >>> 2;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 2;
+            int maxY = Math.min(4, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 2;
+                int maxX = Math.min(4, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int rOff = off + (ly << 3);
+                    for (int lx = 0; lx < maxX; lx++) {
+                        int p = ((src[rOff + (lx << 1)] & 0xFF) << 8) | (src[rOff + (lx << 1) + 1] & 0xFF);
+                        if ((p & 0x8000) != 0) {
+                            out[dstRow + lx] = 0xFF00_0000 | (LUT5[(p >>> 10) & 31] << 16)
+                                    | (LUT5[(p >>> 5) & 31] << 8) | LUT5[p & 31];
+                        } else {
+                            out[dstRow + lx] = (LUT3[(p >>> 12) & 7] << 24)
+                                    | (((p >>> 8) & 15) * 17 << 16)
+                                    | (((p >>> 4) & 15) * 17 << 8)
+                                    | ((p & 15) * 17);
+                        }
+                    }
+                }
+                off += 32;
+            }
+        }
+    }
+
+    private static void decodeRgba8Tiled(byte[] src, int base, int w, int h, int[] out) {
+        int tilesX = (w + 3) >>> 2;
+        int tilesY = (h + 3) >>> 2;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 2;
+            int maxY = Math.min(4, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 2;
+                int maxX = Math.min(4, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int arOff = off + (ly << 3);
+                    int gbOff = arOff + 32;
+                    for (int lx = 0; lx < maxX; lx++) {
+                        int lx2 = lx << 1;
+                        out[dstRow + lx] = ((src[arOff + lx2] & 0xFF) << 24)
+                                | ((src[arOff + lx2 + 1] & 0xFF) << 16)
+                                | ((src[gbOff + lx2] & 0xFF) << 8)
+                                | (src[gbOff + lx2 + 1] & 0xFF);
+                    }
+                }
+                off += 64;
+            }
+        }
+    }
+
+    private static void decodeCi4Tiled(byte[] src, int base, int w, int h,
+                                       byte[] tlutMem, int tlutOff, int tlutFmt, int[] out) {
+        int tilesX = (w + 7) >>> 3;
+        int tilesY = (h + 7) >>> 3;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 3;
+            int maxY = Math.min(8, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 3;
+                int maxX = Math.min(8, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int rOff = off + (ly << 2);
+                    for (int lx = 0; lx < maxX; lx += 2) {
+                        int b = src[rOff + (lx >>> 1)] & 0xFF;
+                        out[dstRow + lx] = decodeTlutEntry(tlutMem, tlutOff, tlutFmt, (b >>> 4) & 0xF);
+                        if (lx + 1 < maxX) {
+                            out[dstRow + lx + 1] = decodeTlutEntry(tlutMem, tlutOff, tlutFmt, b & 0xF);
+                        }
+                    }
+                }
+                off += 32;
+            }
+        }
+    }
+
+    private static void decodeCi8Tiled(byte[] src, int base, int w, int h,
+                                       byte[] tlutMem, int tlutOff, int tlutFmt, int[] out) {
+        int tilesX = (w + 7) >>> 3;
+        int tilesY = (h + 3) >>> 2;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 2;
+            int maxY = Math.min(4, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 3;
+                int maxX = Math.min(8, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int rOff = off + (ly << 3);
+                    for (int lx = 0; lx < maxX; lx++) {
+                        out[dstRow + lx] = decodeTlutEntry(tlutMem, tlutOff, tlutFmt, src[rOff + lx] & 0xFF);
+                    }
+                }
+                off += 32;
+            }
+        }
+    }
+
+    private static void decodeCmprTiled(byte[] src, int base, int w, int h, int[] out) {
+        int tilesX = (w + 7) >>> 3;
+        int tilesY = (h + 7) >>> 3;
+        int tileOff = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int pyTile = ty << 3;
+            for (int tx = 0; tx < tilesX; tx++) {
+                int pxTile = tx << 3;
+                for (int sub = 0; sub < 4; sub++) {
+                    int bx = pxTile + ((sub & 1) << 2);
+                    int by = pyTile + ((sub & 2) << 1);
+                    if (bx >= w || by >= h) continue;
+                    int blkOff = tileOff + (sub << 3);
+                    int c0 = ((src[blkOff] & 0xFF) << 8) | (src[blkOff + 1] & 0xFF);
+                    int c1 = ((src[blkOff + 2] & 0xFF) << 8) | (src[blkOff + 3] & 0xFF);
+                    int r0 = LUT5[(c0 >>> 11) & 31], g0 = LUT6[(c0 >>> 5) & 63], b0 = LUT5[c0 & 31];
+                    int r1 = LUT5[(c1 >>> 11) & 31], g1 = LUT6[(c1 >>> 5) & 63], b1 = LUT5[c1 & 31];
+                    int p0 = 0xFF00_0000 | (r0 << 16) | (g0 << 8) | b0;
+                    int p1 = 0xFF00_0000 | (r1 << 16) | (g1 << 8) | b1;
+                    int p2, p3;
+                    if (c0 > c1) {
+                        p2 = 0xFF00_0000 | (((2 * r0 + r1) / 3) << 16) | (((2 * g0 + g1) / 3) << 8) | ((2 * b0 + b1) / 3);
+                        p3 = 0xFF00_0000 | (((r0 + 2 * r1) / 3) << 16) | (((g0 + 2 * g1) / 3) << 8) | ((b0 + 2 * b1) / 3);
+                    } else {
+                        p2 = 0xFF00_0000 | (((r0 + r1) >>> 1) << 16) | (((g0 + g1) >>> 1) << 8) | ((b0 + b1) >>> 1);
+                        p3 = 0x0000_0000;
+                    }
+                    int maxY = Math.min(4, h - by);
+                    int maxX = Math.min(4, w - bx);
+                    for (int ly = 0; ly < maxY; ly++) {
+                        int rowByte = src[blkOff + 4 + ly] & 0xFF;
+                        int dstRow = (by + ly) * w + bx;
+                        for (int lx = 0; lx < maxX; lx++) {
+                            int code = (rowByte >>> (6 - (lx << 1))) & 3;
+                            out[dstRow + lx] = switch (code) {
+                                case 0 -> p0;
+                                case 1 -> p1;
+                                case 2 -> p2;
+                                default -> p3;
+                            };
+                        }
+                    }
+                }
+                tileOff += 32;
+            }
+        }
     }
 
     /** Computes a fast tile-aligned content hash (including TLUT palette for CI4/CI8/CI14X2) for GPU cache invalidation. */
@@ -1359,6 +1710,7 @@ public final class FlipperGpu {
     // ---- EFB -> XFB and EFB -> Texture Copy (BP 0x52) ----
 
     private void executeEfbCopy(int copyCtrl) {
+        long copyStartNs = System.nanoTime();
         boolean copyToXfb = (copyCtrl & (1 << 14)) != 0;
         boolean clearEfb = (copyCtrl & (1 << 11)) != 0;
         boolean halfScale = (copyCtrl & (1 << 10)) != 0;
@@ -1420,6 +1772,7 @@ public final class FlipperGpu {
                 glEfbDirty = false;
             }
             encodeEfbToTexture(dstPhys, sx, sy, sw, sh, copyFmt, halfScale);
+            efbToTexCopies++;
             texInvalidationGen++;
         }
 
@@ -1450,6 +1803,7 @@ public final class FlipperGpu {
                 }
             }
         }
+        efbCopyNanos += System.nanoTime() - copyStartNs;
     }
 
     /** Encodes a rectangular EFB region into Flipper tiled texture layout in MEM1 (BP 0x52 EFB_TO_TEX). */

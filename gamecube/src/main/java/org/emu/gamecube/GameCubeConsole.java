@@ -65,6 +65,7 @@ public final class GameCubeConsole extends ExperimentalConsole implements Develo
         this.gpu.attachDiagnostics(diagnostics);
         this.memory.attachGpu(gpu);
         this.audio = new GameCubeAudio(memory, dsp);
+        this.audio.attachDvd(dvd);
         this.dsp.attachAudio(audio);
         this.memory.attachAudio(audio);
         this.cpu = new GekkoCpu(memory);
@@ -96,6 +97,7 @@ public final class GameCubeConsole extends ExperimentalConsole implements Develo
 
     @Override
     public void close() {
+        cpu.closeJit();
         gpu.attachGlBackend(null);
         thpVideo.close();
         dvd.close();
@@ -112,8 +114,35 @@ public final class GameCubeConsole extends ExperimentalConsole implements Develo
                 ? ConsoleClock.GAMECUBE_PAL_FPS : ConsoleClock.GAMECUBE_NTSC_FPS;
     }
 
+    private volatile int emulatedCpuClockPercent = ConsoleClock.DEFAULT_CLOCK_PERCENT;
+
+    @Override
+    public long effectiveCycleCount() {
+        return cpu.totalCpuCycles();
+    }
+
+    @Override
+    public boolean supportsEmulatedCpuClockOverride() {
+        return true;
+    }
+
+    @Override
+    public int emulatedCpuClockPercent() {
+        return emulatedCpuClockPercent;
+    }
+
+    @Override
+    public void setEmulatedCpuClockPercent(int percent) {
+        this.emulatedCpuClockPercent = ConsoleClock.clampClockPercent(percent);
+    }
+
+    @Override
+    public double configuredCpi() {
+        return ConsoleClock.gameCubeCpi();
+    }
+
     public ConsoleClock.Spec clockSpec() {
-        return ConsoleClock.gameCube(disc.region() == GameCubeFirmware.Region.EUR);
+        return ConsoleClock.gameCube(disc.region() == GameCubeFirmware.Region.EUR, emulatedCpuClockPercent);
     }
 
     @Override public ExperimentalAudio audio() { return audio; }
@@ -149,9 +178,25 @@ public final class GameCubeConsole extends ExperimentalConsole implements Develo
         rd.finish();
     }
 
+    // Cumulative per-frame timing breakdown for Diagnostic Report v2 (Marco A4)
+    private long v2FramesSampled;
+    private long v2PresentedFrames;
+    private long v2CpuJitNanos;
+    private long v2CpuInterpNanos;
+    private long v2GpuCmdNanos;
+    private long v2EfbCopyNanos;
+    private long v2PresentNanos;
+    private long v2AudioNanos;
+    private long v2DevModeNanos;
+    private long v2TotalFrameNanos;
+
     @Override
     public void reset() {
         frameCounter = 0;
+        v2FramesSampled = 0;
+        v2PresentedFrames = 0;
+        v2CpuJitNanos = v2CpuInterpNanos = v2GpuCmdNanos = v2EfbCopyNanos = 0L;
+        v2PresentNanos = v2AudioNanos = v2DevModeNanos = v2TotalFrameNanos = 0L;
         diagnostics.markSessionStart();
         stallDetector.reset();
         scheduler.clear();
@@ -212,14 +257,18 @@ public final class GameCubeConsole extends ExperimentalConsole implements Develo
 
     @Override
     public void runFrame() {
+        long frameT0 = System.nanoTime();
         frameCounter++;
+        long devT0 = diagnostics.isEnabled() ? System.nanoTime() : 0L;
         diagnostics.beginFrame(frameCounter);
+        if (devT0 != 0L) diagnostics.addOverheadNanos(System.nanoTime() - devT0);
         memory.pollControllers();
         boolean pal = disc.region() == GameCubeFirmware.Region.EUR;
-        ConsoleClock.Spec clock = ConsoleClock.gameCube(pal);
+        ConsoleClock.Spec clock = clockSpec();
         cpu.setCpi(clock.cpi());
         int totalHalfLines = pal ? 625 : 525;
         int frameInstructions = clock.instructionsPerFrame();
+        long frameAudioNs = 0L;
         if (!cpu.isHalted()) {
             int baseSlice = frameInstructions / FRAME_SLICES;
             int remainder = frameInstructions - baseSlice * FRAME_SLICES;
@@ -234,54 +283,71 @@ public final class GameCubeConsole extends ExperimentalConsole implements Develo
                 scheduler.dispatchDue(schedulerCycle, eventHandler);
                 int sliceInsns = (s == FRAME_SLICES - 1) ? (baseSlice + remainder) : baseSlice;
                 cpu.runSlice(sliceInsns, s == FRAME_SLICES - 1);
-                if (componentTiming) {
-                    long ta = System.nanoTime();
-                    audio.tickSlice(frameRate(), FRAME_SLICES);
-                    audioAdvanceNanos += System.nanoTime() - ta;
-                } else {
-                    audio.tickSlice(frameRate(), FRAME_SLICES);
-                }
+                long ta = System.nanoTime();
+                audio.tickSlice(frameRate(), FRAME_SLICES);
+                long dta = System.nanoTime() - ta;
+                frameAudioNs += dta;
+                if (componentTiming) audioAdvanceNanos += dta;
             }
             schedulerCycle = frameStartCycle + frameInstructions;
         } else {
             cpu.advanceIdleCycles(clock.cyclesPerFrame());
             memory.advanceViLine(0, totalHalfLines);
-            if (componentTiming) {
-                long ta = System.nanoTime();
-                audio.tickFrame(frameRate());
-                audioAdvanceNanos += System.nanoTime() - ta;
-            } else {
-                audio.tickFrame(frameRate());
-            }
+            long ta = System.nanoTime();
+            audio.tickFrame(frameRate());
+            long dta = System.nanoTime() - ta;
+            frameAudioNs += dta;
+            if (componentTiming) audioAdvanceNanos += dta;
         }
         int xfb = memory.xfbPhysicalAddress();
+        long framePresentNs = 0L;
         if (xfb != 0) {
-            if (componentTiming) {
-                long tv = System.nanoTime();
-                if (!gpu.presentGpuXfb(xfb, framebuffer, WIDTH, HEIGHT)) {
-                    FlipperGlBackend gl = gpu.glBackend();
-                    if (gl == null || !gl.presentXfbYuy2Gpu(memory.mem1Raw(), xfb, framebuffer, WIDTH, HEIGHT)) {
-                        presentXfbYuy2(xfb);
-                    }
-                }
-                videoPresentNanos += System.nanoTime() - tv;
-            } else {
-                if (!gpu.presentGpuXfb(xfb, framebuffer, WIDTH, HEIGHT)) {
-                    FlipperGlBackend gl = gpu.glBackend();
-                    if (gl == null || !gl.presentXfbYuy2Gpu(memory.mem1Raw(), xfb, framebuffer, WIDTH, HEIGHT)) {
-                        presentXfbYuy2(xfb);
-                    }
+            long tv = System.nanoTime();
+            if (!gpu.presentGpuXfb(xfb, framebuffer, WIDTH, HEIGHT)) {
+                FlipperGlBackend gl = gpu.glBackend();
+                if (gl == null || !gl.presentXfbYuy2Gpu(memory.mem1Raw(), xfb, framebuffer, WIDTH, HEIGHT)) {
+                    presentXfbYuy2(xfb);
                 }
             }
+            framePresentNs = System.nanoTime() - tv;
+            if (componentTiming) videoPresentNanos += framePresentNs;
+            v2PresentedFrames++;
         } else if (frameCounter == 1) {
             renderDiagnosticScreen();
+            v2PresentedFrames++;
         }
         if (diagnostics.isEnabled()) {
+            long td = System.nanoTime();
             stallDetector.observeFrame(
                     cpu.recentPcs(), cpu.pc(), frameRate(),
                     cpu.isHalted(), cpu.isHalted() ? "CPU parada (halted / OSPanic)" : "",
                     GameCubeMemory::describeAddress);
+            diagnostics.addOverheadNanos(System.nanoTime() - td);
         }
+        long frameTotalNs = System.nanoTime() - frameT0;
+        long cJit = cpu.takeCpuJitNanos();
+        long cInt = cpu.takeCpuInterpNanos();
+        long efbCopy = gpu.takeEfbCopyNanos();
+        long gpuRender = gpu.takeV2RenderNanos();
+        long devOv = diagnostics.takeOverheadNanos();
+        long gpuCmd = Math.max(0L, gpuRender - efbCopy - devOv);
+        long nestedInCpu = gpuCmd + efbCopy + devOv;
+        long cpuSum = cJit + cInt;
+        if (cpuSum > 0L && nestedInCpu > 0L) {
+            long ded = Math.min(cpuSum, nestedInCpu);
+            long dedJit = (cJit * ded) / cpuSum;
+            cJit = Math.max(0L, cJit - dedJit);
+            cInt = Math.max(0L, cInt - (ded - dedJit));
+        }
+        v2FramesSampled++;
+        v2CpuJitNanos += cJit;
+        v2CpuInterpNanos += cInt;
+        v2GpuCmdNanos += gpuCmd;
+        v2EfbCopyNanos += efbCopy;
+        v2PresentNanos += framePresentNs;
+        v2AudioNanos += frameAudioNs;
+        v2DevModeNanos += devOv;
+        v2TotalFrameNanos += frameTotalNs;
     }
 
     @Override public int read8(int address) { return memory.read8(address); }
@@ -387,6 +453,62 @@ public final class GameCubeConsole extends ExperimentalConsole implements Develo
                 diagnostics.recentLog());
     }
 
+    @Override
+    public java.util.List<DeveloperDiagnostics.FramebufferSnapshot> captureDiagnosticFramebuffers() {
+        int[] xfbCopy = framebuffer.clone();
+        double xfbLuma = DeveloperDiagnostics.meanLuminance(xfbCopy, WIDTH, HEIGHT);
+        int[] efbCopy = gpu.captureInternalEfbArgb();
+        double efbLuma = DeveloperDiagnostics.meanLuminance(efbCopy, FlipperGpu.EFB_WIDTH, FlipperGpu.EFB_HEIGHT);
+        return java.util.List.of(
+                new DeveloperDiagnostics.FramebufferSnapshot(
+                        "XFB (saída VI)", "xfb.png", WIDTH, HEIGHT, xfbCopy, xfbLuma),
+                new DeveloperDiagnostics.FramebufferSnapshot(
+                        "Framebuffer interno (EFB)", "framebuffer_interno.png",
+                        FlipperGpu.EFB_WIDTH, FlipperGpu.EFB_HEIGHT, efbCopy, efbLuma));
+    }
+
+    @Override
+    public DeveloperDiagnostics.ReportV2Extras diagnosticV2Extras() {
+        long f = Math.max(1L, v2FramesSampled);
+        double div = f * 1_000_000.0;
+        var breakdown = new DeveloperDiagnostics.FrameTimeBreakdown(
+                v2CpuJitNanos / div,
+                v2CpuInterpNanos / div,
+                v2GpuCmdNanos / div,
+                0.0,
+                0.0,
+                v2EfbCopyNanos / div,
+                v2PresentNanos / div,
+                v2AudioNanos / div,
+                v2DevModeNanos / div,
+                v2TotalFrameNanos / div,
+                v2FramesSampled);
+        var jitMetrics = DeveloperDiagnostics.JitReportMetrics.from(
+                cpu.jitStats(),
+                org.emu.core.HleMemOpsConfig.gcMemOps(),
+                org.emu.core.HleMemOpsConfig.gcMemBytes(),
+                org.emu.core.HleMemOpsConfig.gcCacheOps());
+        double ipf = frameCounter > 0 ? ((double) cpu.executedInstructions() / frameCounter) : 0.0;
+        String cpuState = cpu.isHalted() ? "Parada" : "Executando";
+        boolean ee = (cpu.msr() & (1 << 15)) != 0;
+        var threadProfiles = java.util.List.of(new DeveloperDiagnostics.ThreadPerfProfile(
+                0, "Gekko Main", cpuState, ipf, cpu.executedInstructions(),
+                cpu.isHalted() ? 100.0 : 0.0, 0.0,
+                cpu.isHalted() ? "halted" : (ee ? "IRQs ativas" : "IRQs mascaradas"),
+                cpu.topPcRegions(20)));
+        double upSec = Math.max(0.001, diagnostics.uptimeMillis() / 1000.0);
+        double effMips = (cpu.totalCpuCycles() / 1_000_000.0) / upSec;
+        double presFps = v2PresentedFrames / upSec;
+        double speedPct = (frameCounter / upSec) * 100.0 / Math.max(1.0, frameRate());
+        var videoCounters = new DeveloperDiagnostics.VideoCounters(
+                gpu.efbCopies(), gpu.efbToTexCopies(), v2PresentedFrames,
+                presFps, speedPct, effMips);
+        return new DeveloperDiagnostics.ReportV2Extras(
+                diagnostics.isEnabled(), breakdown, jitMetrics, threadProfiles,
+                videoCounters, java.util.List.of(), java.util.List.of(),
+                emulatedCpuClockPercent, configuredCpi());
+    }
+
     private DeveloperDiagnostics.InterruptCounter gcIrq(String name, int bit, int sr, int mr, boolean ee) {
         int mask = 1 << bit;
         return new DeveloperDiagnostics.InterruptCounter(
@@ -414,11 +536,17 @@ public final class GameCubeConsole extends ExperimentalConsole implements Develo
             stage = "Boot inicial PowerPC Gekko";
         }
         String cpuState = cpu.isHalted() ? "Parada (halted)" : "Executando";
-        String extra = String.format(
-                "Formato=%s | DVD DMAs=%d | ARAM DMAs=%d | Draws=%d | Tris=%d | EFB→XFB=%d | XFB=0x%08X | DSP ROM=%s",
+        org.emu.core.JitStats.Snapshot js = cpu.jitStats();
+        String clockTag = emulatedCpuClockPercent < ConsoleClock.DEFAULT_CLOCK_PERCENT
+                ? (" | RelógioCPU=" + emulatedCpuClockPercent + "%") : "";
+        String extra = String.format(java.util.Locale.ROOT,
+                "Formato=%s | DVD DMAs=%d | ARAM DMAs=%d | Draws=%d | Tris=%d | EFB→XFB=%d | XFB=0x%08X | DSP ROM=%s | JIT[blk=%d, comp=%d, evict=%d, col=%d, super=%d, %.1f/%.0fMiB]%s",
                 disc.format(), dvd.dmaReadCount(), dsp.arDmaTransfers(), gpu.drawCallCount(),
                 gpu.trianglesDrawn(), gpu.efbCopies(), memory.xfbPhysicalAddress(),
-                firmware.hasDspRoms() ? "presente" : "HLE");
+                firmware.hasDspRoms() ? "presente" : "HLE",
+                js.compiledBlocks(), js.asyncCompletedCompiles(), js.evictedBlocks(),
+                js.cacheCollisions(), js.superblocksCompiled(),
+                js.codeBudgetUsedMiB(), js.codeBudgetMaxMiB(), clockTag);
         return new DeveloperDiagnostics.BootStatus(
                 "Nintendo GameCube", stage, cpuState,
                 String.format("0x%08X", cpu.pc()),

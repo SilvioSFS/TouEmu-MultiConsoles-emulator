@@ -87,6 +87,12 @@ public final class GekkoCpu {
     public void setBlockCacheEnabled(boolean enabled) { this.blockCacheEnabled = enabled; }
     public int jitCompiledBlocks() { return jit.compiledBlockCount(); }
     public long jitExecutions() { return jit.jitExecutions(); }
+    public void setJitCodeBudgetBytes(long bytes) { jit.setCodeBudgetBytes(bytes); }
+    public void setJitAsyncEnabled(boolean enabled) { jit.setAsyncEnabled(enabled); }
+    public void setJitCompileThreshold(int threshold) { jit.setCompileThreshold(threshold); }
+    public boolean awaitJitIdle(long timeoutMs) { return jit.awaitIdle(timeoutMs); }
+    public String jitLastCompileThreadName() { return jit.lastCompileThreadName(); }
+    public void closeJit() { jit.close(); }
 
     public void reset(int entryPc, boolean startHalted) {
         Arrays.fill(gpr, 0);
@@ -140,7 +146,66 @@ public final class GekkoCpu {
         pcRingCursor = 0;
         pcRingCount = 0;
         Arrays.fill(opHistogram, 0L);
+        Arrays.fill(pcRegionKeys, 0);
+        Arrays.fill(pcRegionCounts, 0L);
+        cpuJitNanos = 0L;
+        cpuInterpNanos = 0L;
     }
+
+    // Zero-allocation 256-byte PC region hotspot sampler (128 slots, sampled every 64 blocks)
+    private static final int PC_REGION_SLOTS = 128;
+    private static final int PC_REGION_MASK = PC_REGION_SLOTS - 1;
+    private final int[] pcRegionKeys = new int[PC_REGION_SLOTS];
+    private final long[] pcRegionCounts = new long[PC_REGION_SLOTS];
+    private int pcRegionSampleCounter;
+    private long cpuJitNanos;
+    private long cpuInterpNanos;
+
+    private void recordPcRegionSample(int pcVal, long weight) {
+        int region = pcVal & ~0xFF;
+        if (region == 0) return;
+        int idx = ((region >>> 8) * 0x9E37_79B9) & PC_REGION_MASK;
+        for (int probe = 0; probe < 8; probe++) {
+            int slot = (idx + probe) & PC_REGION_MASK;
+            int k = pcRegionKeys[slot];
+            if (k == region) {
+                pcRegionCounts[slot] += weight;
+                return;
+            }
+            if (k == 0) {
+                pcRegionKeys[slot] = region;
+                pcRegionCounts[slot] = weight;
+                return;
+            }
+        }
+        // Evict lowest-count slot among first 4 probes so hot regions always dominate
+        int victim = idx;
+        long minC = pcRegionCounts[idx];
+        for (int probe = 1; probe < 4; probe++) {
+            int s = (idx + probe) & PC_REGION_MASK;
+            if (pcRegionCounts[s] < minC) {
+                minC = pcRegionCounts[s];
+                victim = s;
+            }
+        }
+        pcRegionKeys[victim] = region;
+        pcRegionCounts[victim] = weight;
+    }
+
+    public List<DeveloperDiagnostics.PcRegionStat> topPcRegions(int limit) {
+        List<DeveloperDiagnostics.PcRegionStat> out = new ArrayList<>();
+        for (int i = 0; i < PC_REGION_SLOTS; i++) {
+            if (pcRegionKeys[i] != 0 && pcRegionCounts[i] > 0L) {
+                int start = pcRegionKeys[i];
+                out.add(new DeveloperDiagnostics.PcRegionStat(start, start + 0xFF, pcRegionCounts[i]));
+            }
+        }
+        out.sort(Comparator.comparingLong(DeveloperDiagnostics.PcRegionStat::samples).reversed());
+        return out.size() > limit ? out.subList(0, limit) : out;
+    }
+
+    public long takeCpuJitNanos() { long v = cpuJitNanos; cpuJitNanos = 0L; return v; }
+    public long takeCpuInterpNanos() { long v = cpuInterpNanos; cpuInterpNanos = 0L; return v; }
 
     public int[] recentPcs() {
         return DeveloperDiagnostics.snapshotRingBuffer(pcRing, pcRingCursor, pcRingCount);
@@ -163,6 +228,8 @@ public final class GekkoCpu {
     public void setDec(int value) { this.dec = value; }
     public boolean isDecPending() { return decPending; }
     public int msr() { return msr; }
+    public int fpscr() { return fpscr; }
+    public void setFpscr(int value) { this.fpscr = value; }
     public void setMsr(int value) { this.msr = value; }
 
     public int gpr(int i) { return gpr[i & 31]; }
@@ -313,7 +380,7 @@ public final class GekkoCpu {
         }
     }
 
-    private boolean hasPendingDecException() {
+    boolean hasPendingDecException() {
         return decPending && mem.hasDecHandler();
     }
 
@@ -322,6 +389,19 @@ public final class GekkoCpu {
      * Timebase (TB) and Decrementer (DEC) ticks at the exact GameCube ratio (CPU / 12 = 40.5 MHz).
      */
     private void advanceClock(int instructions) {
+        if (cpi == 1.0 && instructions >= 0 && instructions <= 1_000_000_000) {
+            totalCpuCycles += instructions;
+            int totalForTb = tbCycleRemainder + instructions;
+            if (totalForTb >= ConsoleClock.GAMECUBE_TIMEBASE_DIVISOR) {
+                int tbTicks = totalForTb / ConsoleClock.GAMECUBE_TIMEBASE_DIVISOR;
+                tbCycleRemainder = totalForTb - tbTicks * ConsoleClock.GAMECUBE_TIMEBASE_DIVISOR;
+                timeBase += tbTicks;
+                decrementDec(tbTicks);
+            } else {
+                tbCycleRemainder = totalForTb;
+            }
+            return;
+        }
         long cycles;
         if (cpi == 1.0) {
             cycles = instructions;
@@ -368,7 +448,7 @@ public final class GekkoCpu {
 
     boolean isBlockValid(int startPage, int endPage, int startVer, int endVer, int globalVer) {
         if ((msr & MSR_EE) != 0 && (mem.hasPendingExternalInterrupt() || hasPendingDecException())) return false;
-        return mem.codePages().isValid(startPage, endPage, startVer, endVer, globalVer);
+        return mem.codePages().isValidFast(startPage, endPage, startVer, endVer, globalVer);
     }
 
     public org.emu.core.JitStats.Snapshot jitStats() { return jit.statsSnapshot(); }
@@ -380,11 +460,14 @@ public final class GekkoCpu {
     public int runSlice(int maxInstructions, boolean sampleDiagTail) {
         if (halted) return 0;
         if (!blockCacheEnabled) {
+            long t0 = System.nanoTime();
             int n = 0;
             while (n < maxInstructions && !halted) {
                 step();
                 n++;
             }
+            cpuInterpNanos += System.nanoTime() - t0;
+            jit.stats().recordInterpInstructions(n);
             return n;
         }
         int n = 0;
@@ -394,12 +477,22 @@ public final class GekkoCpu {
         int repeatedIdlePc = 0;
         int repeatedIdleCount = 0;
         int prevStateHash = 0;
+        // Mode-transition timer: calls nanoTime() only on JIT <-> Interpreter switches & slice edges
+        boolean inJitMode = false;
+        long modeStartNs = System.nanoTime();
         while (n < maxInstructions && !halted) {
             boolean ee = (msr & MSR_EE) != 0;
             if (ee && (mem.hasPendingExternalInterrupt() || (decPending && mem.hasDecHandler()))) {
+                if (inJitMode) {
+                    long now = System.nanoTime();
+                    cpuJitNanos += now - modeStartNs;
+                    modeStartNs = now;
+                    inJitMode = false;
+                }
                 prevBlock = null;
                 repeatedIdleCount = 0;
                 step();
+                jit.stats().recordInterpInstructions(1);
                 n++;
                 continue;
             }
@@ -445,14 +538,44 @@ public final class GekkoCpu {
                 }
             }
             if (block != null && block.length <= safeBudget) {
+                if ((++pcRegionSampleCounter & 63) == 0) {
+                    recordPcRegionSample(curPc, block.length);
+                }
+                if (block.hleKind != GekkoHleMemOps.KIND_NONE && org.emu.core.HleMemOpsConfig.isEnabled()) {
+                    int hleRan = GekkoHleMemOps.tryExecute(block, this, gpr, mem, safeBudget);
+                    if (hleRan > 0) {
+                        jit.stats().recordJitInstructions(hleRan);
+                        if (diag) {
+                            recordPcSample(curPc, block.insns[0], hleRan);
+                        }
+                        n += hleRan;
+                        prevBlock = block;
+                        repeatedIdleCount = 0;
+                        continue;
+                    }
+                }
+                boolean willRunJit = block.compiled != null && jit.isJitEnabled();
+                if (willRunJit != inJitMode) {
+                    long now = System.nanoTime();
+                    if (inJitMode) cpuJitNanos += now - modeStartNs;
+                    else cpuInterpNanos += now - modeStartNs;
+                    modeStartNs = now;
+                    inJitMode = willRunJit;
+                }
                 // For idle candidates, cap first 4 iterations to 1 block so idle-skip detects & fast-forwards in O(1)
                 int execBudget = (block.idleCandidate && repeatedIdleCount < 4) ? block.length : safeBudget;
                 if (diag && ((++diagBlockSampleCounter & 63) == 0)) {
                     recordPcSample(curPc, block.insns[0], block.length * 64);
                 }
-                int ran = jit.executeBlock(block, this, gpr, execBudget);
+                int ran;
+                if (!diag && !block.idleCandidate && willRunJit) {
+                    ran = jit.executeCompiledChain(block, this, gpr, execBudget, ee, mem.hasDecHandler());
+                    prevBlock = jit.lastChainedBlock();
+                } else {
+                    ran = jit.executeBlock(block, this, gpr, execBudget);
+                    prevBlock = block;
+                }
                 n += ran;
-                prevBlock = block;
                 if (block.idleCandidate && pc == curPc) {
                     int h = quickRegHash();
                     if (curPc == repeatedIdlePc && h == prevStateHash) {
@@ -466,9 +589,16 @@ public final class GekkoCpu {
                     repeatedIdleCount = 0;
                 }
             } else {
+                if (inJitMode) {
+                    long now = System.nanoTime();
+                    cpuJitNanos += now - modeStartNs;
+                    modeStartNs = now;
+                    inJitMode = false;
+                }
                 prevBlock = null;
                 int insn = mem.read32(curPc);
                 step();
+                jit.stats().recordInterpInstructions(1);
                 n++;
                 if (insn == 0x4800_0000 && pc == curPc) {
                     if (curPc == repeatedIdlePc) repeatedIdleCount++;
@@ -478,6 +608,9 @@ public final class GekkoCpu {
                 }
             }
         }
+        long endNs = System.nanoTime();
+        if (inJitMode) cpuJitNanos += endNs - modeStartNs;
+        else cpuInterpNanos += endNs - modeStartNs;
         return n;
     }
 
@@ -730,9 +863,11 @@ public final class GekkoCpu {
     private void execBc(int insn, int curPc) {
         int bo = (insn >>> 21) & 31;
         int bi = (insn >>> 16) & 31;
+        // PowerPC 750CL ISA: LK=1 updates LR unconditionally (even if branch is not taken),
+        // matching GekkoJit.
+        if ((insn & 1) != 0) lr = curPc + 4;
         if (branchConditionMet(bo, bi)) {
             int bd = ((insn & 0xFFFC) << 16) >> 16;
-            if ((insn & 1) != 0) lr = curPc + 4;
             pc = (insn & 2) != 0 ? bd : (curPc + bd);
         }
     }
@@ -749,21 +884,23 @@ public final class GekkoCpu {
             case 16 -> { // bclr / blr
                 int bo = (insn >>> 21) & 31;
                 int bi = (insn >>> 16) & 31;
-                if (branchConditionMet(bo, bi)) {
-                    int target = lr & ~3;
-                    if ((insn & 1) != 0) lr = curPc + 4;
+                int target = lr & ~3;
+                boolean taken = branchConditionMet(bo, bi);
+                if ((insn & 1) != 0) lr = curPc + 4;
+                if (taken) {
                     pc = target;
                 }
             }
-            case 50 -> { // rfi
-                msr = (msr & ~0x87C0_FF73) | (srr1 & 0x87C0_FF73);
+            case 50 -> { // rfi (clears POW bit 18 and restores SRR1 bits per PowerPC 750CL §8.2)
+                msr = (msr & ~0x87C4_FF73) | (srr1 & 0x87C0_FF73);
                 pc = srr0 & ~3;
             }
             case 528 -> { // bcctr
                 int bo = (insn >>> 21) & 31;
                 int bi = (insn >>> 16) & 31;
-                if (branchConditionMet(bo | 4, bi)) {
-                    if ((insn & 1) != 0) lr = curPc + 4;
+                boolean taken = branchConditionMet(bo | 4, bi);
+                if ((insn & 1) != 0) lr = curPc + 4;
+                if (taken) {
                     pc = ctr & ~3;
                 }
             }
@@ -821,7 +958,7 @@ public final class GekkoCpu {
             }
             case 11 -> { int res = (int) ((Integer.toUnsignedLong(gpr[rA]) * Integer.toUnsignedLong(gpr[rB])) >>> 32); gpr[rD] = res; if (rc) setCr0(res); } // mulhwu
             case 19 -> gpr[rD] = cr;                                         // mfcr
-            case 20 -> { int ea = eaIdx(rA, rB); gpr[rD] = mem.read32(ea); reserveValid = true; reserveAddr = ea; } // lwarx
+            case 20 -> { int ea = eaIdx(rA, rB) & ~3; gpr[rD] = mem.read32(ea); reserveValid = true; reserveAddr = ea; } // lwarx
             case 23 -> gpr[rD] = mem.read32(eaIdx(rA, rB));                  // lwzx
             case 24 -> { int sh = gpr[rB] & 63; int res = sh < 32 ? (gpr[rD] << sh) : 0; gpr[rA] = res; if (rc) setCr0(res); } // slw
             case 26 -> { int res = Integer.numberOfLeadingZeros(gpr[rD]); gpr[rA] = res; if (rc) setCr0(res); } // cntlzw
@@ -855,9 +992,9 @@ public final class GekkoCpu {
                 for (int i = 0; i < 8; i++) if ((crm & (0x80 >>> i)) != 0) mask |= 0xF << (28 - i * 4);
                 cr = (cr & ~mask) | (gpr[rD] & mask);
             }
-            case 146 -> msr = gpr[rD];                                       // mtmsr
+            case 146 -> msr = gpr[rD] & 0x0005_FF77;                         // mtmsr (implemented 750CL bits)
             case 150 -> { // stwcx.
-                int ea = eaIdx(rA, rB);
+                int ea = eaIdx(rA, rB) & ~3;
                 int eq = 0;
                 if (reserveValid && reserveAddr == ea) {
                     mem.write32(ea, gpr[rD]);
@@ -1006,21 +1143,75 @@ public final class GekkoCpu {
         switch (xo10) {
             case 0, 32 -> cmpFloat(crfD(insn), ps0[a], ps0[b]);          // fcmpu / fcmpo
             case 12 -> ps0[d] = (float) ps0[b];                          // frsp
-            case 14 -> ps0[d] = Double.longBitsToDouble(0xFFF8_0000_0000_0000L | Integer.toUnsignedLong((int) Math.rint(ps0[b]))); // fctiw
-            case 15 -> ps0[d] = Double.longBitsToDouble(0xFFF8_0000_0000_0000L | Integer.toUnsignedLong((int) ps0[b])); // fctiwz
+            case 14 -> ps0[d] = Double.longBitsToDouble(
+                    0xFFF8_0000_0000_0000L | Integer.toUnsignedLong(fctiwConvert(ps0[b], fpscr & 3))); // fctiw
+            case 15 -> ps0[d] = Double.longBitsToDouble(
+                    0xFFF8_0000_0000_0000L | Integer.toUnsignedLong(fctiwConvert(ps0[b], 1))); // fctiwz
+            case 38 -> fpscr |= (1 << (31 - d)) & ~0x6000_0000;          // mtfsb1
             case 40 -> ps0[d] = -ps0[b];                                 // fneg
+            case 64 -> {                                                 // mcrfs
+                int bf = crfD(insn);
+                int bfa = (insn >>> 18) & 7;
+                int shift = 28 - bfa * 4;
+                setCrField(bf, (fpscr >>> shift) & 0xF);
+                fpscr &= ~(0x9FF8_0700 & (0xF << shift));
+            }
+            case 70 -> fpscr &= ~((1 << (31 - d)) & ~0x6000_0000);       // mtfsb0
             case 72 -> ps0[d] = ps0[b];                                  // fmr
+            case 134 -> {                                                // mtfsfi
+                int bf = crfD(insn);
+                int imm = (insn >>> 12) & 0xF;
+                int shift = 28 - bf * 4;
+                int mask = (0xF << shift) & ~0x6000_0000;
+                fpscr = (fpscr & ~mask) | ((imm << shift) & mask);
+            }
             case 136 -> ps0[d] = -Math.abs(ps0[b]);                      // fnabs
             case 264 -> ps0[d] = Math.abs(ps0[b]);                       // fabs
             case 583 -> ps0[d] = Double.longBitsToDouble(0xFFF8_0000_0000_0000L | Integer.toUnsignedLong(fpscr)); // mffs
-            case 711 -> fpscr = (int) Double.doubleToRawLongBits(ps0[b]); // mtfsf
+            case 711 -> {                                                // mtfsf (honors 8-bit FM nibble mask)
+                int fm = (insn >>> 17) & 0xFF;
+                int mask = 0;
+                for (int i = 0; i < 8; i++) {
+                    if ((fm & (0x80 >>> i)) != 0) mask |= 0xF << (28 - i * 4);
+                }
+                mask &= ~0x6000_0000;
+                int val = (int) Double.doubleToRawLongBits(ps0[b]);
+                fpscr = (fpscr & ~mask) | (val & mask);
+            }
             default -> { }
         }
+    }
+
+    /**
+     * PowerPC 750CL §8.2 fctiw/fctiwz conversion honoring FPSCR[RN] (0=nearest-even,
+     * 1=toward-zero, 2=+Inf, 3=-Inf) and saturating NaN/out-of-range inputs to 0x80000000/0x7FFFFFFF.
+     */
+    private static int fctiwConvert(double v, int roundingMode) {
+        if (Double.isNaN(v) || v <= -2147483648.0) return Integer.MIN_VALUE;
+        if (v >= 2147483647.0) return Integer.MAX_VALUE;
+        double rounded = switch (roundingMode & 3) {
+            case 1 -> v >= 0.0 ? Math.floor(v) : Math.ceil(v); // toward zero
+            case 2 -> Math.ceil(v);                            // toward +Inf
+            case 3 -> Math.floor(v);                           // toward -Inf
+            default -> Math.rint(v);                           // round to nearest, ties to even
+        };
+        if (rounded <= -2147483648.0) return Integer.MIN_VALUE;
+        if (rounded >= 2147483647.0) return Integer.MAX_VALUE;
+        return (int) rounded;
     }
 
     // ---- Gekko Paired Singles (op 4, 56, 57, 60, 61) ----
 
     private void execPairedSingles(int insn) {
+        int xo6 = (insn >>> 1) & 63;
+        if (xo6 == 6 || xo6 == 38) {
+            execPsqLoadIndexed(insn, xo6 == 38); // psq_lx / psq_lux
+            return;
+        }
+        if (xo6 == 7 || xo6 == 39) {
+            execPsqStoreIndexed(insn, xo6 == 39); // psq_stx / psq_stux
+            return;
+        }
         int xo5 = (insn >>> 1) & 31;
         int xo10 = (insn >>> 1) & 1023;
         int d = rd(insn), a = ra(insn), b = rb(insn), c = (insn >>> 6) & 31;
@@ -1093,6 +1284,37 @@ public final class GekkoCpu {
         if (update && rA != 0) gpr[rA] = ea;
     }
 
+    private void execPsqLoadIndexed(int insn, boolean update) {
+        int rD = rd(insn), rA = ra(insn), rB = rb(insn);
+        boolean w = ((insn >>> 10) & 1) != 0;
+        int i = (insn >>> 7) & 7;
+        int ea = update ? eaIdxUpdate(rA, rB) : eaIdx(rA, rB);
+        int gq = gqr[i];
+        int ldType = (gq >>> 16) & 7;
+        int ldScale = (gq >>> 24) & 63;
+        float scale = (float) Math.scalb(1.0, -signExtend6(ldScale));
+        int elemSize = psqElemSize(ldType);
+        double v0 = readPsqValue(ea, ldType, scale);
+        double v1 = w ? 1.0 : readPsqValue(ea + elemSize, ldType, scale);
+        setPs(rD, v0, v1);
+        if (update && rA != 0) gpr[rA] = ea;
+    }
+
+    private void execPsqStoreIndexed(int insn, boolean update) {
+        int rS = rd(insn), rA = ra(insn), rB = rb(insn);
+        boolean w = ((insn >>> 10) & 1) != 0;
+        int i = (insn >>> 7) & 7;
+        int ea = update ? eaIdxUpdate(rA, rB) : eaIdx(rA, rB);
+        int gq = gqr[i];
+        int stType = gq & 7;
+        int stScale = (gq >>> 8) & 63;
+        float scale = (float) Math.scalb(1.0, signExtend6(stScale));
+        int elemSize = psqElemSize(stType);
+        writePsqValue(ea, stType, ps0[rS], scale);
+        if (!w) writePsqValue(ea + elemSize, stType, ps1[rS], scale);
+        if (update && rA != 0) gpr[rA] = ea;
+    }
+
     private double readPsqValue(int ea, int type, float scale) {
         return switch (type) {
             case 4 -> (mem.read8(ea) & 0xFF) * scale;
@@ -1105,12 +1327,20 @@ public final class GekkoCpu {
 
     private void writePsqValue(int ea, int type, double value, float scale) {
         switch (type) {
-            case 4 -> mem.write8(ea, Math.max(0, Math.min(255, (int) Math.round(value * scale))));
-            case 5 -> mem.write16(ea, Math.max(0, Math.min(65535, (int) Math.round(value * scale))));
-            case 6 -> mem.write8(ea, Math.max(-128, Math.min(127, (int) Math.round(value * scale))));
-            case 7 -> mem.write16(ea, Math.max(-32768, Math.min(32767, (int) Math.round(value * scale))));
+            case 4 -> mem.write8(ea, clampPsqInt(value * scale, 0, 255));
+            case 5 -> mem.write16(ea, clampPsqInt(value * scale, 0, 65535));
+            case 6 -> mem.write8(ea, clampPsqInt(value * scale, -128, 127));
+            case 7 -> mem.write16(ea, clampPsqInt(value * scale, -32768, 32767));
             default -> mem.write32(ea, Float.floatToRawIntBits((float) value));
         }
+    }
+
+    private static int clampPsqInt(double scaled, int min, int max) {
+        if (Double.isNaN(scaled)) return Math.max(min, 0);
+        if (scaled <= min) return min;
+        if (scaled >= max) return max;
+        long r = Math.round(scaled);
+        return r < min ? min : (r > max ? max : (int) r);
     }
 
     private static int psqElemSize(int type) {
@@ -1163,10 +1393,13 @@ public final class GekkoCpu {
             case 18 -> dsisr = val;
             case 19 -> dar = val;
             case 22 -> {
+                int prev = dec;
                 dec = val;
-                // PowerPC 750CL / Gekko User's Manual §4.5.10: writing DEC with sign bit (MSB) = 1
-                // latches a pending decrementer exception; writing MSB = 0 does not clear an already-pending one.
-                if (val < 0) {
+                // PowerPC 750CL / Gekko User's Manual §4.5.10: mtspr DEC latches a decrementer
+                // exception ONLY on a 0 -> 1 transition of bit 0 (sign bit). Writing negative when
+                // bit 0 is already 1 does NOT generate a new exception; writing a non-negative value
+                // does NOT clear an already-pending exception, and resets bit 0 to 0.
+                if (prev >= 0 && val < 0) {
                     if (!decPending) {
                         decIrqGenerated++;
                     }
@@ -1203,7 +1436,10 @@ public final class GekkoCpu {
         }
         srr0 = pc;
         srr1 = msr & 0x87C0_FFFF;
-        msr &= ~MSR_EE;
+        // PowerPC 750CL / Gekko User's Manual Table 4-7:
+        // Clear POW, EE, PR, FP, FE0, SE, BE, FE1, IR, DR, RI and copy ILE (bit 16) to LE (bit 0).
+        int le = (msr >>> 16) & 1;
+        msr = (msr & ~0x0004_EF33) | le;
         pc = vector;
     }
 

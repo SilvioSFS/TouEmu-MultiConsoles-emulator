@@ -4,14 +4,21 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Clean-room, zero-dependency JVM bytecode (.class v61 / Java 17) emitter and hidden-class loader
@@ -156,9 +163,46 @@ public final class JvmBytecodeEmitter {
         return DEFINE_HIDDEN_CLASS != null;
     }
 
+    private static final AtomicLong HIDDEN_CLASSES_DEFINED = new AtomicLong();
+    private static final AtomicLong HIDDEN_CLASSES_UNLOADED = new AtomicLong();
+    private static final AtomicLong HIDDEN_CLASS_BYTES_TOTAL = new AtomicLong();
+    private static final ReferenceQueue<Class<?>> HIDDEN_CLASS_REF_QUEUE = new ReferenceQueue<>();
+    private static final Set<WeakReference<Class<?>>> LIVE_HIDDEN_REFS = ConcurrentHashMap.newKeySet();
+
     /** Returns true when JVM hidden-class dynamic bytecode recompilation is available on this runtime. */
     public static boolean isJitSupported() {
         return JIT_SUPPORTED;
+    }
+
+    /** Total number of JIT hidden classes defined since JVM startup. */
+    public static long hiddenClassesDefinedTotal() {
+        return HIDDEN_CLASSES_DEFINED.get();
+    }
+
+    /** Number of JIT hidden classes observed as unloaded by GC since JVM startup. */
+    public static long hiddenClassesUnloadedTotal() {
+        drainUnloadedHiddenClasses();
+        return HIDDEN_CLASSES_UNLOADED.get();
+    }
+
+    /** Estimated live JIT hidden classes currently loaded in JVM metaspace. */
+    public static long hiddenClassesLiveCount() {
+        drainUnloadedHiddenClasses();
+        return Math.max(0L, HIDDEN_CLASSES_DEFINED.get() - HIDDEN_CLASSES_UNLOADED.get());
+    }
+
+    /** Cumulative bytecode bytes emitted for JIT hidden classes. */
+    public static long hiddenClassBytesTotal() {
+        return HIDDEN_CLASS_BYTES_TOTAL.get();
+    }
+
+    private static void drainUnloadedHiddenClasses() {
+        Reference<? extends Class<?>> ref;
+        while ((ref = HIDDEN_CLASS_REF_QUEUE.poll()) != null) {
+            if (LIVE_HIDDEN_REFS.remove(ref)) {
+                HIDDEN_CLASSES_UNLOADED.incrementAndGet();
+            }
+        }
     }
 
     /**
@@ -172,10 +216,14 @@ public final class JvmBytecodeEmitter {
             throw new UnsupportedOperationException("Recompilador JIT indisponível neste runtime.");
         }
         try {
+            drainUnloadedHiddenClasses();
             MethodHandles.Lookup hidden = (MethodHandles.Lookup) DEFINE_HIDDEN_CLASS.invoke(
                     lookup, classBytes, Boolean.TRUE, EMPTY_CLASS_OPTIONS);
             Class<?> cls = hidden.lookupClass();
             Object instance = cls.getDeclaredConstructor().newInstance();
+            HIDDEN_CLASSES_DEFINED.incrementAndGet();
+            HIDDEN_CLASS_BYTES_TOTAL.addAndGet(classBytes != null ? classBytes.length : 0L);
+            LIVE_HIDDEN_REFS.add(new WeakReference<>(cls, HIDDEN_CLASS_REF_QUEUE));
             return iface.cast(instance);
         } catch (Throwable t) {
             throw new IllegalStateException("Falha ao carregar bloco JIT em bytecode JVM", t);
@@ -196,8 +244,8 @@ public final class JvmBytecodeEmitter {
 
     private final int thisClassIdx;
     private final int superClassIdx;
-    private final int ifaceClassIdx;
-    private final int objectInitRef;
+    private final int ifaceClassIdx; // 0 when extending an abstract superclass directly
+    private final int superInitRef;
     private final int methodNameIdx;
     private final int methodDescIdx;
     private final int codeAttrNameIdx;
@@ -223,10 +271,23 @@ public final class JvmBytecodeEmitter {
 
     public JvmBytecodeEmitter(String classInternalName, String ifaceInternalName,
                               String methodName, String methodDescriptor) {
+        this(classInternalName, "java/lang/Object", ifaceInternalName, methodName, methodDescriptor);
+    }
+
+    /**
+     * Emits a hidden class extending {@code superInternalName} (pass {@code null} for
+     * {@code ifaceInternalName} to use O(1) {@code invokevirtual} dispatch on an abstract base
+     * class instead of megamorphic {@code invokeinterface} scans).
+     */
+    public JvmBytecodeEmitter(String classInternalName, String superInternalName,
+                              String ifaceInternalName, String methodName, String methodDescriptor) {
+        String superName = (superInternalName == null || superInternalName.isEmpty())
+                ? "java/lang/Object" : superInternalName;
         this.thisClassIdx = classConst(classInternalName);
-        this.superClassIdx = classConst("java/lang/Object");
-        this.ifaceClassIdx = classConst(ifaceInternalName);
-        this.objectInitRef = methodRef("java/lang/Object", "<init>", "()V");
+        this.superClassIdx = classConst(superName);
+        this.ifaceClassIdx = (ifaceInternalName != null && !ifaceInternalName.isEmpty())
+                ? classConst(ifaceInternalName) : 0;
+        this.superInitRef = methodRef(superName, "<init>", "()V");
         this.methodNameIdx = utf8(methodName);
         this.methodDescIdx = utf8(methodDescriptor);
         this.codeAttrNameIdx = utf8("Code");
@@ -571,8 +632,12 @@ public final class JvmBytecodeEmitter {
             out.writeShort(0x0031); // ACC_PUBLIC | ACC_FINAL | ACC_SUPER
             out.writeShort(thisClassIdx);
             out.writeShort(superClassIdx);
-            out.writeShort(1); // 1 interface
-            out.writeShort(ifaceClassIdx);
+            if (ifaceClassIdx != 0) {
+                out.writeShort(1); // 1 interface
+                out.writeShort(ifaceClassIdx);
+            } else {
+                out.writeShort(0); // extends abstract superclass directly
+            }
 
             // Fields (0)
             out.writeShort(0);
@@ -583,8 +648,6 @@ public final class JvmBytecodeEmitter {
             // Method 1: public <init>()V { super(); }
             int initName = utf8("<init>");
             int initDesc = utf8("()V");
-            // Wait: utf8 may have added new entries AFTER cpBytes was written!
-            // Ensure initName/initDesc are already in pool? They ARE — objectInitRef already called utf8("<init>") & utf8("()V")!
             out.writeShort(0x0001); // ACC_PUBLIC
             out.writeShort(initName);
             out.writeShort(initDesc);
@@ -596,7 +659,7 @@ public final class JvmBytecodeEmitter {
             out.writeInt(5);   // code length
             out.writeByte(0x2A); // aload_0
             out.writeByte(OP_INVOKESPECIAL);
-            out.writeShort(objectInitRef);
+            out.writeShort(superInitRef);
             out.writeByte(OP_RETURN);
             out.writeShort(0); // exception_table_length
             out.writeShort(0); // attributes_count

@@ -23,9 +23,13 @@ import org.lwjgl.sdl.SDLVideo;
 import org.lwjgl.system.MemoryStack;
 
 import java.nio.IntBuffer;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
+import javax.swing.SwingUtilities;
 
 /**
  * Dedicated single-threaded offscreen OpenGL 3.3 Core context manager:
@@ -93,7 +97,12 @@ public final class GlContext implements AutoCloseable, GraphicsBackend.TimingSou
     private volatile boolean syncDone;
     private volatile Throwable taskError;
     private volatile boolean shutdownRequested;
+    private volatile GraphicsBackend.GpuError lastGlError;
+    private volatile String activeOp = "IDLE";
     private long asyncCommandsSubmitted;
+    private static final long SYNC_TIMEOUT_NANOS = 2_500_000_000L;
+    private static final long EDT_SYNC_TIMEOUT_NANOS = 500_000_000L;
+    private static final DateTimeFormatter ERR_TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
 
     private GlContext() {
         this.glThread = new Thread(this::glThreadMain, "TouEmu-GL-" + THREAD_SEQ.getAndIncrement());
@@ -111,10 +120,17 @@ public final class GlContext implements AutoCloseable, GraphicsBackend.TimingSou
         }
         GlContext ctx = new GlContext();
         ctx.glThread.start();
+        long initDeadline = System.nanoTime() + 5_000_000_000L;
         synchronized (ctx) {
             while (!ctx.initReady) {
+                long remMs = (initDeadline - System.nanoTime()) / 1_000_000L;
+                if (remMs <= 0L) {
+                    ctx.close();
+                    GpuRendererConfig.reportOpenGlInfo(false, "", "", "", false);
+                    return null;
+                }
                 try {
-                    ctx.wait();
+                    ctx.wait(Math.min(25L, remMs));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     ctx.close();
@@ -157,26 +173,31 @@ public final class GlContext implements AutoCloseable, GraphicsBackend.TimingSou
             Runnable task = commandQueue.poll();
             if (task == null) {
                 if (shutdownRequested) break;
-                if (++emptySpins <= 16) {
+                if (++emptySpins <= 2) {
                     Thread.onSpinWait();
                     continue;
                 }
                 glParked = true;
                 if (commandQueue.isEmpty() && !shutdownRequested) {
-                    LockSupport.parkNanos(500_000L);
+                    LockSupport.parkNanos(1_000_000L);
                 }
                 glParked = false;
                 emptySpins = 0;
                 continue;
             }
             emptySpins = 0;
+            activeOp = "GL_TASK";
             try {
                 task.run();
             } catch (Throwable t) {
-                // Async task exception (sync tasks capture into taskError inside their wrapper)
+                lastGlError = new GraphicsBackend.GpuError(
+                        -1, t.getClass().getSimpleName(), "glThreadAsync: " + t.getMessage(),
+                        ERR_TIME.format(LocalTime.now()), false, t instanceof OutOfMemoryError);
                 if (DEBUG_GL) {
                     t.printStackTrace(System.err);
                 }
+            } finally {
+                activeOp = "IDLE";
             }
         }
 
@@ -216,6 +237,17 @@ public final class GlContext implements AutoCloseable, GraphicsBackend.TimingSou
 
     public long asyncCommandsSubmitted() { return asyncCommandsSubmitted; }
 
+    public GraphicsBackend.GpuError lastGlError() { return lastGlError; }
+
+    public String queueLockStateSummary() {
+        return String.format(Locale.ROOT,
+                "GL thread=%s(%s), cmdQ=%d/%d(drop=%d), op=%s, parked=%s%s",
+                glThread.getName(), glThread.getState(),
+                commandQueue.approxSize(), commandQueue.capacity(), commandQueue.droppedOnTimeoutCount(),
+                activeOp, glParked,
+                lastGlError != null ? (", lastErr=" + lastGlError.formattedSummary()) : "");
+    }
+
     /**
      * Executes {@code task} synchronously on this context's dedicated OpenGL thread where the
      * context is permanently current. Drains all preceding async commands in strict FIFO order.
@@ -251,7 +283,16 @@ public final class GlContext implements AutoCloseable, GraphicsBackend.TimingSou
                 LockSupport.unpark(glThread);
             }
             int waitSpins = 0;
+            long timeoutNs = SwingUtilities.isEventDispatchThread() ? EDT_SYNC_TIMEOUT_NANOS : SYNC_TIMEOUT_NANOS;
+            long deadline = System.nanoTime() + timeoutNs;
             while (!syncDone && !shutdownRequested && glThread.isAlive()) {
+                if (System.nanoTime() >= deadline) {
+                    lastGlError = new GraphicsBackend.GpuError(
+                            -1, "GL_TIMEOUT", "runSync(timeout " + (timeoutNs / 1_000_000L) + "ms, op=" + activeOp + ")",
+                            ERR_TIME.format(LocalTime.now()), false, false);
+                    waitingCaller = null;
+                    throw new IllegalStateException("Timeout aguardando thread OpenGL (" + activeOp + ")");
+                }
                 if (++waitSpins <= 8) {
                     Thread.onSpinWait();
                 } else {

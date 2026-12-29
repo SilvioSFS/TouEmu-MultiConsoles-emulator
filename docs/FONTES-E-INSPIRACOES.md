@@ -550,6 +550,78 @@ Esta política vale para **toda nova integração de console** e para **toda gra
 
 ---
 
+## Reescrita dos Recompiladores JIT Gekko e ARM11 (Roadmap Mestre · Marco A2 — implementação limpa MIT)
+
+- **Escopo:** gerenciador de orçamento de código LRU (`JitCodeBudgetLru`), compilador assíncrono fora da thread de emulação (`JitAsyncCompiler`), extensão de classe-base abstrata no emissor (`JvmBytecodeEmitter`), caminhos inlineáveis de invalidação (`CodePageInvalidator`), telemetria expandida (`JitStats`), reescrita completa de `GekkoJit` + `GameCubeMemory.fastRead*/fastWrite*` (`gamecube/`), reescrita completa de `Arm11Jit` + tabela plana `fastPages`/`fastReadPages` em `N3dsMemory` (`3ds/`), ajuste JVM para 4 núcleos em `ui/pom.xml` e suíte diferencial/carga `MarcoA2JitRewriteTest` (`ui/`).
+- **Documentação técnica pública consultada:**
+  - *IBM PowerPC 750CL / Gekko RISC Microprocessor User's Manual* (semântica de `CR0`, `XER`, deslocamentos/rotações, instruções indexadas com atualização `lwzux`/`stwux`, `cntlzw`, `mfcr`, `eqv`/`orc`/`nand`, convenção de sub-rotinas `bl`/`blr`).
+  - *ARM Architecture Reference Manual (ARMv6K / ARM11 MPCore)* (flags `NZCV` em operações lógicas vs. aritméticas — preservação de `C`/`V` entre `CMP` e `TST` —, modo condicional por instrução, `LDM`/`STM`/`POP {..., pc}`, acessos de meia-palavra/byte com sinal, instruções de mídia ARMv6 `UXT*`/`SXT*`/`REV`, `CLZ` e registrador TLS `MRC p15, 0, Rd, c13, c0, 3`).
+  - *The Java Virtual Machine Specification (Java SE 17)* — §4 (*The class File Format*), §6 (*The Java Virtual Machine Instruction Set*) e `MethodHandles.Lookup.defineHiddenClass` (classes ocultas coletáveis pelo GC quando todas as referências fortes são liberadas, despacho `invokevirtual` por vtable via superclasse abstrata).
+- **Emuladores e compiladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (cache de blocos indexado por páginas de 4 KiB com invalidação granular por página sem colisões de hash direto, alocação de registradores quentes, cálculo preguiçoso de `CR0`, ligação direta entre blocos e acesso rápido *fastmem* à MEM1).
+  - **Citra / Azahar (Dynarmic)** (tabela hierárquica por páginas de 4 KiB para espaço virtual de 512 MiB, cálculo preguiçoso de flags `NZCV` com fusão de comparação + salto condicional, inlining de funções folha curtas e invalidação por página preservando contadores de aquecimento).
+  - **Técnicas clássicas de compilação JIT (HotSpot / LuaJIT / literatura pública de *trace & superblock compilation*):** formação de superblocos com saídas laterais exatas em desvios condicionais para a frente, proibição de fusão de arestas de retorno (*back-edges*) para evitar defasagem de blocos, descarte LRU por orçamento de memória de código gerado e compilação assíncrona em thread de baixa prioridade com fila limitada não-bloqueante.
+- **Técnicas adotadas e validação:**
+  - **Eliminação dos dois defeitos estruturais confirmados:** troca do teto fixo `MAX_COMPILED_CLASSES = 2048` por `JitCodeBudgetLru` (padrão `96 MiB`, contadores vivos subindo e descendo, coleta de classes ocultas) e troca do cache direto de `128 KiB` por tabelas lazy de páginas de `4 KiB` (`0` colisões, preservação de contadores `pageHits`/`hitDir`).
+  - **Validação rigorosa (`MarcoA2JitRewriteTest`):** equivalência bit-a-bit contra os interpretadores em `2.500` blocos PowerPC Gekko + `2.500` blocos ARM11 variados, carga com `10.500` blocos distintos por console sob orçamento reduzido de `4 MiB`, invalidação por página e matriz de ajuste JVM para 4 núcleos (`-XX:CICompilerCount=2 -XX:ReservedCodeCacheSize=384m -Dtouemu.jit.codeBudgetMiB=96 -Dtouemu.jit.compileThreshold=32`).
+
+---
+
+## Otimização de Custo por Quadro, Y2R/DisplayTransfer, HLE de Memória e Idle Skip Reforçado (Roadmap Mestre · Marco A3 — implementação limpa MIT)
+
+- **Escopo:** proteção SMC por linha de 64 bytes + revalidação por palavra (`CodePageInvalidator`, `GekkoJit`, `Arm11Jit`), deduplicação de captura de texturas no Modo Desenvolvedor (`DeveloperDiagnostics`, `FlipperGpu`, `Pica200Gpu`), conversão `y2r:u` rápida sem alocações e operações de memória em bloco (`N3dsKernelHle`, `N3dsMemory`, `Pica200Gpu`), decodificadores de textura por ladrilho (`FlipperGpu`), caminhos quentes Vulkan sem alocações + `DisplayTransfer` 100% assíncrono (`GameCubeVulkanBackend`, `N3dsVulkanBackend`, `FlipperShaderGen`, `PicaShaderGen`), modo de dois núcleos GPU sem espera ocupada (`VkContext`, `GlContext`), aceleração HLE segura e desligável de `memcpy`/`memset`/`memmove`/cache (`HleMemOpsConfig`, `GekkoHleMemOps`, `Arm11HleMemOps`, `EmulatorWindow`) e idle skipping reforçado (`GekkoJit`, `Arm11Jit`, `N3dsKernelHle`), validados por `MarcoA3PerfAndHleTest`.
+- **Documentação técnica pública consultada:**
+  - *IBM PowerPC 750CL / Gekko User's Manual* (instruções `lwzu`/`stwu`/`lbzu`/`stbu`, `bdnz`, `dcbf`/`dcbst`/`dcbi`/`icbi`/`dcbz`, barreira `sync`/`eieio`/`isync` e semântica exata de borda do `DEC`).
+  - *YAGCD* (formatos de ladrilho de texturas GX `I4`/`I8`/`IA4`/`IA8`/`RGB565`/`RGB5A3`/`RGBA8`/`CI4`/`CI8`/`CMPR`, ARAM DMA, registradores VI/DSP para polling ocioso).
+  - *ARM Architecture Reference Manual (ARMv6K / ARM11)* (encodificação `LDR`/`STR`/`LDRB`/`STRB` pós-indexados, `LDMIA!`/`STMIA!`, flags `NZCV` de `SUBS` e desvios condicionais `BNE`/`BCS`/`BGE`/`BGT`).
+  - [3dbrew — Y2RU Services](https://www.3dbrew.org/wiki/Y2RU_Services), [3dbrew — GSP Services (`DisplayTransfer`, `TextureCopy`, `MemoryFill`, `RequestDma`)](https://www.3dbrew.org/wiki/GSP_Services) e conversão pública ITU-R BT.601 YUV→RGB com ordem Z / Morton 8×8 do PICA200.
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (granularidade de linha de cache/comparação de palavras em falso compartilhamento de páginas de código, decodificação de texturas GX por ladrilho com LUTs de canal, HLE seguro por assinatura de laços de cópia/preenchimento/cache do Dolphin SDK e idle skipping para retrace VI, `__OSIdleThread`, memória e caixas de correio do DSP).
+  - **Citra / Azahar** (conversão Y2R em lote sobre páginas contíguas com tabela Morton pré-computada, transferências `DisplayTransfer`/`TextureCopy` mantidas assíncronas na GPU sem readback síncrono e avanço imediato do `SystemTick` quando todas as threads estão bloqueadas).
+- **Técnicas adotadas:**
+  - **Precisão preservada:** `HleMemOpsConfig` pode ser desligado em tempo real no menu ou por `-Dtouemu.hle.memops=false`; todo padrão HLE valida sobreposição, limites de memória, SMC do próprio laço e atualiza `CTR`/`CR`/`CPSR`/`PC`/ciclos de forma idêntica bit-a-bit ao interpretador (validado por `MarcoA3PerfAndHleTest`).
+  - **Baixo uso de CPU em 4 núcleos:** `VkContext` e `GlContext` estacionam via `LockSupport.parkNanos(1 ms)` após 2 giros com despertar imediato por `LockSupport.unpark`, eliminando queima de núcleo por espera ocupada.
+
+---
+
+## Métricas, Relatório de Diagnóstico v2 e Entrada em Segundo Plano (Roadmap Mestre · Marco A4 — implementação limpa MIT)
+
+- **Escopo:** métricas separadas de apresentação (`FPS`), velocidade emulada (`%`) e desempenho efetivo (`MIPS`) em `Console`/`EmulationLoop`/`EmulatorWindow`; contrato e formatador de Relatório v2 (`[13..16]`) em `DeveloperDiagnostics` e `JitStats` (`core/`, Java 17 puro); instrumentação de divisão por etapa, amostrador zero-alocação de 128 regiões de PC de 256 bytes, contabilidade exata de tempo bloqueado por thread em ticks emulados e captura de framebuffers internos/tela (`GekkoCpu`, `GekkoJit`, `FlipperGpu`, `GameCubeConsole`, `Arm11Cpu`, `Arm11Jit`, `N3dsKernelHle`, `Pica200Gpu`, `N3dsConsole`); exportação de pacotes `.txt` + PNGs com luminância média e auto-relatório de 60 s mesmo com Modo Desenvolvedor desligado (`FrameDumpExporter`, `EmulationLoop`, `EmulatorWindow`); retenção de execução/entrada em segundo plano e injeção de pulsos virtuais no Modo Desenvolvedor (`InputController`, `DeveloperDiagnosticsDialog`); e suíte `MarcoA4MetricsReportV2Test`.
+- **Documentação técnica pública consultada:**
+  - *ITU-R Recommendation BT.709* (coeficientes padronizados de luminância relativa $Y = 0{,}2126 R + 0{,}7152 G + 0{,}0722 B$ aplicados no diagnóstico automático de tela preta / baixa luminância em `DeveloperDiagnostics.meanLuminance`).
+  - *YAGCD* (layout de saída XFB vs. EFB interno no GameCube) e [3dbrew — GPU / LCD Framebuffers](https://www.3dbrew.org/wiki/GPU) (telas rotacionadas `400×240` superior, `320×240` inferior e color buffer interno da PICA200 no 3DS).
+- **Emuladores e ferramentas usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (separação explícita entre FPS de apresentação, velocidade de emulação em `%` e desempenho de CPU; opção de manter controle/execução ativos sem foco de janela durante depuração).
+  - **Citra / Azahar** (perfil de threads ARM11 com estado de espera/bloqueio e inspeção separada das telas superior, inferior e alvo interno da PICA200).
+  - **Técnicas públicas de perfilagem de baixo custo:** amostragem periódica de regiões de PC de 256 bytes em tabela primitiva aberta sem alocações e medição por transição de modo (JIT vs. interpretador) para custo desprezível com Modo Desenvolvedor desligado.
+
+---
+
+## Verificações de Lógica do GameCube e do Nintendo 3DS (Roadmap Mestre · Marco A5 — implementação limpa MIT)
+
+- **Escopo:** semântica exata de escrita em `DEC`, instruções PowerPC Gekko (`psq_lx`/`psq_lux`/`psq_stx`/`psq_stux`, overflow-safe `writePsqValue`, `dcbz_l` em Locked L1 Cache, `lwarx`/`stwcx.` alinhados, `bcl`/`bclrl`/`bcctrl` atualizando `LR` incondicionalmente, `mtmsr`/`sc`/`rfi` com limpeza real de bits `MSR`), arredondamento FPU (`fctiw` nos 4 modos `FPSCR[RN]`, saturação `NaN`/overflow, `mtfsf` com máscara `FM`, `mtfsfi`/`mtfsb0`/`mtfsb1`/`mcrfs`), registrador `AI_AIIT` (`0xCC006C0C`) → `PI_IRQ_AI`, comandos DI `0xA8000040`/`0xE1`/`0xE2`/`0xE3`/`0xE4` + decodificador DTK ADPCM de 32 bytes (`GekkoCpu`, `GekkoJit`, `GameCubeMemory`, `GameCubeAudio`, `GameCubeDvd`, `GameCubeConsole`); e no Nintendo 3DS: contabilidade exata de `DSP:Event` por `(interrupt, channel)` (`Atendidas <= Geradas` sempre), coalescência `ONESHOT` de `HID:Pad` e serviços HLE (`ps:ps`, `pm:app`, `ns:s`, `csnd:SND`, `mic:u`, `soc:U`, `http:C`, `nwm::UDS`, `err:f`, `gsp::Lcd`, `news:u` + encaminhamento seguro) em `N3dsKernelHle`, validados por `MarcoA5LogicVerificationTest`.
+- **Documentação técnica pública consultada:**
+  - *IBM PowerPC 750CL / Gekko User's Manual* — §4.5.10 (exceção do Decrementador disparada apenas em transição `0 → 1` do bit 0/MSB em contagem ou `mtspr DEC`), Tabela 4-7 (bits de `MSR` limpos/preservados ao tomar exceção e em `rfi`), §8.2 (`bc`/`bclr`/`bcctr` com `LK=1`, `fctiw`/`fctiwz` modos `FPSCR[RN]` e saturação, `mtfsf`/`mtfsfi`/`mtfsb0`/`mtfsb1`/`mcrfs`, `psq_lx`/`psq_lux`/`psq_stx`/`psq_stux`, `dcbz`/`dcbz_l`, `lwarx`/`stwcx.`).
+  - [YAGCD — Yet Another GameCube Documentation](https://www.gc-forever.com/yagcd/) — §5.6 (registradores `AI`: `AICR`, `AIVR`, `AISCNT`, `AIIT` `0xCC006C0C` e interrupção `PI_IRQ_AI`), §5.8 (comandos DI `0x12`, `0xA8000040`, `0xAB`, `0xE0..0xE4` e formato de streaming de áudio DTK ADPCM de 32 bytes / 28 amostras estéreo por bloco) e §12 (cartão de memória EXI).
+  - [3dbrew wiki](https://www.3dbrew.org/wiki/Main_Page) — [`DSP::RegisterInterruptEvents`](https://www.3dbrew.org/wiki/DSP:RegisterInterruptEvents) (tabela `(interrupt, channel)` e desregistro com handle nulo), [`HID:GetIPCHandles`](https://www.3dbrew.org/wiki/HID:GetIPCHandles) (`pad0` vs. `pad1` touchscreen com reset `ONESHOT`), [`PS_Services`](https://www.3dbrew.org/wiki/PS_Services), [`PM_Services`](https://www.3dbrew.org/wiki/PM_Services), [`NS_Services`](https://www.3dbrew.org/wiki/NS_Services), [`CSND_Services`](https://www.3dbrew.org/wiki/CSND_Services), [`MIC_Services`](https://www.3dbrew.org/wiki/MIC_Services), [`SOC_Services`](https://www.3dbrew.org/wiki/SOC_Services), [`HTTP_Services`](https://www.3dbrew.org/wiki/HTTP_Services), [`NWM_Services`](https://www.3dbrew.org/wiki/NWM_Services), [`ERR:ThrowFatalError`](https://www.3dbrew.org/wiki/ERR:ThrowFatalError), [`GSP_Services#gsp::Lcd`](https://www.3dbrew.org/wiki/GSP_Services) e [`NEWS_Services`](https://www.3dbrew.org/wiki/NEWS_Services).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (tratamento exato de borda `0 → 1` do `DEC`, modos de arredondamento `FPSCR[RN]` em `fctiw`, guarda SMC para `psq_stx`/`dcbz_l`, temporização `AI_AIIT` → `PI_IRQ_AI` e streaming DTK ADPCM do DVD sem bloquear a CPU emulada).
+  - **Citra / Azahar** (indexação de eventos DSP por `(interrupt, channel)` com desregistro em handle 0, respostas HLE seguras e não-bloqueantes para serviços secundários do sistema e preservação dos handles retornados por `csnd:SND`, `mic:u` e `nwm::UDS`).
+
+---
+
+## Modo Desempenho Opcional ("Relógio da CPU emulada") e Política de CPI (Roadmap Mestre · Marco A6 — implementação limpa MIT)
+
+- **Escopo:** controle opcional `25%..100%` (padrão `100%` e desligado por padrão) para GameCube e 3DS em `ConsoleClock`, `Console`, `GameCubeConsole`, `N3dsConsole`, `DeveloperDiagnostics`, `EmulatedCpuClockConfig` e `EmulatorWindow`, além do monitor não invasivo `ConsoleClock.SlowSpeedAdvisor` (`< 50%` por `≥ 8 s`, sem auto-ativação) e suíte `MarcoA6OptionalClockModeTest`.
+- **Documentação técnica pública consultada:**
+  - *IBM PowerPC 750CL / Gekko User's Manual* (frequência nominal `486 MHz`, barramento `162 MHz`, razão exata `TB/DEC = CPU/12 = 40,5 MHz` e características de pipeline superescalar de 2 vias para documentação de CPI).
+  - *ARM11 MPCore Technical Reference Manual* e [3dbrew — Clock / SystemTick](https://www.3dbrew.org/wiki/Arm11_Hardware) (`268,123480 MHz`, pipeline escalar de 8 estágios e custos de instruções de memória `LDR`/`LDM`/`STM` para documentação de CPI).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (*Emulated CPU Clock Override* opcional por console e por jogo, desligado por padrão com aviso explícito de impacto no tempo interno do jogo).
+  - **Citra / Azahar** (*CPU Clock Percentage* configurável por jogo com preservação da razão interna de ticks da CPU emulada).
+
+---
+
 ## Suítes públicas de precisão usadas na validação (Marco 1)
 
 Nenhuma ROM de teste é armazenada no repositório; todas são executadas externamente via `TouEmu --accuracy`:

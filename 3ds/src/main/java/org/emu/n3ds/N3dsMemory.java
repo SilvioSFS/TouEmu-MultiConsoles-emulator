@@ -40,16 +40,23 @@ public final class N3dsMemory {
 
     private static final VarHandle LE_SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle LE_INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle LE_LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     // ARM11 two-level direct primitive page table (1024 × 1024 = 2^20 pages × 4 KiB = 4 GiB, zero boxing)
+    // Plus a 1-level fast page table covering all 512 MiB userland (131,072 pages = 512 KiB compressed oops)
+    // for zero-branch Arm11Jit fastmem access.
     private static final int L1_SIZE = 1024;
     private static final int L2_SIZE = 1024;
     private static final int L2_MASK = L2_SIZE - 1;
+    private static final int FAST_PAGE_COUNT = 0x2000_0000 >>> PAGE_SHIFT; // 131,072 pages (512 MiB)
     private final byte[][][] pageDir = new byte[L1_SIZE][][];
+    private final byte[][] fastPages = new byte[FAST_PAGE_COUNT][];
+    private final byte[][] fastReadPages = new byte[FAST_PAGE_COUNT][];
     private final CodePageInvalidator codePages = new CodePageInvalidator(0x2000_0000); // 512 MiB userland
     private int mappedPages;
     private int lastPageKey = -1;
     private byte[] lastPageData;
+    private byte[] sharedPageBytes;
 
     // ARM9 dedicated regions
     private final byte[] arm9Ram = new byte[1024 * 1024]; // 1 MiB ARM9 internal RAM
@@ -79,6 +86,8 @@ public final class N3dsMemory {
 
     public void reset() {
         Arrays.fill(pageDir, null);
+        Arrays.fill(fastPages, null);
+        Arrays.fill(fastReadPages, null);
         codePages.invalidateAll();
         mappedPages = 0;
         lastPageKey = -1;
@@ -97,8 +106,41 @@ public final class N3dsMemory {
         initSystemPages();
     }
 
-    public void setDiagnosticTracing(boolean enabled) { this.diagTraceEnabled = enabled; }
-    public void setHidSharedMemAddress(int addr) { this.hidSharedMemAddr = addr != 0 ? addr : HID_SHARED_MEM; }
+    public void setDiagnosticTracing(boolean enabled) {
+        this.diagTraceEnabled = enabled;
+        refreshHidFastReadPages();
+    }
+
+    public void setHidSharedMemAddress(int addr) {
+        int prevBase = (this.hidSharedMemAddr & 0xFFFF_E000) >>> PAGE_SHIFT;
+        this.hidSharedMemAddr = addr != 0 ? addr : HID_SHARED_MEM;
+        restoreFastReadPair(prevBase);
+        refreshHidFastReadPages();
+    }
+
+    private void restoreFastReadPair(int basePage) {
+        if (basePage >= 0 && basePage + 1 < FAST_PAGE_COUNT) {
+            fastReadPages[basePage] = fastPages[basePage];
+            fastReadPages[basePage + 1] = fastPages[basePage + 1];
+        }
+    }
+
+    private void refreshHidFastReadPages() {
+        int basePage = (hidSharedMemAddr & 0xFFFF_E000) >>> PAGE_SHIFT;
+        if (basePage >= 0 && basePage + 1 < FAST_PAGE_COUNT) {
+            if (diagTraceEnabled) {
+                fastReadPages[basePage] = null;
+                fastReadPages[basePage + 1] = null;
+            } else {
+                fastReadPages[basePage] = fastPages[basePage];
+                fastReadPages[basePage + 1] = fastPages[basePage + 1];
+            }
+        }
+    }
+
+    private boolean isHidTracedPage(int pageIdx) {
+        return diagTraceEnabled && (pageIdx & ~1) == ((hidSharedMemAddr & 0xFFFF_E000) >>> PAGE_SHIFT);
+    }
     public int hidSharedMemAddress() { return hidSharedMemAddr; }
     public long hidGameReadCount() { return hidGameReadCount; }
     public boolean hasGameReadHid() { return hasGameReadHid; }
@@ -144,6 +186,7 @@ public final class N3dsMemory {
         write32(CONFIG_MEM + 0x40, 0x0400_0000); // AppMemAlloc = 64 MiB
         write8(CONFIG_MEM + 0x14, 1);            // UnitInfo: retail
         // SharedPage (0x1FF81000): 3D slider = 0.0f, battery = 100%, Wi-Fi = 0
+        sharedPageBytes = getOrAllocPage(SHARED_PAGE >>> PAGE_SHIFT);
         write32(SHARED_PAGE + 0x00, 0);
         write8(SHARED_PAGE + 0x83, 0x05);        // Battery level 5/5 + adapter
         // Allocate initial main thread stack (64 KiB below STACK_TOP) & TLS page
@@ -170,8 +213,12 @@ public final class N3dsMemory {
                 l2[p & L2_MASK] = null;
                 mappedPages--;
             }
+            if (p >= 0 && p < FAST_PAGE_COUNT) {
+                fastPages[p] = null;
+                fastReadPages[p] = null;
+            }
             if (p >= 0 && p < codePages.pageCount()) {
-                codePages.onWrite(p << PAGE_SHIFT);
+                codePages.onWriteRange(p << PAGE_SHIFT, PAGE_SIZE);
             }
             if (p == lastPageKey) {
                 lastPageKey = -1;
@@ -182,6 +229,20 @@ public final class N3dsMemory {
 
     public boolean isMapped(int address) {
         return getPage(address >>> PAGE_SHIFT) != null;
+    }
+
+    /** Returns true iff the entire unsigned address range {@code [startAddr, startAddr + length)} is mapped. */
+    public boolean isMappedRange(int startAddr, int length) {
+        if (length <= 0) return false;
+        long uStart = Integer.toUnsignedLong(startAddr);
+        long uEnd = uStart + length;
+        if (uEnd > 0x1_0000_0000L) return false;
+        int startPage = (int) (uStart >>> PAGE_SHIFT);
+        int endPage = (int) ((uEnd - 1L) >>> PAGE_SHIFT);
+        for (int p = startPage; p <= endPage; p++) {
+            if (fastPageForRead(p) == null) return false;
+        }
+        return true;
     }
 
     public int mappedPageCount() {
@@ -220,6 +281,8 @@ public final class N3dsMemory {
 
     void loadState(StateCodec.Reader rd) {
         Arrays.fill(pageDir, null);
+        Arrays.fill(fastPages, null);
+        Arrays.fill(fastReadPages, null);
         codePages.invalidateAll();
         mappedPages = 0;
         lastPageKey = -1;
@@ -231,6 +294,7 @@ public final class N3dsMemory {
             byte[] page = getOrAllocPage(key);
             rd.readBytes(page);
         }
+        sharedPageBytes = getOrAllocPage(SHARED_PAGE >>> PAGE_SHIFT);
         rd.readSparseBytes(arm9Ram);
         rd.readSparseBytes(arm9Itcm);
         rd.readSparseBytes(arm9Dtcm);
@@ -273,6 +337,186 @@ public final class N3dsMemory {
         }
     }
 
+    /** Zero-overhead update of SHARED_PAGE + 0x20 (64-bit SystemTick), avoiding per-block code-page checks. */
+    public void writeSharedPageTick(long systemTick) {
+        byte[] p = sharedPageBytes;
+        if (p != null) {
+            LE_LONG.set(p, 0x20, systemTick);
+        }
+    }
+
+    /** Direct 4 KiB page lookup for fast bulk operations (returns null if unmapped). */
+    public byte[] fastPageForRead(int pageIdx) {
+        if (pageIdx >= 0 && pageIdx < FAST_PAGE_COUNT) {
+            return fastPages[pageIdx];
+        }
+        return getPage(pageIdx);
+    }
+
+    /** Direct 4 KiB page lookup allocating on demand for fast bulk writes. */
+    public byte[] fastPageForWrite(int pageIdx) {
+        if (pageIdx >= 0 && pageIdx < FAST_PAGE_COUNT) {
+            byte[] p = fastPages[pageIdx];
+            if (p != null) return p;
+        }
+        return getOrAllocPage(pageIdx);
+    }
+
+    /** Overlap-safe, page-chunked bulk memory copy (memcpy / memmove / GSP RequestDma / TextureCopy). */
+    public void copyBytesFast(int srcAddr, int dstAddr, int length) {
+        if (length <= 0 || srcAddr == dstAddr) return;
+        long uSrc = Integer.toUnsignedLong(srcAddr);
+        long uDst = Integer.toUnsignedLong(dstAddr);
+        boolean backward = uDst > uSrc && uDst < uSrc + length;
+        if (!backward) {
+            int pos = 0;
+            while (pos < length) {
+                int sA = srcAddr + pos;
+                int dA = dstAddr + pos;
+                int sOff = sA & PAGE_MASK;
+                int dOff = dA & PAGE_MASK;
+                int chunk = Math.min(length - pos, Math.min(PAGE_SIZE - sOff, PAGE_SIZE - dOff));
+                byte[] sp = fastPageForRead(sA >>> PAGE_SHIFT);
+                byte[] dp = fastPageForWrite(dA >>> PAGE_SHIFT);
+                if (sp != null) {
+                    System.arraycopy(sp, sOff, dp, dOff, chunk);
+                } else {
+                    Arrays.fill(dp, dOff, dOff + chunk, (byte) 0);
+                }
+                pos += chunk;
+            }
+        } else {
+            int rem = length;
+            while (rem > 0) {
+                int sEnd = srcAddr + rem;
+                int dEnd = dstAddr + rem;
+                int sOffEnd = sEnd & PAGE_MASK;
+                int dOffEnd = dEnd & PAGE_MASK;
+                int sAvail = sOffEnd == 0 ? PAGE_SIZE : sOffEnd;
+                int dAvail = dOffEnd == 0 ? PAGE_SIZE : dOffEnd;
+                int chunk = Math.min(rem, Math.min(sAvail, dAvail));
+                int sA = sEnd - chunk;
+                int dA = dEnd - chunk;
+                byte[] sp = fastPageForRead(sA >>> PAGE_SHIFT);
+                byte[] dp = fastPageForWrite(dA >>> PAGE_SHIFT);
+                if (sp != null) {
+                    System.arraycopy(sp, sA & PAGE_MASK, dp, dA & PAGE_MASK, chunk);
+                } else {
+                    Arrays.fill(dp, dA & PAGE_MASK, (dA & PAGE_MASK) + chunk, (byte) 0);
+                }
+                rem -= chunk;
+            }
+        }
+        if ((dstAddr >>> PAGE_SHIFT) < codePages.pageCount()) {
+            codePages.onWriteRange(dstAddr, length);
+        }
+    }
+
+    /**
+     * Fast page-local bulk memory fill supporting 8-bit (widthBits=3), 16-bit (widthBits=0),
+     * 24-bit (widthBits=1), and 32-bit (widthBits=2) patterns with single range SMC invalidation.
+     */
+    public void fillMemoryFast(int startAddr, int fillVal, int length, int widthBits) {
+        if (length <= 0) return;
+        if (widthBits == 3) { // 8-bit memset
+            byte b = (byte) fillVal;
+            int pos = 0;
+            while (pos < length) {
+                int addr = startAddr + pos;
+                int off = addr & PAGE_MASK;
+                int chunk = Math.min(length - pos, PAGE_SIZE - off);
+                byte[] dp = fastPageForWrite(addr >>> PAGE_SHIFT);
+                Arrays.fill(dp, off, off + chunk, b);
+                pos += chunk;
+            }
+        } else if (widthBits == 0) { // 16-bit fill
+            int b0 = fillVal & 0xFF, b1 = (fillVal >>> 8) & 0xFF;
+            if (b0 == b1) {
+                fillMemoryFast(startAddr, b0, length & ~1, 3);
+                return;
+            }
+            short sVal = (short) fillVal;
+            int pos = 0;
+            int limit = length & ~1;
+            while (pos < limit) {
+                int addr = startAddr + pos;
+                int off = addr & PAGE_MASK;
+                int endOff = Math.min(PAGE_SIZE, off + (limit - pos));
+                byte[] dp = fastPageForWrite(addr >>> PAGE_SHIFT);
+                if ((off & 1) == 0 && (endOff & 1) == 0) {
+                    for (int p = off; p < endOff; p += 2) {
+                        LE_SHORT.set(dp, p, sVal);
+                    }
+                    pos += (endOff - off);
+                } else {
+                    write16(addr, fillVal);
+                    pos += 2;
+                }
+            }
+        } else if (widthBits == 1) { // 24-bit fill
+            byte b0 = (byte) (fillVal & 0xFF);
+            byte b1 = (byte) ((fillVal >>> 8) & 0xFF);
+            byte b2 = (byte) ((fillVal >>> 16) & 0xFF);
+            if (b0 == b1 && b1 == b2) {
+                fillMemoryFast(startAddr, b0 & 0xFF, (length / 3) * 3, 3);
+                return;
+            }
+            int limit = (length / 3) * 3;
+            int pos = 0;
+            while (pos < limit) {
+                int addr = startAddr + pos;
+                int off = addr & PAGE_MASK;
+                byte[] dp = fastPageForWrite(addr >>> PAGE_SHIFT);
+                int maxInPage = Math.min(limit - pos, PAGE_SIZE - off);
+                int triples = maxInPage / 3;
+                if (triples > 0) {
+                    int p = off;
+                    int endP = off + triples * 3;
+                    while (p < endP) {
+                        dp[p] = b0;
+                        dp[p + 1] = b1;
+                        dp[p + 2] = b2;
+                        p += 3;
+                    }
+                    pos += triples * 3;
+                } else {
+                    write8(addr, b0 & 0xFF);
+                    write8(addr + 1, b1 & 0xFF);
+                    write8(addr + 2, b2 & 0xFF);
+                    pos += 3;
+                }
+            }
+        } else { // 32-bit fill
+            int b0 = fillVal & 0xFF;
+            if (b0 == ((fillVal >>> 8) & 0xFF) && b0 == ((fillVal >>> 16) & 0xFF) && b0 == ((fillVal >>> 24) & 0xFF)) {
+                fillMemoryFast(startAddr, b0, length & ~3, 3);
+                return;
+            }
+            int limit = length & ~3;
+            int pos = 0;
+            while (pos < limit) {
+                int addr = startAddr + pos;
+                int off = addr & PAGE_MASK;
+                byte[] dp = fastPageForWrite(addr >>> PAGE_SHIFT);
+                int maxInPage = Math.min(limit - pos, PAGE_SIZE - off);
+                int words = maxInPage >>> 2;
+                if (words > 0) {
+                    int endP = off + (words << 2);
+                    for (int p = off; p < endP; p += 4) {
+                        LE_INT.set(dp, p, fillVal);
+                    }
+                    pos += (words << 2);
+                } else {
+                    write32(addr, fillVal);
+                    pos += 4;
+                }
+            }
+        }
+        if ((startAddr >>> PAGE_SHIFT) < codePages.pageCount()) {
+            codePages.onWriteRange(startAddr, length);
+        }
+    }
+
     public void zeroRange(int address, int length) {
         int pos = 0;
         while (pos < length) {
@@ -288,14 +532,95 @@ public final class N3dsMemory {
         }
     }
 
-    // ---- ARM11 accessors ----
+    // ---- ARM11 accessors (1-level 512 MiB fast page table for Arm11Jit fastmem) ----
+
+    public int fastRead8(int address) {
+        int pageIdx = address >>> PAGE_SHIFT;
+        if (pageIdx < FAST_PAGE_COUNT) {
+            byte[] page = fastPages[pageIdx];
+            return page == null ? 0 : (page[address & PAGE_MASK] & 0xFF);
+        }
+        return read8Slow(address);
+    }
+
+    public int fastRead16(int address) {
+        int pageIdx = address >>> PAGE_SHIFT;
+        int off = address & PAGE_MASK;
+        if (pageIdx < FAST_PAGE_COUNT && off <= PAGE_SIZE - 2) {
+            byte[] page = fastPages[pageIdx];
+            return page == null ? 0 : ((short) LE_SHORT.get(page, off) & 0xFFFF);
+        }
+        return read16Slow(address);
+    }
+
+    public int fastRead32(int address) {
+        int pageIdx = address >>> PAGE_SHIFT;
+        int off = address & PAGE_MASK;
+        if (pageIdx < FAST_PAGE_COUNT && off <= PAGE_SIZE - 4) {
+            byte[] page = fastReadPages[pageIdx];
+            if (page != null) {
+                return (int) LE_INT.get(page, off);
+            }
+        }
+        return read32Slow(address);
+    }
+
+    public void fastWrite8(int address, int value) {
+        int pageIdx = address >>> PAGE_SHIFT;
+        if (pageIdx < FAST_PAGE_COUNT) {
+            byte[] page = fastPages[pageIdx];
+            if (page != null) {
+                int off = address & PAGE_MASK;
+                page[off] = (byte) value;
+                codePages.onWriteAddrFast(pageIdx, off);
+                return;
+            }
+        }
+        write8Slow(address, value);
+    }
+
+    public void fastWrite16(int address, int value) {
+        int pageIdx = address >>> PAGE_SHIFT;
+        int off = address & PAGE_MASK;
+        if (pageIdx < FAST_PAGE_COUNT && off <= PAGE_SIZE - 2) {
+            byte[] page = fastPages[pageIdx];
+            if (page != null) {
+                LE_SHORT.set(page, off, (short) value);
+                codePages.onWriteAddrFast(pageIdx, off);
+                return;
+            }
+        }
+        write16Slow(address, value);
+    }
+
+    public void fastWrite32(int address, int value) {
+        int pageIdx = address >>> PAGE_SHIFT;
+        int off = address & PAGE_MASK;
+        if (pageIdx < FAST_PAGE_COUNT && off <= PAGE_SIZE - 4) {
+            byte[] page = fastPages[pageIdx];
+            if (page != null) {
+                LE_INT.set(page, off, value);
+                codePages.onWriteAddrFast(pageIdx, off);
+                return;
+            }
+        }
+        write32Slow(address, value);
+    }
 
     public int read8(int address) {
+        return fastRead8(address);
+    }
+
+    private int read8Slow(int address) {
         byte[] page = getPage(address >>> PAGE_SHIFT);
         return page == null ? 0 : (page[address & PAGE_MASK] & 0xFF);
     }
 
     public int read16(int address) {
+        return fastRead16(address);
+    }
+
+    private int read16Slow(int address) {
         int off = address & PAGE_MASK;
         if (off <= PAGE_SIZE - 2) {
             byte[] page = getPage(address >>> PAGE_SHIFT);
@@ -305,6 +630,10 @@ public final class N3dsMemory {
     }
 
     public int read32(int address) {
+        return fastRead32(address);
+    }
+
+    private int read32Slow(int address) {
         int off = address & PAGE_MASK;
         int val;
         if (off <= PAGE_SIZE - 4) {
@@ -332,17 +661,28 @@ public final class N3dsMemory {
     }
 
     public void write8(int address, int value) {
-        byte[] page = getOrAllocPage(address >>> PAGE_SHIFT);
-        page[address & PAGE_MASK] = (byte) value;
-        if ((address >>> PAGE_SHIFT) < codePages.pageCount()) codePages.onWrite(address);
+        fastWrite8(address, value);
+    }
+
+    private void write8Slow(int address, int value) {
+        int pageIdx = address >>> PAGE_SHIFT;
+        int off = address & PAGE_MASK;
+        byte[] page = getOrAllocPage(pageIdx);
+        page[off] = (byte) value;
+        if (pageIdx < codePages.pageCount()) codePages.onWriteAddrFast(pageIdx, off);
     }
 
     public void write16(int address, int value) {
+        fastWrite16(address, value);
+    }
+
+    private void write16Slow(int address, int value) {
         int off = address & PAGE_MASK;
         if (off <= PAGE_SIZE - 2) {
-            byte[] page = getOrAllocPage(address >>> PAGE_SHIFT);
+            int pageIdx = address >>> PAGE_SHIFT;
+            byte[] page = getOrAllocPage(pageIdx);
             LE_SHORT.set(page, off, (short) value);
-            if ((address >>> PAGE_SHIFT) < codePages.pageCount()) codePages.onWrite(address);
+            if (pageIdx < codePages.pageCount()) codePages.onWriteAddrFast(pageIdx, off);
             return;
         }
         write8(address, value);
@@ -350,11 +690,16 @@ public final class N3dsMemory {
     }
 
     public void write32(int address, int value) {
+        fastWrite32(address, value);
+    }
+
+    private void write32Slow(int address, int value) {
         int off = address & PAGE_MASK;
         if (off <= PAGE_SIZE - 4) {
-            byte[] page = getOrAllocPage(address >>> PAGE_SHIFT);
+            int pageIdx = address >>> PAGE_SHIFT;
+            byte[] page = getOrAllocPage(pageIdx);
             LE_INT.set(page, off, value);
-            if ((address >>> PAGE_SHIFT) < codePages.pageCount()) codePages.onWrite(address);
+            if (pageIdx < codePages.pageCount()) codePages.onWriteAddrFast(pageIdx, off);
             return;
         }
         write8(address, value);
@@ -423,6 +768,10 @@ public final class N3dsMemory {
             p = new byte[PAGE_SIZE];
             dir[l2] = p;
             mappedPages++;
+            if (key >= 0 && key < FAST_PAGE_COUNT) {
+                fastPages[key] = p;
+                fastReadPages[key] = isHidTracedPage(key) ? null : p;
+            }
         }
         lastPageKey = key;
         lastPageData = p;

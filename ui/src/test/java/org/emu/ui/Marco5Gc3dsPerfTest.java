@@ -217,7 +217,8 @@ class Marco5Gc3dsPerfTest {
         GekkoSnapshot interp = runGekkoProgram(base, dataAddr, prog, false);
         GekkoSnapshot jit = runGekkoProgram(base, dataAddr, prog, true);
 
-        assertTrue(jit.compiledBlocks >= 1, "GekkoJit deve compilar ao menos 1 bloco Tier 2");
+        assertTrue(jit.totalCompiled >= 1, "GekkoJit deve compilar ao menos 1 bloco Tier 2");
+        assertEquals(1, jit.compiledBlocks, "Bloco compilado intacto na mesma página deve ser preservado sem recompilação");
         assertTrue(jit.jitExecutions > 0, "GekkoJit deve executar o bloco compilado");
         assertArrayEquals(interp.gpr, jit.gpr, "GPRs do GekkoJit devem ser identicos ao interpretador");
         assertEquals(interp.cr, jit.cr, "CR do GekkoJit deve ser identico ao interpretador");
@@ -258,7 +259,8 @@ class Marco5Gc3dsPerfTest {
         Arm11Snapshot interp = runArm11Program(base, dataAddr, prog, false);
         Arm11Snapshot jit = runArm11Program(base, dataAddr, prog, true);
 
-        assertTrue(jit.compiledBlocks >= 1, "Arm11Jit deve compilar ao menos 1 bloco Tier 2");
+        assertTrue(jit.totalCompiled >= 1, "Arm11Jit deve compilar ao menos 1 bloco Tier 2");
+        assertEquals(1, jit.compiledBlocks, "Bloco compilado intacto na mesma página deve ser preservado sem recompilação");
         assertTrue(jit.jitExecutions > 0, "Arm11Jit deve executar o bloco compilado");
         assertArrayEquals(interp.regs, jit.regs, "Registradores r0..r15 do Arm11Jit devem ser identicos ao interpretador");
         assertEquals(interp.cpsr, jit.cpsr, "CPSR do Arm11Jit deve ser identico ao interpretador");
@@ -298,7 +300,7 @@ class Marco5Gc3dsPerfTest {
         assertEquals(0x1111, dsp.read16(0x06));
     }
 
-    private record GekkoSnapshot(int[] gpr, int cr, int pc, int memWord, int compiledBlocks, long jitExecutions) {}
+    private record GekkoSnapshot(int[] gpr, int cr, int pc, int memWord, int compiledBlocks, long totalCompiled, long jitExecutions) {}
 
     private static GekkoSnapshot runGekkoProgram(int base, int dataAddr, int[] prog, boolean enableJit) {
         GameCubeDsp dsp = new GameCubeDsp();
@@ -313,11 +315,12 @@ class Marco5Gc3dsPerfTest {
         int[] gpr = new int[32];
         for (int i = 0; i < 32; i++) gpr[i] = cpu.gpr(i);
         var st = cpu.jitStats();
+        cpu.closeJit();
         return new GekkoSnapshot(gpr, cpu.cr(), cpu.pc(), mem.read32(dataAddr),
-                st.compiledBlocks(), st.jitExecutions());
+                st.compiledBlocks(), st.asyncCompletedCompiles(), st.jitExecutions());
     }
 
-    private record Arm11Snapshot(int[] regs, int cpsr, int memWord, int compiledBlocks, long jitExecutions) {}
+    private record Arm11Snapshot(int[] regs, int cpsr, int memWord, int compiledBlocks, long totalCompiled, long jitExecutions) {}
 
     private static Arm11Snapshot runArm11Program(int base, int dataAddr, int[] prog, boolean enableJit) {
         N3dsMemory mem = new N3dsMemory();
@@ -333,8 +336,9 @@ class Marco5Gc3dsPerfTest {
         int[] regs = new int[16];
         for (int i = 0; i < 16; i++) regs[i] = cpu.reg(i);
         var st = cpu.jitStats();
+        cpu.closeJit();
         return new Arm11Snapshot(regs, cpu.cpsr(), mem.read32(dataAddr),
-                st.compiledBlocks(), st.jitExecutions());
+                st.compiledBlocks(), st.asyncCompletedCompiles(), st.jitExecutions());
     }
 
     private static void assertValidSpirv(byte[] spv) {

@@ -331,6 +331,20 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
     private final Set<String> bgCompiling = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, Long> specializedFragModules = new ConcurrentHashMap<>();
     private final AtomicInteger specializedCount = new AtomicInteger();
+    // Zero-allocation primitive lookup caches on the Vulkan thread (avoid per-draw stateKey/pipeKey Strings)
+    private static final int FAST_CACHE_SIZE = 256;
+    private static final int FAST_CACHE_MASK = FAST_CACHE_SIZE - 1;
+    private final long[] fastSpecHashes = new long[FAST_CACHE_SIZE];
+    private final String[] fastSpecKeys = new String[FAST_CACHE_SIZE];
+    private final long[] fastSpecMods = new long[FAST_CACHE_SIZE];
+    private final long[] fastPipeHashes = new long[FAST_CACHE_SIZE];
+    private final long[] fastPipeHandles = new long[FAST_CACHE_SIZE];
+
+    // Emulation-thread shadow of live GPU surface address ranges (zero-stall async hasSurface & DisplayTransfer)
+    private final int[] emulSurfBase = new int[MAX_SURFACES];
+    private final int[] emulSurfSize = new int[MAX_SURFACES];
+    private int emulSurfCount;
+    private int presentMaskResult;
 
     // Open draw-render-pass & state cache on Vulkan thread (avoids Begin/EndRenderPass per draw!)
     private Surface openDrawSurface;
@@ -419,6 +433,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
             if (enableDirectWindow) {
                 swapBox[0] = VkSwapchainWindow.tryCreate(ctx, "TouEmu Vulkan — Nintendo 3DS", 600, 720, true);
             }
+            ctx.refreshVmaStatsOnThread();
         });
 
         this.pipelineStore = storeBox[0];
@@ -678,7 +693,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
         }
     }
 
-    private long getOrCreateDrawPipeline(int primMode, int[] regs, String specKey) {
+    private long getOrCreateDrawPipelineFast(int primMode, int[] regs, long specHash, long fragMod, String specKey) {
         int depthReg = regs[0x107];
         boolean depthTest = (depthReg & 1) != 0;
         boolean depthWrite = depthTest && (depthReg & (1 << 12)) != 0;
@@ -690,15 +705,35 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
             case 2 -> VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
             default -> VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         };
-        long fragMod = picaUberFsMod;
-        String shaderTag = "uber";
-        if (specKey != null) {
-            Long sm = specializedFragModules.get(specKey);
-            if (sm != null && sm != VK10.VK_NULL_HANDLE) {
-                fragMod = sm;
-                shaderTag = specKey;
-            }
+        long pipeHash = (fragMod != picaUberFsMod ? specHash : 0x55AA_1234_9876_5431L);
+        pipeHash = (pipeHash ^ (topo * 31L) ^ ((depthTest ? 1L : 0L) << 8) ^ ((long) depthFunc << 12)
+                ^ ((depthWrite ? 1L : 0L) << 16) ^ ((blendEnable ? 1L : 0L) << 20)
+                ^ (Integer.toUnsignedLong(bf) << 24)) * 0x9E3779B97F4A7C15L;
+        if (pipeHash == 0L) pipeHash = 1L;
+        int slot = ((int) (pipeHash ^ (pipeHash >>> 32))) & FAST_CACHE_MASK;
+        if (fastPipeHashes[slot] == pipeHash) {
+            long p = fastPipeHandles[slot];
+            if (p != VK10.VK_NULL_HANDLE) return p;
         }
+        String shaderTag = (fragMod != picaUberFsMod && specKey != null) ? specKey : "uber";
+        long pipe = getOrCreateDrawPipeline(primMode, regs, shaderTag, fragMod);
+        fastPipeHashes[slot] = pipeHash;
+        fastPipeHandles[slot] = pipe;
+        return pipe;
+    }
+
+    private long getOrCreateDrawPipeline(int primMode, int[] regs, String shaderTag, long fragMod) {
+        int depthReg = regs[0x107];
+        boolean depthTest = (depthReg & 1) != 0;
+        boolean depthWrite = depthTest && (depthReg & (1 << 12)) != 0;
+        int depthFunc = (depthReg >>> 4) & 7;
+        boolean blendEnable = (regs[0x100] & 0x100) != 0;
+        int bf = regs[0x101];
+        int topo = switch (primMode & 3) {
+            case 1 -> VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+            case 2 -> VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
+            default -> VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        };
         String key = "p3d_" + shaderTag + "_t" + topo + "_z" + (depthTest ? 1 : 0) + depthFunc + (depthWrite ? 1 : 0)
                 + "_b" + (blendEnable ? Integer.toHexString(bf) : "0");
         long cached = pipelineStore.getPipeline(key);
@@ -873,11 +908,52 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
         return true;
     }
 
+    private boolean hasEmulSurface(int addr) {
+        long target = Integer.toUnsignedLong(addr);
+        for (int i = 0; i < emulSurfCount; i++) {
+            int baseInt = emulSurfBase[i];
+            if (baseInt == addr) return true;
+            long base = Integer.toUnsignedLong(baseInt);
+            if (target >= base && target < base + emulSurfSize[i]) return true;
+        }
+        return false;
+    }
+
+    private void trackEmulSurface(int addr, int w, int h) {
+        int bytes = Math.max(1, w) * Math.max(1, h) * 4;
+        for (int i = 0; i < emulSurfCount; i++) {
+            if (emulSurfBase[i] == addr) {
+                emulSurfSize[i] = bytes;
+                return;
+            }
+        }
+        if (emulSurfCount >= MAX_SURFACES) {
+            System.arraycopy(emulSurfBase, 1, emulSurfBase, 0, MAX_SURFACES - 1);
+            System.arraycopy(emulSurfSize, 1, emulSurfSize, 0, MAX_SURFACES - 1);
+            emulSurfCount = MAX_SURFACES - 1;
+        }
+        emulSurfBase[emulSurfCount] = addr;
+        emulSurfSize[emulSurfCount] = bytes;
+        emulSurfCount++;
+    }
+
+    private void untrackEmulSurface(int addr) {
+        for (int i = 0; i < emulSurfCount; i++) {
+            if (emulSurfBase[i] == addr) {
+                int last = --emulSurfCount;
+                emulSurfBase[i] = emulSurfBase[last];
+                emulSurfSize[i] = emulSurfSize[last];
+                return;
+            }
+        }
+    }
+
     @Override
     public void reset() {
         if (closed) return;
         batchPkt = null;
         batchVertCount = 0;
+        emulSurfCount = 0;
         inFlightAsync = 0;
         firstTopSync = true;
         firstBotSync = true;
@@ -902,34 +978,31 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
     @Override
     public boolean hasSurface(int colorAddr) {
         if (closed || colorAddr == 0) return false;
-        flushBatch();
-        if (findContainingSurface(colorAddr) != null) return true;
-        if (inFlightAsync > 0) {
-            ctx.drainAsync();
-            inFlightAsync = 0;
-            return findContainingSurface(colorAddr) != null;
-        }
-        return false;
+        return hasEmulSurface(colorAddr);
     }
 
     @Override
     public void clearSurface(int colorAddr, int width, int height, int clearArgb, boolean clearDepth) {
         if (closed || colorAddr == 0) return;
         flushBatch();
+        int w = Math.max(1, width);
+        int h = Math.max(1, height);
+        trackEmulSurface(colorAddr, w, h);
         inFlightAsync++;
         ctx.submitAsync(() -> {
             ensureFrameStartedOnVkThread();
             closeDrawRenderPassIfOpen();
-            Surface s = getOrCreateSurface(colorAddr, Math.max(1, width), Math.max(1, height));
+            Surface s = getOrCreateSurface(colorAddr, w, h);
             s.target.clear(ctx.ensureRecording(), clearArgb, 1.0f);
         });
     }
 
     @Override
     public void invalidateSurface(int colorAddr) {
-        if (closed || colorAddr == 0 || !surfaces.containsKey(colorAddr)) return;
+        if (closed || colorAddr == 0 || !hasEmulSurface(colorAddr)) return;
         flushBatch();
-        ctx.runSync(() -> {
+        untrackEmulSurface(colorAddr);
+        ctx.submitAsync(() -> {
             closeDrawRenderPassIfOpen();
             Surface rem = surfaces.remove(colorAddr);
             if (rem != null) {
@@ -948,6 +1021,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                                int[] picaRegs, Pica200Gpu gpu) {
         if (closed || vertexCount < 3 || colorAddr == 0) return;
         int n = Math.min(MAX_VERTS, vertexCount);
+        trackEmulSurface(colorAddr, fbW, fbH);
 
         if (canMergeIntoBatch(colorAddr, fbW, fbH, primMode, n, picaRegs)) {
             PicaPacket pkt = batchPkt;
@@ -1054,15 +1128,40 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
         }
         writePicaUbo(uboRing.mappedAddress(uboOff), fbW, fbH, tex0Enabled, regs);
 
-        String specKey = PicaShaderGen.stateKey(regs);
-        if (!specializedFragModules.containsKey(specKey)) {
-            scheduleSpecializedTevCompile(specKey, regs);
+        long specHash = PicaShaderGen.stateHash(regs);
+        int specSlot = ((int) (specHash ^ (specHash >>> 32))) & FAST_CACHE_MASK;
+        long fragMod = picaUberFsMod;
+        String specKey = null;
+        if (fastSpecHashes[specSlot] == specHash) {
+            long cachedMod = fastSpecMods[specSlot];
+            if (cachedMod != VK10.VK_NULL_HANDLE) {
+                fragMod = cachedMod;
+                specKey = fastSpecKeys[specSlot];
+            } else {
+                specKey = fastSpecKeys[specSlot];
+                Long sm = specKey != null ? specializedFragModules.get(specKey) : null;
+                if (sm != null && sm != VK10.VK_NULL_HANDLE) {
+                    fragMod = sm;
+                    fastSpecMods[specSlot] = sm;
+                }
+            }
+        } else {
+            specKey = PicaShaderGen.stateKey(regs);
+            Long sm = specializedFragModules.get(specKey);
+            if (sm != null && sm != VK10.VK_NULL_HANDLE) {
+                fragMod = sm;
+            } else {
+                scheduleSpecializedTevCompile(specKey, regs);
+            }
+            fastSpecHashes[specSlot] = specHash;
+            fastSpecKeys[specSlot] = specKey;
+            fastSpecMods[specSlot] = (sm != null && sm != VK10.VK_NULL_HANDLE) ? sm : VK10.VK_NULL_HANDLE;
         }
 
         VkCommandBuffer cmd = ctx.ensureRecording();
         ensureDrawRenderPassOpen(cmd, s);
 
-        long pipe = getOrCreateDrawPipeline(primMode, regs, specKey);
+        long pipe = getOrCreateDrawPipelineFast(primMode, regs, specHash, fragMod, specKey);
         if (pipe != boundPipeline) {
             VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
             boundPipeline = pipe;
@@ -1111,40 +1210,38 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
     }
 
     private static void writePicaUbo(long addr, int fbW, int fbH, boolean tex0Enabled, int[] regs) {
-        ByteBuffer b = MemoryUtil.memByteBuffer(addr, UBO_SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        b.putFloat(0, Math.max(1, fbW));
-        b.putFloat(4, Math.max(1, fbH));
-        b.putFloat(8, tex0Enabled ? 1.0f : 0.0f);
-        b.putInt(12, regs[0x104]); // alphaTest bits read via floatBitsToInt
+        MemoryUtil.memPutFloat(addr, Math.max(1, fbW));
+        MemoryUtil.memPutFloat(addr + 4, Math.max(1, fbH));
+        MemoryUtil.memPutFloat(addr + 8, tex0Enabled ? 1.0f : 0.0f);
+        MemoryUtil.memPutInt(addr + 12, regs[0x104]); // alphaTest bits read via floatBitsToInt
         for (int s = 0; s < 6; s++) {
             int base = s < 4 ? (0x0C0 + s * 8) : (0x0F0 + (s - 4) * 8);
-            int so = 16 + s * 16;
-            b.putInt(so, regs[base]);
-            b.putInt(so + 4, regs[base + 2]);
-            b.putInt(so + 8, regs[base + 1]);
-            b.putInt(so + 12, regs[base + 4]);
+            long so = addr + 16 + s * 16;
+            MemoryUtil.memPutInt(so, regs[base]);
+            MemoryUtil.memPutInt(so + 4, regs[base + 2]);
+            MemoryUtil.memPutInt(so + 8, regs[base + 1]);
+            MemoryUtil.memPutInt(so + 12, regs[base + 4]);
             int col = regs[base + 3];
-            int co = 112 + s * 16;
-            b.putFloat(co, (col & 0xFF) / 255f);
-            b.putFloat(co + 4, ((col >>> 8) & 0xFF) / 255f);
-            b.putFloat(co + 8, ((col >>> 16) & 0xFF) / 255f);
-            b.putFloat(co + 12, ((col >>> 24) & 0xFF) / 255f);
+            long co = addr + 112 + s * 16;
+            MemoryUtil.memPutFloat(co, (col & 0xFF) * (1.0f / 255.0f));
+            MemoryUtil.memPutFloat(co + 4, ((col >>> 8) & 0xFF) * (1.0f / 255.0f));
+            MemoryUtil.memPutFloat(co + 8, ((col >>> 16) & 0xFF) * (1.0f / 255.0f));
+            MemoryUtil.memPutFloat(co + 12, ((col >>> 24) & 0xFF) * (1.0f / 255.0f));
         }
     }
 
     @Override
     public boolean displayTransfer(int inAddr, int outAddr, int inW, int inH, int outW, int outH, boolean flipY) {
-        if (closed || inAddr == 0 || outAddr == 0) return false;
+        if (closed || inAddr == 0 || outAddr == 0 || !hasEmulSurface(inAddr)) return false;
         flushBatch();
-        if (inFlightAsync > 0) {
-            ctx.drainAsync();
-            inFlightAsync = 0;
-        }
-        if (findContainingSurface(inAddr) == null) return false;
-        return ctx.callSyncBoolean(() -> {
+        int dstW = outW > 0 ? outW : inW;
+        int dstH = outH > 0 ? outH : inH;
+        trackEmulSurface(outAddr, dstW, dstH);
+        inFlightAsync++;
+        ctx.submitAsync(() -> {
             closeDrawRenderPassIfOpen();
             Surface src = findContainingSurface(inAddr);
-            if (src == null) return false;
+            if (src == null) return;
             ensureFrameStartedOnVkThread();
             int slot = ctx.currentFrameSlot();
             if (descPoolUsed[slot] >= MAX_DESC_SETS_PER_FRAME - 4) {
@@ -1152,8 +1249,6 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                 ensureFrameStartedOnVkThread();
                 slot = ctx.currentFrameSlot();
             }
-            int dstW = outW > 0 ? outW : inW;
-            int dstH = outH > 0 ? outH : inH;
             Surface dst = getOrCreateSurface(outAddr, dstW, dstH);
 
             int byteOffset = Math.max(0, inAddr - src.baseAddr);
@@ -1212,8 +1307,8 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                 VK10.vkCmdDraw(cmd, 4, 1, 0, 0);
                 VK10.vkCmdEndRenderPass(cmd);
             }
-            return true;
         });
+        return true;
     }
 
     @Override
@@ -1221,12 +1316,10 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                               int topLeftAddr, int topRightAddr, int botAddr, int stereoModeOrdinal) {
         if (closed) return 0;
         flushBatch();
-        if (inFlightAsync > 0) {
-            ctx.drainAsync();
-            inFlightAsync = 0;
-        }
-        if (!surfaces.containsKey(topLeftAddr) && !surfaces.containsKey(botAddr)) return 0;
-        int[] maskOut = new int[1];
+        if (!hasEmulSurface(topLeftAddr) && !hasEmulSurface(botAddr)) return 0;
+        inFlightAsync = 0;
+        presentMaskResult = 0;
+        // VkContext.runSync drains all queued async commands before running this task (single round-trip!)
         ctx.runSync(() -> {
             closeDrawRenderPassIfOpen();
             Surface topL = surfaces.get(topLeftAddr);
@@ -1263,7 +1356,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                 uboRing.flushSlot(ctx.currentFrameSlot());
                 texStagingRing.flushSlot(ctx.currentFrameSlot());
                 swapchainWindow.presentImage(combinedSwapTarget);
-                maskOut[0] = mask;
+                presentMaskResult = mask;
                 return;
             }
 
@@ -1288,9 +1381,9 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                     }
                 }
             }
-            maskOut[0] = mask;
+            presentMaskResult = mask;
         });
-        return maskOut[0];
+        return presentMaskResult;
     }
 
     private void renderStereoPass(VkImageTarget left, VkImageTarget right, VkImageTarget dst,
@@ -1432,6 +1525,16 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
     @Override public int framesInFlight() { return ctx.framesInFlight(); }
     @Override public boolean supportsDirectPresentation() { return swapchainWindow != null; }
     @Override public TimingSource timingSource() { return ctx; }
+    @Override public VmaMemoryStats vmaMemoryStats() { return ctx.vmaMemoryStats(); }
+    @Override public CacheStats cacheStats() {
+        int shaders = 5 + specializedCount.get();
+        return new CacheStats(texCache.size(), shaders, pipelineStore.pipelineCount() + 2,
+                "spvComp=" + shaderCompiler.compiledCount() + ", spvHits=" + shaderCompiler.diskCacheHits()
+                        + ", surf=" + surfaces.size());
+    }
+    @Override public GpuError lastGpuError() { return ctx.lastVulkanError(); }
+    @Override public String queueLockStateSummary() { return ctx.queueLockStateSummary(); }
+    @Override public boolean hasFatalGpuError() { return ctx.isDeviceLost(); }
     public int specializedShaderCount() { return specializedCount.get(); }
     public long textureCacheHits() { return texCache.hits(); }
 

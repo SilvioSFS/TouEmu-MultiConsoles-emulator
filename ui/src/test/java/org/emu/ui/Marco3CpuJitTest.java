@@ -125,7 +125,8 @@ class Marco3CpuJitTest {
         cpuInterp.runSlice(4000);
         cpuJit.runSlice(4000);
 
-        assertTrue(cpuJit.jitCompiledBlocks() > 0, "Gekko JIT deveria ter compilado o loop quente");
+        assertTrue(cpuJit.jitStats().asyncCompletedCompiles() > 0, "Gekko JIT deveria ter compilado o loop quente");
+        assertEquals(1, cpuJit.jitCompiledBlocks(), "Bloco compilado intacto na mesma página deve ser preservado sem recompilação enquanto o bloco alterado por SMC é invalidado");
         assertTrue(cpuJit.jitExecutions() > 0, "Gekko JIT deveria ter executado blocos compilados");
         assertTrue(memJit.codePages().invalidationCount() > 0, "SMC deveria invalidar página de código no Gekko");
         assertEquals(101, cpuInterp.gpr(6), "SMC deve somar 1 + 100 = 101 no interpretador");
@@ -133,6 +134,7 @@ class Marco3CpuJitTest {
         assertEquals(cpuInterp.executedInstructions(), cpuJit.executedInstructions());
         assertEquals(cpuInterp.timeBase(), cpuJit.timeBase());
         assertEquals(memInterp.read32(0x8001_0000), memJit.read32(0x8001_0000));
+        cpuJit.closeJit();
     }
 
     @Test
@@ -212,13 +214,15 @@ class Marco3CpuJitTest {
         cpuInterp.runSlice(4000);
         cpuJit.runSlice(4000);
 
-        assertTrue(cpuJit.jitCompiledBlocks() > 0, "ARM11 JIT deveria ter compilado o loop quente");
+        assertTrue(cpuJit.jitStats().asyncCompletedCompiles() > 0, "ARM11 JIT deveria ter compilado o loop quente");
+        assertEquals(1, cpuJit.jitCompiledBlocks(), "Bloco compilado intacto na mesma página deve ser preservado sem recompilação enquanto o bloco alterado por SMC é invalidado");
         assertTrue(cpuJit.jitExecutions() > 0, "ARM11 JIT deveria ter executado blocos compilados");
         assertTrue(memJit.codePages().invalidationCount() > 0, "SMC deveria invalidar página de código no ARM11");
         assertEquals(78, cpuInterp.reg(3), "SMC deve somar 1 + 77 = 78 no interpretador");
         assertEquals(cpuInterp.stateHash(), cpuJit.stateHash(), "Estado ARM11 JIT deve ser idêntico ao interpretador");
         assertEquals(cpuInterp.executedInstructions(), cpuJit.executedInstructions());
         assertEquals(memInterp.read32(0x0800_0000), memJit.read32(0x0800_0000));
+        cpuJit.closeJit();
     }
 
     @Test

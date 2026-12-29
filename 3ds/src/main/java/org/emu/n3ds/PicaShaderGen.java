@@ -110,6 +110,21 @@ public final class PicaShaderGen {
     }
 
     /**
+     * Zero-allocation 64-bit hash of the exact 6-stage PICA200 TEV state (matches {@link #stateKey}).
+     */
+    public static long stateHash(int[] regs) {
+        long h = 0xcbf29ce484222325L ^ (regs[0x080] & 1);
+        h *= 0x100000001b3L;
+        for (int s = 0; s < 6; s++) {
+            int base = s < 4 ? (0x0C0 + s * 8) : (0x0F0 + (s - 4) * 8);
+            h = (h ^ Integer.toUnsignedLong(regs[base])) * 0x100000001b3L;
+            h = (h ^ Integer.toUnsignedLong(regs[base + 1])) * 0x100000001b3L;
+            h = (h ^ Integer.toUnsignedLong(regs[base + 2])) * 0x100000001b3L;
+        }
+        return h == 0L ? 1L : h;
+    }
+
+    /**
      * Deterministic cache key capturing all 6 PICA200 TEV stage source/combiner configs and
      * texture-unit enable bit so specialized shaders reuse compiled binaries across sessions.
      */

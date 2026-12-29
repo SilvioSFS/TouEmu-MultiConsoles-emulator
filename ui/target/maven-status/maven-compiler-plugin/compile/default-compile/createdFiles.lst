@@ -1,4 +1,5 @@
 org/emu/ui/DeveloperDiagnosticsDialog$CopyResult.class
+org/emu/ui/EmulatedCpuClockConfig$GameOverrideMode.class
 org/emu/ui/EmulatorWindow$3.class
 org/emu/ui/GamepadDiagnostics$2.class
 org/emu/ui/GameFiles.class
@@ -21,6 +22,7 @@ org/emu/ui/InputDialog$3.class
 org/emu/ui/Benchmark.class
 org/emu/ui/gl/GameCubeGlBackend$1.class
 org/emu/ui/ExperimentalVideoDialog$2.class
+org/emu/ui/InputController$2.class
 org/emu/ui/vulkan/VkStagingRing.class
 org/emu/ui/StateDialog.class
 org/emu/ui/MediaCapture$Wave.class
@@ -35,6 +37,7 @@ org/emu/ui/BiosAssistantDialog$1.class
 org/emu/ui/gl/GlShaderLibrary.class
 org/emu/ui/DisplayPanel$Aspect.class
 org/emu/ui/gl/GlContext$Mode.class
+org/emu/ui/gl/OpenGlBackendFactory$RecoveryResult.class
 org/emu/ui/RetroTheme$Role.class
 org/emu/ui/DesktopFiles$Writer.class
 org/emu/ui/AudioOutput$Playback.class
@@ -46,6 +49,7 @@ org/emu/ui/Benchmark$1.class
 org/emu/ui/gl/GlFramebuffer.class
 org/emu/ui/DeveloperDiagnosticsDialog$6.class
 org/emu/ui/SpeedMenu.class
+org/emu/ui/FrameDumpExporter$SavedBundle.class
 org/emu/ui/DeveloperDiagnosticsDialog$4.class
 org/emu/ui/gl/OpenGlBackendFactory.class
 org/emu/ui/gl/GlPipelineState.class
@@ -80,7 +84,6 @@ org/emu/ui/GameFiles$State.class
 org/emu/ui/PerformancePanel.class
 org/emu/ui/NetplayProtocol$Frame.class
 org/emu/ui/gl/GlYuvConverter.class
-org/emu/ui/vulkan/GameCubeVulkanBackend$1.class
 org/emu/ui/NetplayProtocol$Hello.class
 org/emu/ui/DeveloperDiagnosticsDialog$2.class
 org/emu/ui/InputBindings.class
@@ -98,6 +101,7 @@ org/emu/ui/AccuracySuite$1.class
 org/emu/ui/vulkan/N3dsVulkanBackend$Surface.class
 org/emu/ui/EmulatorWindow$RomLoad.class
 org/emu/ui/MediaCapture$Avi$Index.class
+org/emu/ui/FreezeWatchdog.class
 org/emu/ui/ControlSettings$Device.class
 org/emu/ui/SlowSpeedAudioPolicy.class
 org/emu/ui/ExperimentalControls$Port.class
@@ -132,6 +136,7 @@ org/emu/ui/ExperimentalControls$1.class
 org/emu/ui/gl/GlCommandQueue.class
 org/emu/ui/LibraryDialog.class
 org/emu/ui/vulkan/GameCubeVulkanBackend$GcPacket.class
+org/emu/ui/FreezeWatchdog$1.class
 org/emu/ui/vulkan/VkTextureCache$TexEntry.class
 org/emu/ui/ControlSettings.class
 org/emu/ui/DsTouch$1.class
@@ -145,6 +150,7 @@ org/emu/ui/FrameDumpExporter.class
 org/emu/ui/EmulationLoop$FrameStats.class
 org/emu/ui/MediaCapture$Avi.class
 org/emu/ui/AccuracySuite$ByteReader.class
+org/emu/ui/vulkan/VkContext$VulkanFatalException.class
 org/emu/ui/DisplayPanel.class
 org/emu/ui/GameLibrary$Entry.class
 org/emu/ui/GameFiles$Slot.class
@@ -164,16 +170,20 @@ org/emu/ui/NetplayTransport.class
 org/emu/ui/gl/GlShaderLibrary$PredictableVariant.class
 org/emu/ui/EmulatorWindow$1.class
 org/emu/ui/DeveloperDiagnosticsDialog$9.class
+org/emu/ui/EmulatedCpuClockConfig.class
 org/emu/ui/RetroTheme$GenerationBorder.class
 org/emu/ui/BiosSettings.class
+org/emu/ui/FreezeWatchdog$FreezeEvent.class
 org/emu/ui/GameLibrary$1.class
 org/emu/ui/ThemeDialog.class
+org/emu/ui/FreezeWatchdog$Source.class
 org/emu/ui/EmulatorWindow$2.class
 org/emu/ui/ProblematicSceneStore.class
 org/emu/ui/AccuracySuite$TestResult.class
 org/emu/ui/ExperimentalCheats.class
 org/emu/ui/vulkan/VkContext.class
 org/emu/ui/EmulatorWindow$PadChoice.class
+org/emu/ui/FrameDumpExporter$CapturedBundle.class
 org/emu/ui/DisplayPanel$Filter.class
 org/emu/ui/PadControl.class
 org/emu/ui/AudioOutput.class

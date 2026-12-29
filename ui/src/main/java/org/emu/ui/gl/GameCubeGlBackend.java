@@ -776,6 +776,19 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
     public TimingSource timingSource() { return context; }
 
     @Override
+    public CacheStats cacheStats() {
+        int progs = shaders.cachedProgramCount();
+        return new CacheStats(textureCache.size(), progs, progs,
+                "glComp=" + shaders.compiledCount() + ", diskHits=" + shaders.diskCacheHits());
+    }
+
+    @Override
+    public GpuError lastGpuError() { return context.lastGlError(); }
+
+    @Override
+    public String queueLockStateSummary() { return context.queueLockStateSummary(); }
+
+    @Override
     public String backendInfo() {
         return "OpenGL 3.3+ Flipper TEV (" + context.renderer() + ", " + internalScale + "x"
                 + (antiAliasing ? ", MSAA" : "")

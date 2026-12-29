@@ -670,6 +670,19 @@ public final class N64GlBackend implements RdpGlBackend, GraphicsBackend {
                 + ", tex=" + texCache.size() + ")";
     }
 
+    @Override
+    public CacheStats cacheStats() {
+        int progs = shaders.cachedProgramCount();
+        return new CacheStats(texCache.size(), progs, progs,
+                "glComp=" + shaders.compiledCount() + ", diskHits=" + shaders.diskCacheHits());
+    }
+
+    @Override
+    public GpuError lastGpuError() { return ctx.lastGlError(); }
+
+    @Override
+    public String queueLockStateSummary() { return ctx.queueLockStateSummary(); }
+
     private void applyScissor(Surface s, int sx0, int sy0, int sx1, int sy1) {
         int scale = internalScale;
         int sx = Math.max(0, sx0 * scale);

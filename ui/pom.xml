@@ -320,7 +320,7 @@
                     <argument>--input</argument><argument>${jpackage.input}</argument>
                     <argument>--main-jar</argument><argument>${touemu.desktopJar}</argument>
                     <argument>--main-class</argument><argument>${touemu.mainClass}</argument>
-                    <argument>--add-modules</argument><argument>java.desktop,java.management,jdk.unsupported</argument>
+                    <argument>--add-modules</argument><argument>java.desktop,java.management,jdk.unsupported,jdk.jfr</argument>
                     <argument>--java-options</argument><argument>--enable-native-access=ALL-UNNAMED</argument>
                     <argument>--java-options</argument><argument>-Xms256m</argument>
                     <argument>--java-options</argument><argument>-Xmx3g</argument>
@@ -329,6 +329,11 @@
                     <argument>--java-options</argument><argument>-XX:ParallelGCThreads=2</argument>
                     <argument>--java-options</argument><argument>-XX:ConcGCThreads=1</argument>
                     <argument>--java-options</argument><argument>-XX:+TieredCompilation</argument>
+                    <argument>--java-options</argument><argument>-XX:CICompilerCount=2</argument>
+                    <argument>--java-options</argument><argument>-XX:ReservedCodeCacheSize=384m</argument>
+                    <argument>--java-options</argument><argument>-Dtouemu.jit.codeBudgetMiB=96</argument>
+                    <argument>--java-options</argument><argument>-Dtouemu.jit.compileThreshold=32</argument>
+                    <argument>--java-options</argument><argument>-XX:+HeapDumpOnOutOfMemoryError</argument>
                     <argument>--java-options</argument><argument>-Dtouemu.dualcore.gpu=true</argument>
                     <argument>--java-options</argument><argument>${touemu.gpuJvmFlag}</argument>
                     <argument>--icon</argument><argument>${touemu.art}/touemu-icon.${jpackage.iconExtension}</argument>

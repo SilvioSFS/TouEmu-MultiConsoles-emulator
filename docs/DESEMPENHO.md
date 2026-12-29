@@ -8,6 +8,162 @@ opções de modo desempenho, limites no Android e fontes técnicas consultadas.
 > usando apenas especificações públicas e técnicas arquiteturais descritas publicamente. Nenhum
 > código foi copiado ou traduzido de projetos terceiros.
 
+## Roadmap Mestre — Marco A6: Modo desempenho opcional ("Relógio da CPU emulada" 25%–100%), resultados ao vivo pós-A5 e documentação técnica do CPI
+
+Registrado em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`).
+
+### 1. Evolução ao vivo pós-Marco A5 (relatórios v2 do usuário, Vulkan RX 580, DevMode LIGADO, `100%` fiel / `CPI = 1,00`)
+
+| Jogo / Console (ROM externa ao Git) | Pós-Marco A4 (`ms/q`) | **Pós-Marco A5 (`ms/q`)** | Variação | Principais evidências medidas |
+| --- | ---: | ---: | ---: | --- |
+| **GameCube** · *Luigi's Mansion* (`486 MHz`) | `82,094 ms` (`747 q` em `63,71 s`) | **`53,060 ms` (`1.174 q` em `65,83 s`)** | **`-35,4%`** | CPU JIT `59,89 → 32,96 ms/q` (`62,1%`), GPU cmd `11,53 ms/q`, GPU HW `0,85 ms/q`, alocação final `6,36 MiB/s`, `0` travamentos e `0` pausas GC nos últimos `5 s` |
+| **3DS** · *Pokémon X* (`268,12 MHz`) | `57,947 ms` (`975 q` em `62,37 s`) | **`39,182 ms` (`1.826 q` em `84,35 s`)** | **`-32,4%`** | CPU JIT `45,78 → 31,05 ms/q` (`79,3%`), Y2R `0,41 ms/q`, DisplayTransfer `0,04 ms/q`, GPU HW `0,12 ms/q`; **`DSP:Event 2.654/2.654`** (1:1), **`HID:Pad 1/0`**; **3 framebuffers ativos** (`Sup 29,73`, **`Inf 187,87 = 73,7%`**, **`PICA200 110,33 = 43,3%`**) |
+
+### 2. Documentação técnica do CPI (padrão atual: `1,00`)
+
+- **O que é o CPI no TouEmu:** em [ConsoleClock.java](../core/src/main/java/org/emu/core/ConsoleClock.java), `CPI` (*Cycles Per Instruction*) converte o orçamento exato de ciclos por quadro do hardware real em instruções executadas por quadro:
+  $$\text{instruções/quadro} = \frac{\text{Clock efetivo (Hz)} / \text{FPS alvo}}{\text{CPI}}$$
+- **Valor padrão atual (`CPI = 1,00` — conservador e transparente):**
+  - **GameCube (Gekko / PowerPC 750CXe @ `486 MHz`, `59,94 Hz` NTSC):** `8.108.100` instruções/quadro (`486,00 MIPS` para 100%). No silício real, o Gekko é superescalar de 2 vias (alcança `CPI < 1,0` em código pareado quente sem cache miss), mas com paradas de memória/latência FPU/desvios a média típica de código de jogo fica entre **`1,15` e `1,50`**.
+  - **Nintendo 3DS (ARM11 MPCore @ `268,123480 MHz`, `60,00 Hz`):** `4.468.724,67` instruções/quadro (`268,12 MIPS` para 100%). No silício real, o pipeline ARM1176/MPCore de 8 estágios sem emissão superescalar tem média típica de **`1,30` a `1,80` CPI** considerando falhas de cache, dependências `LDR` e `LDM`/`STM` multi-ciclo (em *Pokémon X*, `LDR` + `LDM/STM` representam `67,5%` do histograma!).
+- **Regra permanente do projeto:** o padrão permanece **`CPI = 1,00`** (registrado em todo Relatório v2 em `[1. AMBIENTE E EXECUÇÃO]`), **nunca** sendo elevado silenciosamente para inflar FPS ou porcentagem de velocidade. Qualquer proposta futura de ajustar o CPI padrão (por exemplo, modelar ciclos reais por classe de instrução ou adotar `CPI` médio medido de hardware) só poderá ser aplicada com **justificativa técnica documentada e aprovação explícita do usuário**.
+
+### 3. Modo desempenho opcional — "Relógio da CPU emulada" (`25%` a `100%`, desligado por padrão)
+
+- **Escopo:** disponível em **Emulação → Desempenho → Relógio da CPU emulada (GC/3DS)…** (por console e por jogo), com **padrão `100%` e DESLIGADO por padrão**, aviso explícito de alteração do tempo interno do jogo, sugestão automática não invasiva (sem ativar sozinho) quando a velocidade fica `< 50%` por `≥ 8 s`, exibição **`· relógio emulado: N%`** na barra de status e registro explícito no Relatório v2.
+- **Comportamento coerente de vídeo e áudio:** com velocidade abaixo de `100%`, a apresentação continua fiel ao tempo emulado (`effSkip = 0` em GC/3DS) e o áudio segue `SlowSpeedAudioPolicy.MUTE_BELOW_90` por padrão (com opções **Desacelerar o áudio** e **Deixar como está** em **Áudio → Áudio abaixo de 90%**).
+- **Verificação pós-Marco A6 (probes Vulkan RX 580, DevMode OFF, `100%` padrão):** GameCube `81.081.000` instr / 10 q (`Relógio da CPU emulada: 100% | CPI: 1.00`, `TB = 6.756.750`), 3DS `44.687.243` instr / 10 q (`Relógio da CPU emulada: 100% | CPI: 1.00`, `HID:Pad 1/0`, `0` travamentos). Medição comparativa ao vivo em `100%` vs. `50%` nas ROMs comerciais com DevMode OFF aguarda validação do usuário (**não verificada localmente**).
+
+## Roadmap Mestre — Marco A5: Diagnóstico ao vivo do Relatório v2 (pós-A4) e verificação pós-correções de lógica (GameCube e 3DS)
+
+Registrado em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`), com relógios reais de hardware (`486 MHz` no GameCube; `268,123480 MHz` no 3DS; `CPI = 1,0`).
+
+### 1. Breakdown real por quadro medido ao vivo nas ROMs comerciais (Relatório v2 do usuário pós-A4, Vulkan RX 580, DevMode LIGADO)
+
+| Jogo / Console (ROM externa ao Git) | Total `ms/q` | CPU JIT (Tier 2) | CPU interp. | GPU cmd (CPU) | GPU HW real | Y2R / EFB | Apresentação | Áudio | DevMode | Luminância `[16.]` & Diagnóstico |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **GameCube** · *Luigi's Mansion* (`747 q` em `63,71 s`, `0` trav., `foco=SIM`, `aloc` final `11,4 MiB/s`) | `82,094 ms` | **`59,894 ms` (`73,0%`)** | `5,250 ms` (`6,4%`) | `10,194 ms` (`12,4%`) | `0,587 ms` (`0,7%`) | `3,578 ms` (`4,4%`) | `1,365 ms` (`1,7%`) | `0,090 ms` (`0,1%`) | `1,604 ms` (`2,0%`) | `6.246` blocos (`77,1/96 MiB`, `col=0`); no quadro ~746 entrou em falha `0x801E1B30 → 0x00000000` (`sc`), zerando XFB/EFB (`0,00/255`) |
+| **3DS** · *Pokémon X* (`975 q` em `62,37 s`, `0` trav., `foco=SIM`, `13,0 FPS · 22% · 59,23 MIPS`) | `57,947 ms` | **`45,780 ms` (`79,0%`)** | `6,747 ms` (`11,6%`) | `3,225 ms` (`5,6%`) | `0,127 ms` (`0,2%`) | `0,525` (`Y2R`) + `0,111` (`Xfer`) | `1,128 ms` (`1,9%`) | `0,057 ms` (`0,1%`) | `0,241 ms` (`0,4%`) | **`Tela superior 400×240 = 141,28/255 (55,4%)`** (vídeo vivo, `260` Y2R); `Worker #30` em `0x006B7C00..0x006BB1FF` (`2,10M instr/q`); `DSP:Event` tinha `1496 > 977` (corrigido no A5) |
+
+- **Conclusão objetiva do breakdown `[13.]` para os próximos marcos:**
+  1. Em ambos os consoles, a **GPU RX 580 está folgada** (`0,587 ms/q` = `0,7%` no GameCube; `0,127 ms/q` = `0,2%` no 3DS) e `Y2R` + `DisplayTransfer` caíram para **`< 1,1%`** do quadro (`0,636 ms/q` somados no 3DS).
+  2. O gargalo dominante confirmado é **CPU em JIT Tier 2 + interpretador**: **`79,4%`** do quadro no GameCube (`65,14 ms/q`) e **`90,6%`** no 3DS (`52,53 ms/q`, concentrados na decodificação de vídeo em software pela `Worker #30`).
+  3. O **Marco A5** priorizou correções de precisão/lógica sem regressão de velocidade (`314/314` testes, `0` sobrecarga no caminho quente dos JITs); a medição limpa de 60 s com **Modo Desenvolvedor DESLIGADO** em *Luigi's Mansion* e *Pokémon X* pós-Marco A5 permanece **não verificada localmente** até o retorno do usuário.
+
+### 2. Verificação pós-Marco A5 (probes Vulkan 1.4.318 RX 580, DevMode DESLIGADO)
+
+| Probe (10 quadros frios, DevMode OFF, Vulkan RX 580) | Total `ms/q` | CPU JIT / Interp. | Áudio / DevMode | Interrupções `[5.]` | Framebuffers & PNGs `[16.]` |
+| --- | ---: | --- | --- | --- | --- |
+| **GameCube** (`marco_a4_probe.dol`) | `122,222 ms` | `117,394 ms (96,0%)` / `1,768 ms (1,4%)` | `0,633 ms` / **`0,000 ms`** | `TB = 6.756.750` (`81.081.000 / 12` exato), `0` falhas | `2 PNGs`, `xfb.png` **`96,55/255 (37,9%)`** |
+| **3DS** (`marco_a4_probe.3dsx`) | `62,287 ms` | `61,395 ms (98,6%)` / `0,361 ms (0,6%)` | `0,091 ms` / **`0,000 ms`** | **`HID:Pad 1/0` (coalescido)**, `DSP:Event 0/0`, `0` perdidas | `3 PNGs`, `tela_superior.png` `47,17/255`, `tela_inferior.png` `38,69/255` |
+
+## Roadmap Mestre — Marco A4: Métricas separadas (FPS / % / MIPS), Relatório v2 `[13..16]` e resultados reais ao vivo pós-Marco A3
+
+Registrado em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`), com relógios reais de hardware (`486 MHz` no GameCube; `268,123480 MHz` no 3DS; `CPI = 1,0`).
+
+### 1. Evolução medida ao vivo nas ROMs comerciais (relatórios do usuário, Vulkan RX 580, DevMode LIGADO)
+
+| Jogo / Console (ROM externa ao Git) | Marco A1 (base) | Marco A2 (JIT 4 KiB + LRU) | **Marco A3 (ao vivo, DevMode ON)** | Travamentos (5 s) | Observações reais medidas |
+| --- | --- | --- | --- | ---: | --- |
+| **GameCube** · *Luigi's Mansion* (`486 MHz`) | `~4 FPS` + travamento 5 s (`2.048` teto) | Travamento 5 s (`25.652` cls def., `167–197 MiB/s`, Metaspace `74,3 MiB`) | **`23,2 FPS` (`38,7%`, `188,0 MIPS` efetivos)** (`1.735 q` em `74,79 s`) | **`0`** | `4.317` classes ocultas definidas (`4.247` blocos vivos, **`-83,2%`** vs. A2), Metaspace **`45,0 MiB`** (`-39,4%`), `23,32M` draws (`99,55%` agrupados), alocação ainda `~167 MiB/s` (alvo de visibilidade no Relatório v2) |
+| **3DS** · *Pokémon X* (`268,12 MHz`) | `~7 FPS` (`~11,7%`) | `14,5 FPS` (`24,2%`, `52,6 MIPS`, `223 MiB/s`) | **`17,94 FPS` (`29,9%`, `80,15 MIPS` efetivos)** (`1.111 q` em `61,94 s`) | **`0`** | Alocação `223 → 140,7 MiB/s` (**`-36,9%`**), **`0`** pausas GC nos últimos 5 s, `11.660` IRQs GSP consumidas (`0` perdidas), `0` SVCs/IPCs não suportados; `Worker #30` executou `2,798 bi` instr (`86%` da CPU) |
+
+> **Regra de medição limpa (Marco A4):** os números acima do Marco A3 ainda foram capturados com o **Modo Desenvolvedor LIGADO**. A partir do **Marco A4**, o TouEmu salva automaticamente um **Relatório v2 completo aos 60 s mesmo com o Modo Desenvolvedor DESLIGADO** (`~/.emulador/diagnosticos/relatorio_60s_<console>_<data>/`), exibindo a divisão exata por etapa (`[13.]`), estatísticas JIT/HLE (`[14.]`), perfil por thread + Top 20 regiões de PC (`[15.]`) e contadores de vídeo + luminância BT.709/PNGs de cada framebuffer (`[16.]`). As medições limpas ao vivo com Modo Desenvolvedor desligado em *Luigi's Mansion* e *Pokémon X* aguardam execução do usuário (**não verificadas localmente**).
+
+### 2. Verificação local do Relatório v2 (probes sintéticos, Vulkan 1.4.318 RX 580, DevMode DESLIGADO)
+
+| Probe (10 quadros frios, DevMode OFF, Vulkan RX 580) | Divisão `[13.]` (`Custo Modo Dev`) | JIT `[14.]` (`% JIT` / colisões) | Perfil `[15.]` (threads & Top PC) | Framebuffers & PNGs `[16.]` (luminância BT.709) |
+| --- | --- | --- | --- | --- |
+| **GameCube** (`marco_a4_probe.dol`) | `CPU JIT 96,5%`, `Interp 1,4%`, `Apresentação 1,6%`, `Áudio 0,3%`, **`DevMode 0,000 ms (0,0%)`** | `100,0%` JIT (`col=0`, `evict=0`, `0,01/96 MiB`) | `T0 Gekko Main`: `8.108.100 instr/q`, Top `#01 0x80003100..0x800031FF (100,0%)` | `2 PNGs`: `xfb.png` (`640×480`, **`96,55/255` = `37,9%`**), `framebuffer_interno.png` (`640×528`) |
+| **3DS** (`marco_a4_probe.3dsx` + worker bloqueada) | `CPU JIT 98,9%`, `Interp 0,8%`, `Áudio 0,1%`, **`DevMode 0,000 ms (0,0%)`** | `100,0%` JIT (`col=0`, `evict=0`, `0,01/96 MiB`) | `T0 Main`: `4.468.724 instr/q` (`0x00100000`, `100%`); `T2 Worker #2`: `0,3 instr/q`, **`bloqueada=99,9% (166,6 ms)`** em `WaitSync1(EVENT)` | `3 PNGs`: `tela_superior.png` (`400×240`, **`47,17/255` = `18,5%`**), `tela_inferior.png` (`320×240`, **`38,69/255` = `15,2%`**), `framebuffer_interno.png` (`240×400`) |
+
+## Roadmap Mestre — Marco A3: Perfilagem JFR (DevMode OFF), redução do custo por quadro, Y2R/DisplayTransfer, HLE de memória e idle skip reforçado
+
+Medido em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`), com **Modo Desenvolvedor DESLIGADO**, **relógios reais de hardware** (`486 MHz` no GameCube; `268,123480 MHz` no 3DS), **`CPI = 1,0`** e exatamente as mesmas flags JVM de 4 núcleos (`-Xmx4g -XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:CICompilerCount=2 -XX:ReservedCodeCacheSize=256m`).
+
+### 1. Diagnóstico real pós-Marco A2 (relatórios do usuário)
+
+Os relatórios ao vivo enviados pelo usuário após o Marco A2 orientaram diretamente o Marco A3:
+- ***Pokémon X* (3DS, Modo Desenvolvedor LIGADO):** dobrou de `~7 FPS` para **`14,5 FPS`** (`882` quadros em `60,76 s`, `3,196 bi` instruções = **`52,6 MIPS`** mesmo com DevMode ativo, `5.785` blocos, `2.514` superblocos, `0` colisões, `8.708` IRQs GSP consumidas sem perda e `27.019` classes ocultas do GameCube descarregadas pelo GC); gargalos restantes: **`223 MiB/s`** de alocação (captura de texturas DevMode + lambdas de `runFrameScheduler` + `PicaShaderGen.stateKey`) e `5.987` conversões `y2r:u`.
+- ***Luigi's Mansion* (GameCube, despejo do Vigia em 5 s):** revelou dois gargalos ocultos: (1) `FlipperGpu.drawPrimitives → decodeTextureToArgb → decodeTextureBytes` decodificando e clonando texturas a cada chamada de desenho com DevMode ligado (`167–197 MiB/s` de alocação e quadro `> 5 s`); e (2) **`25.652` classes ocultas definidas para apenas `3.785` blocos vivos** (`7×` de recompilação por falso compartilhamento em páginas de `4 KiB` compartilhando código e dados).
+
+### 2. Perfil JFR Antes vs. Depois (Modo Desenvolvedor DESLIGADO, Vulkan RX 580, `CPI = 1,0`)
+
+| Cenário (`90 quadros`, DevMode OFF, Vulkan 1.4.318 RX 580) | Fase | Tempo (`90 q`) | **FPS** | **% real** | CPU / GPU / Áudio (`ms/q`) | **Alocações JFR (taxa)** | **Pausas GC JFR** | Amostras CPU |
+| --- | --- | ---: | ---: | ---: | --- | --- | --- | ---: |
+| **GameCube** (`486 MHz`, GX Vulkan + memória/idle/DSP) | Antes (Marco A2) | `0,861 s` | `104,56` | `174,4%` | `9,5 / 0,00 / 0,07` | `8,00 MiB` (`9,29 MiB/s`) | `1` (`5,12 ms`) | `266` |
+| **GameCube** (`486 MHz`, GX Vulkan + memória/idle/DSP) | **Depois (Marco A3)** | **`0,269 s`** | **`334,36` (`3,20×`)** | **`557,8%`** | **`2,9 / 0,00 / 0,05`** | **`5,65 MiB` (`-29,4%`)** | `1` (`9,25 ms`) | **`50` (`-81%`)** |
+| **GameCube** · Decodificação de `180` texturas `128×128` (`RGB565`/`CMPR`/`RGBA8`) | Antes → **Depois** | `49,92 ms` → **`36,44 ms`** | — | — | `0,277` → **`0,202 ms/tex` (`-27,0%`, `1,37×`)** | zero novas alocs | — | — |
+| **3DS** (`268,12 MHz`, `y2r:u` + `DisplayTransfer` + PICA200 Vulkan) | Antes (Marco A2) | `0,473 s` | `190,15` | `316,9%` | `4,1 / 1,19 / 0,02` | `10,72 MiB` (`22,65 MiB/s`) | `1` (`6,89 ms`) | `104` |
+| **3DS** (`268,12 MHz`, `y2r:u` + `DisplayTransfer` + PICA200 Vulkan) | **Depois (Marco A3)** | **`0,307 s`** | **`293,55` (`1,54×`)** | **`489,3%`** | **`3,3 / 0,12 / 0,03`** (`GPU 9,9×`) | **`2,83 MiB` (`-73,6%`, `9,24 MiB/s`)** | **`0` (`0,00 ms`)** | **`88`** |
+
+- **Principais culpados eliminados no JFR:**
+  - **GameCube:** `GekkoCpu.finishBlock` (`65,4%` CPU), laços `memcpy`/`memset` (`15,0%` CPU) e `FlipperShaderGen.stateKey` (`25,6%` / `2,05 MiB` de alocações) desapareceram do Top JFR; `idleSkips` saltou para `700` (`378,3M` ciclos poupados com borda `DEC` exata) e `GekkoHleMemOps` substituiu cópias/preenchimentos em bloco com 100% de equivalência bit-a-bit.
+  - **3DS:** `N3dsKernelHle.runFrameScheduler` (`56,1%` / `6,02 MiB` de alocações por lambdas), `PicaShaderGen.stateKey` (`15,9%` / `1,70 MiB`), `N3dsKernelHle.executeY2rConversion` (`32,7%` CPU) e o giro ocupado de `VkContext.vkThreadMain` (`9,6%` CPU) desapareceram do Top JFR; o tempo de GPU caiu **`9,9×` (`1,19 → 0,12 ms/q`)** com `DisplayTransfer` 100% assíncrono e a saída `y2r:u` manteve **`y2rPix = 0x260913FF`** bit-a-bit idêntica.
+- **Nota honesta de meta (`≥ 30 FPS` nas cenas reais):** os ganhos acima foram medidos nas cargas reproduzíveis JFR com Vulkan real na RX 580 e validados em 301 testes automatizados; o FPS final ao vivo no menu de *Luigi's Mansion* e na introdução de *Pokémon X* (ROMs comerciais fora do workspace) permanece **não verificado localmente** até o teste do usuário com Modo Desenvolvedor desligado. Caso a emulação 100% fiel (`486 MHz` / `268,12 MHz`, `CPI = 1,0`) em Java ainda não alcance 100% no `i3-8100` em cenas 3D densas, o **Marco A6** fornecerá o controle opcional de relógio emulado (`25%..100%`, desligado por padrão).
+
+## Roadmap Mestre — Marco A2: Reescrita de `GekkoJit` e `Arm11Jit`, superblocos e ajuste JVM para 4 núcleos
+
+Medido em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`), com **Modo Desenvolvedor DESLIGADO**, **relógios reais de hardware** (`486 MHz` no GameCube; `268,123480 MHz` no 3DS) e **`CPI = 1,0`**.
+
+### 1. Ganho medido dos novos JITs (`GekkoJit` e `Arm11Jit` — Antes vs. Depois)
+
+| Console / Carga sintética (`CPI = 1,0`, DevMode OFF) | Estágio de execução | **MIPS efetivos** | **% do hardware real** | Ganho vs. base | Classes / Metaspace |
+| --- | --- | ---: | ---: | ---: | --- |
+| **GameCube** (`486 MHz`) · Laço quente + chamada folha `bl..blr` | Interpretador (`GekkoCpu`) | `81,2` | `16,7%` | `1,0×` | `0` |
+| **GameCube** (`486 MHz`) · Laço quente + chamada folha `bl..blr` | JIT Tier 1 (decodificado) | `90,2` | `18,6%` | `1,1×` | `0` |
+| **GameCube** (`486 MHz`) · Laço quente + chamada folha `bl..blr` | **JIT Marco A2 (superbloco + folha inline + locais + `CR0` preguiçoso)** | **`2.005,4–3.309,7`** | **`412,6%–681,0%`** | **`24,7×–40,8×`** | `1` classe |
+| **3DS** (`268,12 MHz`) · Laço quente + chamada folha `BL..BX LR` | Interpretador (`Arm11Cpu`) | `56,8` | `21,2%` | `1,0×` | `0` |
+| **3DS** (`268,12 MHz`) · Laço quente + chamada folha `BL..BX LR` | JIT Tier 1 (decodificado) | `67,4` | `25,1%` | `1,2×` | `0` |
+| **3DS** (`268,12 MHz`) · Laço quente + chamada folha `BL..BX LR` | **JIT Marco A2 (superbloco + folha inline + locais + `NZCV` preguiçoso)** | **`876,0–1.183,5`** | **`326,7%–441,4%`** | **`15,4×–20,8×`** | `1` classe |
+| **GameCube** (`486 MHz`) · Working set multi-página `1.200` blocos + ramos + RAM | Marco A2 pré-superbloco (`1.201` classes, `invokeinterface`, `0` col.) | `6,7` | `1,4%` | `1,0×` | `1.201` cls / `7,6 MiB` |
+| **GameCube** (`486 MHz`) · Working set multi-página `1.200` blocos + ramos + RAM | **Marco A2 pós-superbloco (`abstract Block`, janela aquecida 400 passes)** | **`68,0`** | **`14,0%`** | **`10,1×`** | **`201` cls (-83%) / `3,3 MiB` (-57%)** |
+| **GameCube** (`486 MHz`) · Working set multi-página `1.200` blocos + ramos + RAM | **Marco A2 regime C2 (`8.000` passes, `CI=2 CC=384m T=32`)** | **`87,2`** | **`17,9%`** | **`13,0×`** | `201` cls / `3,3 MiB` |
+| **3DS** (`268,12 MHz`) · Working set multi-página `1.200` blocos + ramos + RAM | Marco A2 pré-superbloco (`1.201` classes, `invokeinterface`, `0` col.) | `6,6` | `2,5%` | `1,0×` | `1.201` cls / `7,6 MiB` |
+| **3DS** (`268,12 MHz`) · Working set multi-página `1.200` blocos + ramos + RAM | **Marco A2 pós-superbloco (`abstract Block`, janela aquecida 400 passes)** | **`58,3`** | **`21,7%`** | **`8,8×`** | **`201` cls (-83%) / `3,3 MiB` (-57%)** |
+| **3DS** (`268,12 MHz`) · Working set multi-página `1.200` blocos + ramos + RAM | **Marco A2 regime C2 (`8.000` passes, `CI=2 CC=384m T=32`)** | **`70,9`** | **`26,5%`** | **`10,7×`** | `201` cls / `3,3 MiB` |
+
+- **Carga de estresse com `> 10.000` blocos (`MarcoA2JitRewriteTest`):** com `10.500` blocos distintos por console sob orçamento reduzido de `4 MiB`, tanto `GekkoJit` quanto `Arm11Jit` compilaram `> 10.000` blocos com **`0` colisões** de tabela, descartaram `> 9.000` blocos por LRU mantendo `codeBudgetUsedBytes ≤ 4 MiB` e confirmaram contadores vivos subindo e descendo sem atingir o antigo teto de `2.048`.
+
+### 2. Matriz de ajuste JVM para 4 núcleos (`i3-8100` 4C/4T)
+
+Medida em **9 processos JVM novos e independentes** executando a mesma carga (`1.200` blocos multi-página + laço quente com chamada folha inlineada, compilação assíncrona ativa, `201 + 201` superblocos compilados e `0` descartes de fila):
+
+| `-XX:CICompilerCount` | `-XX:ReservedCodeCacheSize` | `-Dtouemu.jit.compileThreshold` | Aquecimento | **GC Working Set** (`% 486 MHz`) | **GC Laço Quente** | **3DS Working Set** (`% 268 MHz`) | **3DS Laço Quente** | CodeCache usado | Metaspace |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `2` | `240m` | `32` | `487 ms` | **`68,0 MIPS` (`14,0%`)** | `1.865,2 MIPS` | `47,7 MIPS` (`17,8%`) | `528,8 MIPS` | `3,6 / 240 MiB` | `3,3 MiB` |
+| `3` | `240m` | `32` | `495 ms` | `48,4 MIPS` (`10,0%`) | `1.083,7 MIPS` | `47,4 MIPS` (`17,7%`) | `840,9 MIPS` | `3,8 / 240 MiB` | `3,3 MiB` |
+| `4` | `240m` | `32` | `554 ms` | `51,1 MIPS` (`10,5%`) | `1.749,7 MIPS` | `32,1 MIPS` (`12,0%`) | `768,4 MIPS` | `3,8 / 240 MiB` | `3,3 MiB` |
+| `2` | `128m` | `32` | `389 ms` | `40,5 MIPS` (`8,3%`) | `1.292,1 MIPS` | `38,5 MIPS` (`14,4%`) | `756,4 MIPS` | — | `3,4 MiB` |
+| **`2` (adotado)** | **`384m` (adotado)** | **`32` (adotado)** | **`369 ms`** | `55,7 MIPS` (`11,5%`) \* | **`3.309,7 MIPS`** | **`58,3 MIPS` (`21,7%`)** \* | `732,7 MIPS` | `3,5 / 384 MiB` | **`3,3 MiB`** |
+| `2` | `240m` | `16` | `404 ms` | `56,8 MIPS` (`11,7%`) | — | `42,4 MIPS` (`15,8%`) | `918,5 MIPS` | — | `3,4 MiB` |
+| `2` | `240m` | `48` | `438 ms` | `59,0 MIPS` (`12,1%`) | — | `27,3 MIPS` (`10,2%`) | — | — | — |
+| `2` | `240m` | `64` | `499 ms` | `52,3 MIPS` (`10,8%`) | — | `51,3 MIPS` (`19,1%`) | — | — | — |
+| `2` | `240m` | `96` | `479 ms` | `60,5 MIPS` (`12,4%`) | — | `42,8 MIPS` (`16,0%`) | — | — | — |
+
+\* Em regime C2 estabilizado (`8.000` passes com a combinação adotada `CI=2 CC=384m T=32`): **`87,2 MIPS` (`17,9%`)** no GameCube e **`70,9 MIPS` (`26,5%`)** no 3DS.
+
+- **Decisão aplicada nos launchers (`ui/pom.xml`):**
+  1. **`-XX:CICompilerCount=2` (1 C1 + 1 C2):** em 4 núcleos / 4 threads, elevar para `3` ou `4` gera contenção direta com Emulação, GPU, Áudio e `TouEmu-JIT` (`CI=4` reduziu `3DS_WS` em **`-33%`** e `GC_WS` em **`-25%`**, além de aumentar o aquecimento para `554 ms`).
+  2. **`-XX:ReservedCodeCacheSize=384m`:** reserva espaço virtual suficiente para até `96 MiB` de classes JIT compiladas pelo HotSpot C2 sem despejos prematuros do Code Cache (sem aumentar o RSS enquanto não usado) e entregou o menor tempo de aquecimento (`369 ms`).
+  3. **`-Dtouemu.jit.codeBudgetMiB=96` e `-Dtouemu.jit.compileThreshold=32`:** elimina definitivamente a saturação em `2.048` blocos (observada em 15 s no despejo do Vigia em *Luigi's Mansion*) mantendo equilíbrio ótimo entre latência de primeira compilação e descarte LRU limpo.
+
+### 3. Nota honesta de teto arquitetural em Java e próximos gargalos (Marco A3)
+
+- **Onde o JIT em Java já sobra (`> 300%`):** laços internos quentes inteiros com chamadas folha inlineadas atingem **`2.005–3.310 MIPS`** no GameCube (`412%–681%` de `486 MHz`) e **`876–1.184 MIPS`** no 3DS (`326%–441%` de `268,12 MHz`).
+- **Teto medido em conjuntos largos de código (`~71–87 MIPS`):** em workloads que percorrem centenas de superblocos distintos por quadro sem permanecer em um único laço, o despacho megamórfico `invokevirtual` sobre centenas de classes ocultas + instruções de ponto flutuante ainda interpretadas (`FPU`/`psq_l`/`psq_st` no Gekko e `VFPv2` no ARM11) estabiliza em **`~87 MIPS` (`18%` de `486 MHz`)** no GameCube e **`~71 MIPS` (`27%` de `268,12 MHz`)** no 3DS sob `i3-8100`.
+- **Gargalo imediato confirmado pelo despejo real do usuário (alvo do Marco A3):** no menu de *Luigi's Mansion*, a thread de emulação travou `> 5 s` em `FlipperGpu.drawPrimitives → decodeTextureToArgb → decodeTextureBytes` gerando **`171,4 MiB/s`** de alocação; e no 3DS (*Pokémon X*), a CPU emulada já fica ociosa boa parte do quadro enquanto `y2r:u` e `DisplayTransfer`/`TextureCopy` dominam o custo por quadro. Medições ao vivo em *Luigi's Mansion* e *Pokémon X* pós-Marco A2 ficam pendentes até a validação do usuário com as ROMs locais.
+
+## Roadmap Mestre — Marco A1: Vigia de travamento (5 s), telemetria periódica (memória/VMA/JIT/caches) e diagnóstico opcional
+
+Implementado em **28 de dezembro de 2026** (hardware de teste: `i3-8100` 4C/4T + `AMD Radeon RX 580 2048SP` / `RADV POLARIS10`, Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`):
+
+- **Custo zero no laço quente:** a amostragem periódica de 5 s (`Heap`, `Metaspace`, `Code Cache`, GC, taxa de alocação em MiB/s via `ThreadMXBean`, classes ocultas do JIT, `vmaGetHeapBudgets` cacheado na thread Vulkan, tamanhos de caches GPU e estado de filas/travas) roda na thread daemon de prioridade mínima `TouEmu-Vigia`, sem alocações nem bloqueios na thread de emulação ou na EDT do Swing.
+- **Baseline de telemetria observada na RX 580 (Vulkan 1.4.318, `marco_a1_probe.dol` / `marco_a1_probe.3dsx`):**
+  - **GameCube Vulkan:** `VMA alocs=7, blocos=3, alocado=57,3 MiB / blocos=96,0 MiB (orçamento 12.924,6 MiB)`, `Caches GPU: texturas=0, shaders=5, pipelines=0`, `Code Cache 6,2/240 MiB`, `Metaspace 11,1 MiB`, `Classes JIT ocultas ativas=1`.
+  - **3DS Vulkan:** `VMA alocs=7, blocos=3, alocado=53,8 MiB / blocos=96,0 MiB (orçamento 12.924,6 MiB)`, `Caches GPU: texturas=0, shaders=8, pipelines=2`, `Code Cache 7,0/240 MiB`, `Metaspace 12,3 MiB`, `Classes JIT ocultas ativas=2`.
+- **Launchers e diagnóstico opcional:** `-XX:+HeapDumpOnOutOfMemoryError` e módulo `jdk.jfr` incluídos nos instaladores `.deb` (`40,40 MiB`) e `.exe`; gravação contínua JFR opcional via `--diag-jfr` ou **Preferências → Desempenho → Gravação contínua JFR**; linha de comando opcional com `-Xlog:gc*` documentada em [INSTALADORES.md](INSTALADORES.md).
+
 ## Ciclo Precisão & Relógio GC/3DS — Marco 2: Relógio fiel ao hardware (`486 MHz` / `268,12 MHz`), MIPS reais e otimizações de JIT
 
 Medido em **27 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB com `RADV POLARIS10` / Vulkan 1.4.318, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`), com **Modo Desenvolvedor DESLIGADO** e **CPI = 1,0** (único parâmetro configurável frente ao hardware real, via `-Dtouemu.cpi.gc` e `-Dtouemu.cpi.3ds`; **nenhuma opção reduz ciclos por quadro**).

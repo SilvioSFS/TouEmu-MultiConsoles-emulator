@@ -89,6 +89,19 @@ public final class Arm11Cpu {
     private final long[] opHistogram = new long[16];
     private int diagBlockSampleCounter;
 
+    // Marco A4: Zero-allocation per-thread PC region sampler (256 B buckets) + blocked-tick & JIT/interp timing
+    private static final int PC_REGION_SLOTS = 128;
+    private static final int PC_REGION_MASK = PC_REGION_SLOTS - 1;
+    private final int[] pcRegionKeys = new int[PC_REGION_SLOTS];
+    private final long[] pcRegionCounts = new long[PC_REGION_SLOTS];
+    private int pcRegionSampleCounter;
+    private long createdAtTick;
+    private long blockStartTick = -1L;
+    private long blockedTicksTotal;
+    private String lastBlockedReason = "-";
+    private long cpuJitNanos;
+    private long cpuInterpNanos;
+
     public Arm11Cpu(int coreId, N3dsMemory mem, SvcHandler svcHandler) {
         this(coreId, mem, svcHandler, new Arm11Jit(mem));
     }
@@ -119,6 +132,89 @@ public final class Arm11Cpu {
         pcRingCursor = 0;
         pcRingCount = 0;
         Arrays.fill(opHistogram, 0L);
+        Arrays.fill(pcRegionKeys, 0);
+        Arrays.fill(pcRegionCounts, 0L);
+        cpuJitNanos = 0L;
+        cpuInterpNanos = 0L;
+    }
+
+    private long currentKernelTick() {
+        return svcHandler instanceof N3dsKernelHle k ? k.systemTick() : -1L;
+    }
+
+    private void markBlockedStart(String reason) {
+        if (blockStartTick < 0L) {
+            long t = currentKernelTick();
+            if (t >= 0L) blockStartTick = t;
+        }
+        if (reason != null && !reason.isEmpty() && !"-".equals(reason)) {
+            lastBlockedReason = reason;
+        }
+    }
+
+    private void markBlockedEnd() {
+        if (blockStartTick >= 0L) {
+            long t = currentKernelTick();
+            if (t > blockStartTick) blockedTicksTotal += (t - blockStartTick);
+            blockStartTick = -1L;
+        }
+    }
+
+    public long totalBlockedTicks(long nowTick) {
+        long tot = blockedTicksTotal;
+        if (blockStartTick >= 0L && nowTick > blockStartTick) {
+            tot += (nowTick - blockStartTick);
+        }
+        return tot;
+    }
+
+    public long createdAtTick() { return createdAtTick; }
+    public String lastBlockedReason() {
+        return !"-".equals(waitReason) && waitReason != null && !waitReason.isEmpty() ? waitReason : lastBlockedReason;
+    }
+    public long takeCpuJitNanos() { long v = cpuJitNanos; cpuJitNanos = 0L; return v; }
+    public long takeCpuInterpNanos() { long v = cpuInterpNanos; cpuInterpNanos = 0L; return v; }
+
+    private void recordPcRegionSample(int pcVal, long weight) {
+        int region = pcVal & ~0xFF;
+        if (region == 0) return;
+        int idx = ((region >>> 8) * 0x9E37_79B9) & PC_REGION_MASK;
+        for (int probe = 0; probe < 8; probe++) {
+            int slot = (idx + probe) & PC_REGION_MASK;
+            int k = pcRegionKeys[slot];
+            if (k == region) {
+                pcRegionCounts[slot] += weight;
+                return;
+            }
+            if (k == 0) {
+                pcRegionKeys[slot] = region;
+                pcRegionCounts[slot] = weight;
+                return;
+            }
+        }
+        int victim = idx;
+        long minC = pcRegionCounts[idx];
+        for (int probe = 1; probe < 4; probe++) {
+            int s = (idx + probe) & PC_REGION_MASK;
+            if (pcRegionCounts[s] < minC) {
+                minC = pcRegionCounts[s];
+                victim = s;
+            }
+        }
+        pcRegionKeys[victim] = region;
+        pcRegionCounts[victim] = weight;
+    }
+
+    public List<DeveloperDiagnostics.PcRegionStat> topPcRegions(int limit) {
+        List<DeveloperDiagnostics.PcRegionStat> out = new ArrayList<>();
+        for (int i = 0; i < PC_REGION_SLOTS; i++) {
+            if (pcRegionKeys[i] != 0 && pcRegionCounts[i] > 0L) {
+                int start = pcRegionKeys[i];
+                out.add(new DeveloperDiagnostics.PcRegionStat(start, start + 0xFF, pcRegionCounts[i]));
+            }
+        }
+        out.sort(java.util.Comparator.comparingLong(DeveloperDiagnostics.PcRegionStat::samples).reversed());
+        return out.size() > limit ? out.subList(0, limit) : out;
     }
 
     public int[] recentPcs() {
@@ -144,6 +240,14 @@ public final class Arm11Cpu {
     public void setBlockCacheEnabled(boolean enabled) { this.blockCacheEnabled = enabled; }
     public int jitCompiledBlocks() { return jit.compiledBlockCount(); }
     public long jitExecutions() { return jit.jitExecutions(); }
+    public void setJitCodeBudgetBytes(long bytes) { jit.setCodeBudgetBytes(bytes); }
+    public void setJitAsyncEnabled(boolean enabled) { jit.setAsyncEnabled(enabled); }
+    public void setJitCompileThreshold(int threshold) { jit.setCompileThreshold(threshold); }
+    public boolean awaitJitIdle(long timeoutMs) { return jit.awaitIdle(timeoutMs); }
+    public String jitLastCompileThreadName() { return jit.lastCompileThreadName(); }
+    public void closeJit() { jit.close(); }
+    boolean isRunningState() { return !halted && threadState == ThreadState.RUNNING && !yieldRequested; }
+    boolean isThumbState() { return (cpsr & FLAG_T) != 0; }
 
     public void reset(int entryPc, int stackTop, int tlsAddress, boolean startHalted) {
         Arrays.fill(r, 0);
@@ -166,6 +270,11 @@ public final class Arm11Cpu {
         yieldRequested = false;
         lastStickyWakeHandle = 0;
         waitReason = startHalted ? "Inativa (halted)" : "-";
+        lastBlockedReason = "-";
+        long nowTick = currentKernelTick();
+        createdAtTick = nowTick >= 0L ? nowTick : 0L;
+        blockStartTick = -1L;
+        blockedTicksTotal = 0L;
         executedInstructions = 0;
         totalCpuCycles = 0;
         cpi = ConsoleClock.n3dsCpi();
@@ -297,6 +406,7 @@ public final class Arm11Cpu {
     long waitEnqueueOrder() { return waitEnqueueOrder; }
 
     void blockOnSleep(long deadlineTick, String reason) {
+        markBlockedStart(reason);
         this.threadState = ThreadState.SLEEPING;
         this.wakeupTick = deadlineTick;
         this.waitHandleCount = 0;
@@ -306,6 +416,7 @@ public final class Arm11Cpu {
     }
 
     void blockOnArbiter(int arbiterHandle, int addr, long deadlineTick, long order, String reason) {
+        markBlockedStart(reason);
         this.threadState = ThreadState.WAITING_ARBITER;
         this.waitArbiterHandle = arbiterHandle;
         this.waitArbiterAddress = addr;
@@ -317,6 +428,7 @@ public final class Arm11Cpu {
 
     void blockOnSync(int[] handles, int count, boolean waitAll, boolean isMulti,
                      long deadlineTick, long order, String reason) {
+        markBlockedStart(reason);
         int n = Math.min(count, waitHandles.length);
         System.arraycopy(handles, 0, waitHandles, 0, n);
         this.waitHandleCount = n;
@@ -332,6 +444,7 @@ public final class Arm11Cpu {
 
     void wakeToReady(long rrOrder) {
         if (halted || threadState == ThreadState.TERMINATED) return;
+        markBlockedEnd();
         this.threadState = ThreadState.READY;
         this.wakeupTick = -1L;
         this.waitHandleCount = 0;
@@ -399,7 +512,7 @@ public final class Arm11Cpu {
     }
 
     boolean isBlockValid(int startPage, int endPage, int startVer, int endVer, int globalVer) {
-        return mem.codePages().isValid(startPage, endPage, startVer, endVer, globalVer);
+        return mem.codePages().isValidFast(startPage, endPage, startVer, endVer, globalVer);
     }
 
     void cmpHelper(int op1, int op2) {
@@ -438,6 +551,10 @@ public final class Arm11Cpu {
 
     public org.emu.core.JitStats.Snapshot jitStats() { return jit.statsSnapshot(); }
 
+    void recordKernelIdleSkip(long cycles) {
+        if (cycles > 0L) jit.stats().recordIdleSkip((int) Math.min(Integer.MAX_VALUE, cycles));
+    }
+
     public int runSlice(int maxInstructions) {
         return runSlice(maxInstructions, true);
     }
@@ -451,11 +568,14 @@ public final class Arm11Cpu {
         threadState = ThreadState.RUNNING;
         boolean diag = diagTraceEnabled;
         if (!blockCacheEnabled) {
+            long t0 = System.nanoTime();
             int executed = 0;
             while (executed < maxInstructions && !halted && threadState == ThreadState.RUNNING && !yieldRequested) {
                 step();
                 executed++;
             }
+            cpuInterpNanos += System.nanoTime() - t0;
+            jit.stats().recordInterpInstructions(executed);
             if (threadState == ThreadState.RUNNING) {
                 threadState = ThreadState.READY;
                 if (executed > 16) waitReason = "-";
@@ -469,6 +589,9 @@ public final class Arm11Cpu {
         int repeatedIdlePc = 0;
         int repeatedIdleCount = 0;
         int prevStateHash = 0;
+        boolean inJitMode = false;
+        long modeStartNs = System.nanoTime();
+        recordPcRegionSample(r[15], 1);
         while (executed < maxInstructions && !halted && threadState == ThreadState.RUNNING && !yieldRequested) {
             if ((cpsr & FLAG_T) == 0) {
                 int curPc = r[15];
@@ -487,12 +610,41 @@ public final class Arm11Cpu {
                         ? jit.lookupLinkedOrDecode(prevBlock, curPc) : null;
                 int remaining = jitBudget - executed;
                 if (block != null && block.length <= remaining) {
+                    if ((++pcRegionSampleCounter & 63) == 0) {
+                        recordPcRegionSample(curPc, block.length);
+                    }
+                    if (block.hleKind != Arm11HleMemOps.KIND_NONE && org.emu.core.HleMemOpsConfig.isEnabled()) {
+                        int hleRan = Arm11HleMemOps.tryExecute(block, this, r, mem, remaining);
+                        if (hleRan > 0) {
+                            jit.stats().recordJitInstructions(hleRan);
+                            if (diag) {
+                                recordArmSample(curPc, block.insns[0], hleRan);
+                            }
+                            executed += hleRan;
+                            prevBlock = block;
+                            repeatedIdleCount = 0;
+                            continue;
+                        }
+                    }
+                    boolean willRunJit = block.compiled != null && jit.isJitEnabled();
+                    if (willRunJit != inJitMode) {
+                        long now = System.nanoTime();
+                        if (inJitMode) cpuJitNanos += now - modeStartNs;
+                        else cpuInterpNanos += now - modeStartNs;
+                        modeStartNs = now;
+                        inJitMode = willRunJit;
+                    }
                     int execBudget = (block.idleCandidate && repeatedIdleCount < 4) ? block.length : remaining;
                     if (diag && ((++diagBlockSampleCounter & 63) == 0)) {
                         recordArmSample(curPc, block.insns[0], block.length * 64);
                     }
-                    executed += jit.executeBlock(block, this, r, execBudget);
-                    prevBlock = block;
+                    if (!diag && !block.idleCandidate && willRunJit) {
+                        executed += jit.executeCompiledChain(block, this, r, execBudget);
+                        prevBlock = jit.lastChainedBlock();
+                    } else {
+                        executed += jit.executeBlock(block, this, r, execBudget);
+                        prevBlock = block;
+                    }
                     if (block.idleCandidate && r[15] == curPc) {
                         int h = quickRegHash();
                         if (curPc == repeatedIdlePc && h == prevStateHash) {
@@ -507,9 +659,16 @@ public final class Arm11Cpu {
                     }
                     continue;
                 }
+                if (inJitMode) {
+                    long now = System.nanoTime();
+                    cpuJitNanos += now - modeStartNs;
+                    modeStartNs = now;
+                    inJitMode = false;
+                }
                 prevBlock = null;
                 int insn = mem.read32(curPc);
                 step();
+                jit.stats().recordInterpInstructions(1);
                 executed++;
                 if ((insn == 0xEAFF_FFFE || insn == 0xE320_F003) && r[15] == curPc) {
                     if (curPc == repeatedIdlePc) repeatedIdleCount++;
@@ -519,11 +678,21 @@ public final class Arm11Cpu {
                 }
                 continue;
             }
+            if (inJitMode) {
+                long now = System.nanoTime();
+                cpuJitNanos += now - modeStartNs;
+                modeStartNs = now;
+                inJitMode = false;
+            }
             prevBlock = null;
             repeatedIdleCount = 0;
             step();
+            jit.stats().recordInterpInstructions(1);
             executed++;
         }
+        long endNs = System.nanoTime();
+        if (inJitMode) cpuJitNanos += endNs - modeStartNs;
+        else cpuInterpNanos += endNs - modeStartNs;
         if (threadState == ThreadState.RUNNING) {
             threadState = ThreadState.READY;
             if (executed > 16) waitReason = "-";

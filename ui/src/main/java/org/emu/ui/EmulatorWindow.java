@@ -4,6 +4,7 @@ import org.emu.core.Audio;
 import org.emu.core.AppInfo;
 import org.emu.core.BootRom;
 import org.emu.core.Console;
+import org.emu.core.ConsoleClock;
 import org.emu.core.ConsoleType;
 import org.emu.core.DeveloperDiagnostics;
 import org.emu.core.ExperimentalConsole;
@@ -130,10 +131,18 @@ final class EmulatorWindow extends JFrame {
     private final JMenuItem loadState = new JMenuItem("Carregar estado rápido");
     private final JMenuItem markProblemScene = new JMenuItem("Marcar cena problemática…");
     private final JCheckBoxMenuItem devDiagnostics = new JCheckBoxMenuItem("Modo desenvolvedor (diagnóstico GC/3DS)");
+    private final JCheckBoxMenuItem continuousJfrMenu = new JCheckBoxMenuItem("Gravação contínua JFR (diagnóstico)");
     private final JMenuItem openDevDiagnostics = new JMenuItem("Ferramentas de desenvolvedor (GC/3DS)…");
     private DeveloperDiagnosticsDialog devDiagnosticsDialog;
     private final JPanel stallBanner = new JPanel(new BorderLayout(8, 2));
     private final JLabel stallBannerLabel = new JLabel();
+    private final JPanel freezeBanner = new JPanel(new BorderLayout(8, 2));
+    private final JLabel freezeBannerLabel = new JLabel();
+    private volatile FreezeWatchdog.FreezeEvent activeFreezeEvent;
+    private final JPanel slowSpeedBanner = new JPanel(new BorderLayout(8, 2));
+    private final JLabel slowSpeedBannerLabel = new JLabel();
+    private final ConsoleClock.SlowSpeedAdvisor slowSpeedAdvisor = new ConsoleClock.SlowSpeedAdvisor();
+    private final JMenuItem emuCpuClockMenuItem = new JMenuItem("Relógio da CPU emulada (GC/3DS)…");
     private final Timer stallCheckTimer = new Timer(500, event -> refreshStallBanner());
     private final JCheckBoxMenuItem showPerfPanel = new JCheckBoxMenuItem("Painel de desempenho (gráfico por etapa)");
     private final PerformancePanel perfPanel = new PerformancePanel();
@@ -156,6 +165,10 @@ final class EmulatorWindow extends JFrame {
     private final AudioOutput audioOutput = new AudioOutput(this::showAudioError);
     private final AudioMenu audioMenu = new AudioMenu(audioOutput, this::changeSampleRate, this::changeAudioTrack, settings);
     private final EmulationLoop emulation = new EmulationLoop(audioOutput, this::presentFrame, this::showEmulationError);
+    private final FreezeWatchdog watchdog = new FreezeWatchdog(
+            FreezeWatchdog.forLoop(emulation, audioOutput),
+            FrameDumpExporter.defaultRootDirectory(),
+            this::onWatchdogFreezeDetected);
     private final SpeedMenu speedMenu = new SpeedMenu(this::changeSpeed, settings);
     private RetroTheme theme = RetroTheme.DEFAULT;
     private Timer themeTransition;
@@ -219,8 +232,16 @@ final class EmulatorWindow extends JFrame {
         perfPanel.setVisible(panelVisible);
         showPerfPanel.setSelected(panelVisible);
         initStallBanner();
+        initFreezeBanner();
+        initSlowSpeedBanner();
+        JPanel alertsStack = new JPanel();
+        alertsStack.setLayout(new javax.swing.BoxLayout(alertsStack, javax.swing.BoxLayout.Y_AXIS));
+        alertsStack.setOpaque(false);
+        alertsStack.add(freezeBanner);
+        alertsStack.add(stallBanner);
+        alertsStack.add(slowSpeedBanner);
         southContainer.add(perfPanel, BorderLayout.NORTH);
-        southContainer.add(stallBanner, BorderLayout.CENTER);
+        southContainer.add(alertsStack, BorderLayout.CENTER);
         southContainer.add(createFooter(), BorderLayout.SOUTH);
         add(southContainer, BorderLayout.SOUTH);
         if (panelVisible) {
@@ -246,9 +267,17 @@ final class EmulatorWindow extends JFrame {
         Path mappingOverrides = DesktopFiles.directory().resolve("controles-sdl.txt");
         controls = new InputController(this, inputSettings, new GamepadBackend(mappingOverrides), speedMenu::updateShortcuts,
                 this::handleShortcut);
+        controls.setAllowBackgroundInput(devDiagnostics.isSelected());
         emulation.setBeforeFrame(controls::deliverBeforeFrame);
+        emulation.setDiagnosticsCallbacks(this::onGpuRecoveryWarning, watchdog::recordAndDumpException);
+        long autoReportSec = Math.max(1L, Long.getLong("touemu.diag.autoReportSeconds", 60L));
+        emulation.setAutoReportCallback(autoReportSec, this::onAuto60sDiagnosticTrigger);
         audioMenu.setSlowSpeedPolicyListener(emulation::setSlowAudioPolicy);
         applyPerformanceSettings();
+        if (Boolean.getBoolean("touemu.diag.jfr") || settings.flag("developer.continuousJfr", false)) {
+            boolean started = watchdog.setContinuousJfrEnabled(true);
+            continuousJfrMenu.setSelected(started);
+        }
         speedMenu.applySettings();
         housekeeping.start();
         WindowAdapter sessionListener = new WindowAdapter() {
@@ -259,6 +288,9 @@ final class EmulatorWindow extends JFrame {
                     if (window == EmulatorWindow.this) {
                         return;
                     }
+                }
+                if (devDiagnostics.isSelected() || (devDiagnosticsDialog != null && devDiagnosticsDialog.isVisible())) {
+                    return;
                 }
                 if (settings.flag("pauseOnBlur", false) && pendingRoom == null && pause.isEnabled()
                         && !pause.isSelected()) {
@@ -288,6 +320,7 @@ final class EmulatorWindow extends JFrame {
                 }
                 stopEmulation();
                 saveAutomatically();
+                watchdog.close();
                 emulation.close();
                 audioOutput.close();
                 controls.close();
@@ -467,6 +500,23 @@ final class EmulatorWindow extends JFrame {
         emulationMenu.add(savedStates);
         emulationMenu.add(cheatMenu);
         emulationMenu.add(speedMenu);
+
+        JMenu emuPerfMenu = new JMenu("Desempenho");
+        emuCpuClockMenuItem.setToolTipText(ConsoleClock.CLOCK_OVERRIDE_WARNING);
+        emuCpuClockMenuItem.addActionListener(event -> openEmulatedCpuClockDialog());
+        emuPerfMenu.add(emuCpuClockMenuItem);
+        JMenu quickClockMenu = new JMenu("Relógio da CPU emulada (atalho rápido)");
+        quickClockMenu.setToolTipText(ConsoleClock.CLOCK_OVERRIDE_WARNING);
+        for (int pct : ConsoleClock.CLOCK_PERCENT_PRESETS) {
+            String label = pct == 100
+                    ? "Desligado — 100% (padrão fiel ao hardware)"
+                    : (pct + "% (modo desempenho opcional — altera o tempo do jogo)");
+            JMenuItem presetItem = new JMenuItem(label);
+            presetItem.addActionListener(event -> applyQuickEmulatedCpuClock(pct));
+            quickClockMenu.add(presetItem);
+        }
+        emuPerfMenu.add(quickClockMenu);
+        emulationMenu.add(emuPerfMenu);
 
         JMenu multiplayer = new JMenu("Multiplayer local");
         assignPlayers.addActionListener(event -> configurePlayers());
@@ -789,6 +839,24 @@ final class EmulatorWindow extends JFrame {
         detailedMetrics.addActionListener(event -> settings.set("performance.detailedMetrics", detailedMetrics.isSelected()));
         perf.add(detailedMetrics);
 
+        boolean savedHleMemOps = System.getProperty("touemu.hle.memops") != null
+                ? org.emu.core.HleMemOpsConfig.isEnabled()
+                : settings.flag("performance.hleMemOps", true);
+        org.emu.core.HleMemOpsConfig.setEnabled(savedHleMemOps);
+        JCheckBoxMenuItem hleMemOpsItem = new JCheckBoxMenuItem("Aceleração HLE de cópia/memória (GC/3DS)", savedHleMemOps);
+        hleMemOpsItem.setToolTipText("Acelera em bloco laços exatos de memcpy, memset, memmove e cache (DCFlush/DCZero) preservando ciclos e registradores. Desligue para executar instrução por instrução.");
+        hleMemOpsItem.addActionListener(event -> {
+            boolean on = hleMemOpsItem.isSelected();
+            org.emu.core.HleMemOpsConfig.setEnabled(on);
+            settings.set("performance.hleMemOps", on);
+        });
+        perf.add(hleMemOpsItem);
+
+        JMenuItem prefCpuClockItem = new JMenuItem("Relógio da CPU emulada (GC/3DS)…");
+        prefCpuClockItem.setToolTipText(ConsoleClock.CLOCK_OVERRIDE_WARNING);
+        prefCpuClockItem.addActionListener(event -> openEmulatedCpuClockDialog());
+        perf.add(prefCpuClockItem);
+
         showPerfPanel.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F8, 0));
         showPerfPanel.setToolTipText("Exibe o gráfico empilhado de tempo por quadro (9 etapas), FPS, 1% mais lento e picos >2x.");
         showPerfPanel.addActionListener(event -> togglePerfPanel(showPerfPanel.isSelected()));
@@ -811,6 +879,21 @@ final class EmulatorWindow extends JFrame {
         openDevDiagnostics.setToolTipText("Abre o painel de diagnóstico: onde o jogo parou, não suportados, visualizador de texturas, depurador de chamadas e despejo de quadro.");
         openDevDiagnostics.addActionListener(event -> openDeveloperDiagnosticsDialog());
         perf.add(openDevDiagnostics);
+
+        continuousJfrMenu.setSelected(settings.flag("developer.continuousJfr", false));
+        continuousJfrMenu.setToolTipText("Desligado por padrão. Mantém gravação JFR contínua (5 min / 64 MiB) e salva automaticamente em ~/.emulador/diagnosticos/ em caso de travamento, erro ou ao fechar.");
+        continuousJfrMenu.addActionListener(event -> {
+            boolean want = continuousJfrMenu.isSelected();
+            boolean actual = watchdog.setContinuousJfrEnabled(want);
+            continuousJfrMenu.setSelected(actual);
+            settings.set("developer.continuousJfr", actual);
+            if (want && !actual) {
+                JOptionPane.showMessageDialog(this,
+                        "Gravação JFR (jdk.jfr) indisponível neste runtime Java.",
+                        "Diagnóstico JFR", JOptionPane.WARNING_MESSAGE);
+            }
+        });
+        perf.add(continuousJfrMenu);
 
         perf.addSeparator();
         JMenu gpuMenu = new JMenu("Renderizador 3D (N64, DS, GC, 3DS)");
@@ -870,6 +953,157 @@ final class EmulatorWindow extends JFrame {
         stallBanner.add(actions, BorderLayout.EAST);
     }
 
+    private void initFreezeBanner() {
+        freezeBanner.setVisible(false);
+        freezeBanner.setBackground(new java.awt.Color(255, 214, 214));
+        freezeBanner.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 1, 0, new java.awt.Color(180, 30, 30)),
+                BorderFactory.createEmptyBorder(5, 12, 5, 12)));
+        freezeBannerLabel.setForeground(new java.awt.Color(125, 12, 12));
+        freezeBannerLabel.setFont(new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, 12));
+        freezeBanner.add(freezeBannerLabel, BorderLayout.CENTER);
+        JPanel actions = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        actions.setOpaque(false);
+        javax.swing.JButton saveCopyBtn = new javax.swing.JButton("Salvar / Copiar relatório");
+        saveCopyBtn.addActionListener(e -> copyActiveFreezeReport());
+        javax.swing.JButton abortBtn = new javax.swing.JButton("Interromper jogo");
+        abortBtn.addActionListener(e -> abortFrozenGame());
+        javax.swing.JButton dismissBtn = new javax.swing.JButton("Fechar aviso");
+        dismissBtn.addActionListener(e -> {
+            freezeBanner.setVisible(false);
+            revalidate();
+        });
+        actions.add(saveCopyBtn);
+        actions.add(abortBtn);
+        actions.add(dismissBtn);
+        freezeBanner.add(actions, BorderLayout.EAST);
+    }
+
+    private void initSlowSpeedBanner() {
+        slowSpeedBanner.setVisible(false);
+        slowSpeedBanner.setBackground(new java.awt.Color(255, 245, 212));
+        slowSpeedBanner.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 1, 0, new java.awt.Color(200, 140, 30)),
+                BorderFactory.createEmptyBorder(4, 12, 4, 12)));
+        slowSpeedBannerLabel.setForeground(new java.awt.Color(115, 65, 5));
+        slowSpeedBannerLabel.setFont(new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, 12));
+        slowSpeedBanner.add(slowSpeedBannerLabel, BorderLayout.CENTER);
+        JPanel actions = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        actions.setOpaque(false);
+        javax.swing.JButton cfgBtn = new javax.swing.JButton("Configurar relógio…");
+        cfgBtn.addActionListener(e -> {
+            slowSpeedBanner.setVisible(false);
+            openEmulatedCpuClockDialog();
+        });
+        javax.swing.JButton dismissBtn = new javax.swing.JButton("Dispensar");
+        dismissBtn.addActionListener(e -> {
+            slowSpeedAdvisor.dismiss();
+            slowSpeedBanner.setVisible(false);
+            revalidate();
+        });
+        actions.add(cfgBtn);
+        actions.add(dismissBtn);
+        slowSpeedBanner.add(actions, BorderLayout.EAST);
+    }
+
+    private void showSlowSpeedSuggestion(int speedPct) {
+        if (!isDisplayable() || console == null || !console.supportsEmulatedCpuClockOverride()) return;
+        slowSpeedBannerLabel.setText(String.format(Locale.ROOT,
+                "Velocidade em %d%% (< 50%%). Dica opcional: Emulação → Desempenho → Relógio da CPU emulada (25%%–100%%; altera o tempo do jogo, nunca ativado sozinho).",
+                speedPct));
+        slowSpeedBanner.setVisible(true);
+        revalidate();
+        repaint();
+    }
+
+    private void openEmulatedCpuClockDialog() {
+        EmulatedCpuClockConfig.showDialog(this, settings, console, playingId,
+                this::applySavedEmulatedCpuClockForActiveConsole);
+    }
+
+    private void applyQuickEmulatedCpuClock(int percent) {
+        if (console == null || !console.supportsEmulatedCpuClockOverride()) {
+            openEmulatedCpuClockDialog();
+            return;
+        }
+        if (percent < ConsoleClock.DEFAULT_CLOCK_PERCENT) {
+            int confirm = JOptionPane.showConfirmDialog(
+                    this,
+                    UiText.text(ConsoleClock.CLOCK_OVERRIDE_WARNING
+                            + "\n\nDeseja aplicar relógio da CPU emulada em " + percent
+                            + "% somente para este jogo?"),
+                    UiText.text("Modo desempenho opcional — Relógio da CPU emulada"),
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE);
+            if (confirm != JOptionPane.YES_OPTION) {
+                return;
+            }
+            EmulatedCpuClockConfig.saveGameSetting(settings, playingId,
+                    EmulatedCpuClockConfig.GameOverrideMode.ON, percent);
+        } else {
+            EmulatedCpuClockConfig.saveGameSetting(settings, playingId,
+                    EmulatedCpuClockConfig.GameOverrideMode.OFF, 100);
+        }
+        applySavedEmulatedCpuClockForActiveConsole();
+    }
+
+    private void applySavedEmulatedCpuClockForActiveConsole() {
+        slowSpeedAdvisor.reset();
+        if (slowSpeedBanner.isVisible()) {
+            slowSpeedBanner.setVisible(false);
+            revalidate();
+        }
+        if (console == null || !console.supportsEmulatedCpuClockOverride()) {
+            if (console != null) updateSessionStatus();
+            return;
+        }
+        int effectivePct = EmulatedCpuClockConfig.resolveEffectivePercent(settings, console.type(), playingId);
+        console.setEmulatedCpuClockPercent(effectivePct);
+        updateSessionStatus();
+    }
+
+    private void onWatchdogFreezeDetected(FreezeWatchdog.FreezeEvent event) {
+        activeFreezeEvent = event;
+        SwingUtilities.invokeLater(() -> {
+            if (!isDisplayable()) return;
+            freezeBannerLabel.setText("Vigia de travamento: " + event.summary());
+            freezeBanner.setVisible(true);
+            revalidate();
+            repaint();
+        });
+    }
+
+    private void copyActiveFreezeReport() {
+        FreezeWatchdog.FreezeEvent ev = activeFreezeEvent;
+        if (ev == null) return;
+        try {
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .setContents(new java.awt.datatransfer.StringSelection(ev.reportText()), null);
+        } catch (RuntimeException ignored) { }
+        String msg = ev.dumpFile() != null
+                ? "Relatório de travamento copiado e salvo em:\n" + ev.dumpFile().toAbsolutePath()
+                : "Relatório de travamento copiado para a área de transferência.";
+        JOptionPane.showMessageDialog(this, msg, "Relatório de travamento (Vigia)", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void abortFrozenGame() {
+        emulation.forceAbortSession();
+        pause.setSelected(true);
+        controls.setPaused(true);
+        fps.setText("— FPS");
+        freezeBanner.setVisible(false);
+        updateStatus();
+        revalidate();
+    }
+
+    private void onGpuRecoveryWarning(String message) {
+        if (!isDisplayable() || message == null || message.isBlank()) return;
+        bootStatus.setForeground(theme.text(WARNING, PANEL));
+        bootStatus.setText("Recuperação automática de GPU: " + message);
+        bootStatus.setToolTipText(message);
+        bootStatus.setVisible(true);
+    }
+
     private void refreshStallBanner() {
         if (!devDiagnostics.isSelected() || !(console instanceof DeveloperDiagnostics.Target target)) {
             if (stallBanner.isVisible()) {
@@ -892,6 +1126,9 @@ final class EmulatorWindow extends JFrame {
 
     private void toggleDeveloperDiagnostics(boolean enabled) {
         settings.set("developer.diagnostics", enabled);
+        if (controls != null) {
+            controls.setAllowBackgroundInput(enabled);
+        }
         if (console instanceof DeveloperDiagnostics.Target target) {
             target.setDeveloperDiagnosticsEnabled(enabled);
         }
@@ -919,6 +1156,9 @@ final class EmulatorWindow extends JFrame {
             devDiagnostics.setSelected(true);
             settings.set("developer.diagnostics", true);
         }
+        if (controls != null) {
+            controls.setAllowBackgroundInput(true);
+        }
         target.setDeveloperDiagnosticsEnabled(true);
         if (!stallCheckTimer.isRunning()) stallCheckTimer.start();
         if (devDiagnosticsDialog == null) {
@@ -928,7 +1168,13 @@ final class EmulatorWindow extends JFrame {
                     this::stepOneFrameForDebugger,
                     this::exportDeveloperFrameDump,
                     this::copyAndSaveDiagnosticReport,
-                    () -> controls != null ? controls.captureInputTrace() : DeveloperDiagnostics.HostInputTrace.NONE);
+                    () -> controls != null ? controls.captureInputTrace() : DeveloperDiagnostics.HostInputTrace.NONE,
+                    action -> {
+                        if (controls != null) controls.injectPulse(action, 180);
+                    });
+            if (controls != null) {
+                controls.setCompanionWindow(devDiagnosticsDialog);
+            }
         }
         devDiagnosticsDialog.openAndStart();
     }
@@ -940,24 +1186,61 @@ final class EmulatorWindow extends JFrame {
         try {
             DeveloperDiagnostics.HostInputTrace hostTrace = controls != null
                     ? controls.captureInputTrace() : DeveloperDiagnostics.HostInputTrace.NONE;
-            String report;
+            var telemetry = watchdog.telemetrySnapshot();
+            FrameDumpExporter.CapturedBundle captured;
             synchronized (emulation) {
-                report = FrameDumpExporter.buildDiagnosticReport(console, target, hostTrace);
+                captured = FrameDumpExporter.captureDiagnosticBundle(
+                        console, target, hostTrace, telemetry,
+                        emulation.lastStats(), emulation.averageGpuRealMs(), emulation.averageHostPresentMs());
             }
+            FrameDumpExporter.SavedBundle saved = FrameDumpExporter.writeDiagnosticBundle(
+                    FrameDumpExporter.defaultRootDirectory(), "relatorio", captured);
             boolean copied = false;
             try {
                 java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
-                        .setContents(new java.awt.datatransfer.StringSelection(report), null);
+                        .setContents(new java.awt.datatransfer.StringSelection(saved.reportText()), null);
                 copied = true;
             } catch (RuntimeException ignored) {
                 // Headless or unavailable clipboard: still save file to user data dir
             }
-            Path saved = FrameDumpExporter.saveDiagnosticReport(
-                    FrameDumpExporter.defaultRootDirectory(), console, report);
-            return new DeveloperDiagnosticsDialog.CopyResult(saved, copied);
+            return new DeveloperDiagnosticsDialog.CopyResult(saved.reportFile(), saved.pngFiles().size(), copied);
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * Triggered automatically on the emulation thread after 60 s of active GC/3DS execution
+     * (even when Developer Mode is OFF) to capture clean performance & framebuffer diagnostics.
+     */
+    private void onAuto60sDiagnosticTrigger(Console activeConsole) {
+        if (!(activeConsole instanceof DeveloperDiagnostics.Target target)) {
+            return;
+        }
+        DeveloperDiagnostics.HostInputTrace hostTrace = controls != null
+                ? controls.captureInputTrace() : DeveloperDiagnostics.HostInputTrace.NONE;
+        var telemetry = watchdog.telemetrySnapshot();
+        FrameDumpExporter.CapturedBundle captured = FrameDumpExporter.captureDiagnosticBundle(
+                activeConsole, target, hostTrace, telemetry,
+                emulation.lastStats(), emulation.averageGpuRealMs(), emulation.averageHostPresentMs());
+        if (captured == null) return;
+        Thread writer = new Thread(() -> {
+            try {
+                FrameDumpExporter.SavedBundle saved = FrameDumpExporter.writeDiagnosticBundle(
+                        FrameDumpExporter.defaultRootDirectory(), "relatorio_60s", captured);
+                SwingUtilities.invokeLater(() -> {
+                    if (!isDisplayable()) return;
+                    String msg = "Relatório automático (60 s) salvo em " + saved.directory().getFileName()
+                            + " (+" + saved.pngFiles().size() + " PNGs).";
+                    bootStatus.setForeground(theme.text(MUTED, PANEL));
+                    bootStatus.setText(msg);
+                    bootStatus.setToolTipText(saved.reportFile().toAbsolutePath().toString());
+                    bootStatus.setVisible(true);
+                });
+            } catch (IOException ignored) { }
+        }, "TouEmu-Diag60s");
+        writer.setDaemon(true);
+        writer.start();
     }
 
     private void stepOneFrameForDebugger() {
@@ -1415,6 +1698,7 @@ final class EmulatorWindow extends JFrame {
                         audioMenu.setConsole(console);
                         display.showVideo(console.type(), console.video());
                         applySavedQualityForActiveConsole();
+                        applySavedEmulatedCpuClockForActiveConsole();
                         if (currentRom == null || console instanceof ExperimentalConsole) {
                             pause.setSelected(false);
                         }
@@ -2192,24 +2476,53 @@ final class EmulatorWindow extends JFrame {
             display.showPixels(snapshot.type(), snapshot.width(), snapshot.height(), snapshot.pixels());
             int framesPerSecond = snapshot.fps();
             int speedPct = snapshot.speedPercent();
+            double mips = snapshot.effectiveMips();
             String measured;
             if (framesPerSecond <= 0 && speedPct <= 0) {
                 measured = "— FPS";
+            } else if (mips > 0.05) {
+                if (settings.flag("performance.detailedMetrics", false)) {
+                    EmulationLoop.FrameStats stats = emulation.lastStats();
+                    measured = String.format(Locale.ROOT, "%d FPS · %d%% · %.1f MIPS · %.1f ms",
+                            framesPerSecond, speedPct, mips, stats.frameTimeMs());
+                } else {
+                    measured = String.format(Locale.ROOT, "%d FPS · %d%% · %.1f MIPS",
+                            framesPerSecond, speedPct, mips);
+                }
             } else if (settings.flag("performance.detailedMetrics", false)) {
                 EmulationLoop.FrameStats stats = emulation.lastStats();
                 measured = String.format(Locale.ROOT, "%d FPS · %d%% · %.1f ms",
                         framesPerSecond, stats.emulationPercent(), stats.frameTimeMs());
             } else {
                 measured = speedPct > 0
-                        ? String.format(Locale.ROOT, "%d%% · %d FPS", speedPct, framesPerSecond)
+                        ? String.format(Locale.ROOT, "%d FPS · %d%%", framesPerSecond, speedPct)
                         : (framesPerSecond + " FPS");
             }
             if (!measured.equals(fps.getText())) {
                 fps.setText(measured);
+                String clkTip = (console != null && console.supportsEmulatedCpuClockOverride()
+                        && console.emulatedCpuClockPercent() < ConsoleClock.DEFAULT_CLOCK_PERCENT)
+                        ? (" | Relógio da CPU emulada: " + console.emulatedCpuClockPercent() + "% (opcional)")
+                        : "";
+                fps.setToolTipText((mips > 0.05
+                        ? String.format(Locale.ROOT,
+                        "Apresentação: %d FPS | Velocidade da emulação: %d%% do console real | CPU: %.2f MIPS efetivos",
+                        framesPerSecond, speedPct, mips)
+                        : String.format(Locale.ROOT,
+                        "Apresentação: %d FPS | Velocidade da emulação: %d%% do console real",
+                        framesPerSecond, speedPct)) + clkTip);
             }
             if (speedPct != lastDisplayedSpeedPercent) {
                 lastDisplayedSpeedPercent = speedPct;
                 updateSessionStatus();
+            }
+            boolean eligibleForSlowSuggest = console != null
+                    && console.supportsEmulatedCpuClockOverride()
+                    && console.emulatedCpuClockPercent() >= ConsoleClock.DEFAULT_CLOCK_PERCENT
+                    && !pause.isSelected()
+                    && speedMenu.mode() == EmulationSpeed.NORMAL;
+            if (slowSpeedAdvisor.observe(speedPct, System.nanoTime(), eligibleForSlowSuggest)) {
+                showSlowSpeedSuggestion(speedPct);
             }
             checkQualityAutoDowngrade(framesPerSecond);
         }
@@ -2503,6 +2816,7 @@ final class EmulatorWindow extends JFrame {
         };
         String speedSuffix = (!pause.isSelected() && lastDisplayedSpeedPercent > 0)
                 ? (" · " + lastDisplayedSpeedPercent + "%") : "";
-        status.setText(UiText.text(state) + " · " + platform + speedSuffix);
+        String clockSuffix = EmulatedCpuClockConfig.formatStatusSuffix(console);
+        status.setText(UiText.text(state) + " · " + platform + speedSuffix + clockSuffix);
     }
 }

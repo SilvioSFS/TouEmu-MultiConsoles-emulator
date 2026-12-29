@@ -37,6 +37,7 @@ public abstract class ExperimentalConsole implements Console, Cpu, Memory, Video
     @Override public byte[] captureState() { throw unavailable(); }
     @Override public void restoreState(byte[] snapshot) { throw unavailable(); }
     @Override public void runFrame() { throw unavailable(); }
+    public JitStats.Snapshot jitStats() { return null; }
     public abstract byte[] batteryData();
     public abstract void restoreBatteryData(byte[] data);
     protected abstract int batterySize();

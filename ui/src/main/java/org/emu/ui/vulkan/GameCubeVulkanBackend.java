@@ -42,8 +42,6 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -356,13 +354,21 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
     private final ConcurrentHashMap<String, Long> specializedFragModules = new ConcurrentHashMap<>();
     private final AtomicInteger specializedCount = new AtomicInteger();
 
-    // Emulation-thread shadow of uploaded texture hashes (race-free)
-    private final LinkedHashMap<Long, Long> emulTexState = new LinkedHashMap<>(128, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Long, Long> eldest) {
-            return size() > TEX_CACHE_CAP - 32;
-        }
-    };
+    // Zero-allocation primitive lookup caches on the Vulkan thread (eliminates per-draw String allocations)
+    private static final int FAST_CACHE_SIZE = 256;
+    private static final int FAST_CACHE_MASK = FAST_CACHE_SIZE - 1;
+    private final long[] fastSpecHashes = new long[FAST_CACHE_SIZE];
+    private final String[] fastSpecKeys = new String[FAST_CACHE_SIZE];
+    private final long[] fastSpecMods = new long[FAST_CACHE_SIZE];
+    private final long[] fastPipeHashes = new long[FAST_CACHE_SIZE];
+    private final long[] fastPipeHandles = new long[FAST_CACHE_SIZE];
+
+    // Zero-allocation emulation-thread open-addressing shadow of uploaded texture hashes (race-free)
+    private static final int EMUL_TEX_TABLE_SIZE = 1024;
+    private static final int EMUL_TEX_TABLE_MASK = EMUL_TEX_TABLE_SIZE - 1;
+    private final long[] emulTexKeys = new long[EMUL_TEX_TABLE_SIZE];
+    private final long[] emulTexTags = new long[EMUL_TEX_TABLE_SIZE];
+    private int emulTexUsed;
 
     // Emulation-thread same-state draw-call batcher (merges consecutive GX draws with identical BP/TEV/tex state)
     private static final int MAX_BATCH_FLOATS = MAX_TRIANGLES * 3 * FLOATS_PER_VERTEX;
@@ -437,6 +443,7 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
             if (enableDirectWindow) {
                 swapBox[0] = VkSwapchainWindow.tryCreate(ctx, "TouEmu Vulkan — GameCube", 960, 720, true);
             }
+            ctx.refreshVmaStatsOnThread();
         });
 
         this.pipelineStore = storeBox[0];
@@ -624,7 +631,7 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
         }
     }
 
-    private long getOrCreatePipeline(int zmode, int cmode0, String specKey) {
+    private long getOrCreatePipelineFast(int zmode, int cmode0, long specHash, long fragMod, String specKey) {
         boolean depthTest = (zmode & 1) != 0;
         int depthFunc = (zmode >>> 1) & 7;
         boolean depthWrite = depthTest && ((zmode >>> 4) & 1) != 0;
@@ -633,15 +640,36 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
         int dstFactor = (cmode0 >>> 5) & 7;
         boolean subtract = ((cmode0 >>> 11) & 1) != 0;
 
-        long fragMod = uberFragModule;
-        String shaderTag = "uber";
-        if (specKey != null) {
-            Long sm = specializedFragModules.get(specKey);
-            if (sm != null && sm != VK10.VK_NULL_HANDLE) {
-                fragMod = sm;
-                shaderTag = specKey;
-            }
+        long pipeHash = (fragMod != uberFragModule ? specHash : 0x55AA_9876_1234_5431L);
+        long stateBits = (depthTest ? 1L : 0L)
+                | ((long) depthFunc << 1)
+                | ((depthWrite ? 1L : 0L) << 4)
+                | ((blendEnable ? 1L : 0L) << 5)
+                | ((long) srcFactor << 6)
+                | ((long) dstFactor << 9)
+                | ((subtract ? 1L : 0L) << 12);
+        pipeHash = (pipeHash ^ (stateBits * 0x9E3779B97F4A7C15L)) * 0xBF58476D1CE4E5B9L;
+        if (pipeHash == 0L) pipeHash = 1L;
+        int slot = ((int) (pipeHash ^ (pipeHash >>> 32))) & FAST_CACHE_MASK;
+        if (fastPipeHashes[slot] == pipeHash) {
+            long p = fastPipeHandles[slot];
+            if (p != VK10.VK_NULL_HANDLE) return p;
         }
+        String shaderTag = (fragMod != uberFragModule && specKey != null) ? specKey : "uber";
+        long pipe = getOrCreatePipeline(zmode, cmode0, shaderTag, fragMod);
+        fastPipeHashes[slot] = pipeHash;
+        fastPipeHandles[slot] = pipe;
+        return pipe;
+    }
+
+    private long getOrCreatePipeline(int zmode, int cmode0, String shaderTag, long fragMod) {
+        boolean depthTest = (zmode & 1) != 0;
+        int depthFunc = (zmode >>> 1) & 7;
+        boolean depthWrite = depthTest && ((zmode >>> 4) & 1) != 0;
+        boolean blendEnable = (cmode0 & 1) != 0;
+        int srcFactor = (cmode0 >>> 8) & 7;
+        int dstFactor = (cmode0 >>> 5) & 7;
+        boolean subtract = ((cmode0 >>> 11) & 1) != 0;
         String pipeKey = shaderTag + "_z" + (depthTest ? 1 : 0) + depthFunc + (depthWrite ? 1 : 0)
                 + "_b" + (blendEnable ? 1 : 0) + srcFactor + dstFactor + (subtract ? 1 : 0);
         long cached = pipelineStore.getPipeline(pipeKey);
@@ -772,7 +800,7 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
         batchFloatPos = 0;
         batchTexGen = -1;
         inFlightAsync = 0;
-        emulTexState.clear();
+        clearEmulTexShadow();
         firstReadbackPending = true;
         ctx.runSync(() -> {
             closeRenderPassIfOpen();
@@ -812,12 +840,45 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
         });
     }
 
+    private void clearEmulTexShadow() {
+        java.util.Arrays.fill(emulTexKeys, 0L);
+        emulTexUsed = 0;
+    }
+
+    private boolean emulTexMatchesAndUpdate(long key, long stateTag) {
+        long k = key == 0L ? 1L : key;
+        int idx = ((int) (k ^ (k >>> 32))) & EMUL_TEX_TABLE_MASK;
+        for (int probe = 0; probe < 16; probe++) {
+            int slot = (idx + probe) & EMUL_TEX_TABLE_MASK;
+            long existing = emulTexKeys[slot];
+            if (existing == k) {
+                if (emulTexTags[slot] == stateTag) return true;
+                emulTexTags[slot] = stateTag;
+                return false;
+            }
+            if (existing == 0L) {
+                if (emulTexUsed >= TEX_CACHE_CAP - 32) {
+                    clearEmulTexShadow();
+                    slot = idx;
+                }
+                emulTexKeys[slot] = k;
+                emulTexTags[slot] = stateTag;
+                emulTexUsed++;
+                return false;
+            }
+        }
+        // Evict direct slot on probe chain overflow
+        emulTexKeys[idx] = k;
+        emulTexTags[idx] = stateTag;
+        return false;
+    }
+
     @Override
     public void invalidateTextureCache() {
         if (closed) return;
         flushBatch();
         batchTexGen = -1;
-        emulTexState.clear();
+        clearEmulTexShadow();
         ctx.submitAsync(textureCache::clearAllDeferred);
     }
 
@@ -971,8 +1032,7 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
             long key = ((long) img3 << 32) ^ Integer.toUnsignedLong(img0) ^ ((long) (tlut & 0xFFF) << 52);
             int contentHash = gpu.textureContentHash(m, bpRegs);
             long stateTag = ((long) w << 48) | ((long) h << 32) | Integer.toUnsignedLong(contentHash);
-            Long prevTag = emulTexState.get(key);
-            if (prevTag == null || prevTag != stateTag) {
+            if (!emulTexMatchesAndUpdate(key, stateTag)) {
                 int needed = w * h;
                 int[] pix = pkt.texPixels[m];
                 if (pix == null || pix.length < needed) {
@@ -981,7 +1041,6 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
                 }
                 if (gpu.decodeTextureToArgb(m, bpRegs, pix) == 0) continue;
                 pkt.texUploadNeeded[m] = true;
-                emulTexState.put(key, stateTag);
             }
             pkt.texKey[m] = key;
             pkt.texW[m] = w;
@@ -1076,9 +1135,33 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
         int numStages = Math.max(1, Math.min(16, ((bp[0x00] >>> 10) & 0xF) + 1));
         writeGcUbo(uboRing.mappedAddress(uboOff), numStages, pkt);
 
-        String specKey = FlipperShaderGen.stateKey(numStages, bp, pkt.texMask);
-        if (!specializedFragModules.containsKey(specKey)) {
-            scheduleSpecializedTevCompile(specKey, numStages, bp, pkt.texMask);
+        long specHash = FlipperShaderGen.stateHash(numStages, bp, pkt.texMask);
+        int specSlot = ((int) (specHash ^ (specHash >>> 32))) & FAST_CACHE_MASK;
+        long fragMod = uberFragModule;
+        String specKey = null;
+        if (fastSpecHashes[specSlot] == specHash) {
+            long cachedMod = fastSpecMods[specSlot];
+            specKey = fastSpecKeys[specSlot];
+            if (cachedMod != VK10.VK_NULL_HANDLE) {
+                fragMod = cachedMod;
+            } else if (specKey != null) {
+                Long sm = specializedFragModules.get(specKey);
+                if (sm != null && sm != VK10.VK_NULL_HANDLE) {
+                    fragMod = sm;
+                    fastSpecMods[specSlot] = sm;
+                }
+            }
+        } else {
+            specKey = FlipperShaderGen.stateKey(numStages, bp, pkt.texMask);
+            Long sm = specializedFragModules.get(specKey);
+            if (sm != null && sm != VK10.VK_NULL_HANDLE) {
+                fragMod = sm;
+            } else {
+                scheduleSpecializedTevCompile(specKey, numStages, bp, pkt.texMask);
+            }
+            fastSpecHashes[specSlot] = specHash;
+            fastSpecKeys[specSlot] = specKey;
+            fastSpecMods[specSlot] = (sm != null && sm != VK10.VK_NULL_HANDLE) ? sm : VK10.VK_NULL_HANDLE;
         }
 
         // Dynamic viewport & hardware Flipper scissor (computeScissorRect outputs [x0, y0, x1, y1])
@@ -1096,7 +1179,7 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
         VkCommandBuffer cmd = ctx.ensureRecording();
         ensureRenderPassOpen(cmd);
 
-        long pipeline = getOrCreatePipeline(bp[0x40], bp[0x41], specKey);
+        long pipeline = getOrCreatePipelineFast(bp[0x40], bp[0x41], specHash, fragMod, specKey);
         if (pipeline != boundPipeline) {
             VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             boundPipeline = pipeline;
@@ -1167,55 +1250,54 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
     }
 
     private static void writeGcUbo(long addr, int numStages, GcPacket pkt) {
-        ByteBuffer b = MemoryUtil.memByteBuffer(addr, UBO_SIZE_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         int[] bp = pkt.bpRegs;
         int fogType = (bp[0xEE] >>> 21) & 7;
         // 0: uHeader (ivec4)
-        b.putInt(0, numStages);
-        b.putInt(4, pkt.texMask);
-        b.putInt(8, bp[0xF3]);
-        b.putInt(12, fogType);
+        MemoryUtil.memPutInt(addr, numStages);
+        MemoryUtil.memPutInt(addr + 4, pkt.texMask);
+        MemoryUtil.memPutInt(addr + 8, bp[0xF3]);
+        MemoryUtil.memPutInt(addr + 12, fogType);
         // 16: uColEnv[16], 80: uAlpEnv[16], 144: uTref[16]
         for (int s = 0; s < 16; s++) {
-            b.putInt(16 + s * 4, bp[0xC0 + s * 2]);
-            b.putInt(80 + s * 4, bp[0xC1 + s * 2]);
+            MemoryUtil.memPutInt(addr + 16 + s * 4L, bp[0xC0 + s * 2]);
+            MemoryUtil.memPutInt(addr + 80 + s * 4L, bp[0xC1 + s * 2]);
             int tr = bp[0x28 + (s >>> 1)];
             int tref = (s & 1) == 0 ? (tr & 0xFFF) : ((tr >>> 12) & 0xFFF);
-            b.putInt(144 + s * 4, tref);
+            MemoryUtil.memPutInt(addr + 144 + s * 4L, tref);
         }
         // 208: uKsel[8]
         for (int k = 0; k < 8; k++) {
-            b.putInt(208 + k * 4, bp[0xF6 + k]);
+            MemoryUtil.memPutInt(addr + 208 + k * 4L, bp[0xF6 + k]);
         }
         // 240: uTevReg[4], 304: uKonst[4]
         for (int r = 0; r < 4; r++) {
-            putArgbVec4(b, 240 + r * 16, pkt.tevReg[r]);
-            putArgbVec4(b, 304 + r * 16, pkt.konst[r]);
+            putArgbVec4(addr + 240 + r * 16L, pkt.tevReg[r]);
+            putArgbVec4(addr + 304 + r * 16L, pkt.konst[r]);
         }
         // 368: uUvScale[4] (16 floats)
         for (int i = 0; i < 16; i++) {
-            b.putFloat(368 + i * 4, pkt.uvScale[i]);
+            MemoryUtil.memPutFloat(addr + 368 + i * 4L, pkt.uvScale[i]);
         }
         // 432: uFogColor (vec4)
         int fc = bp[0xF2];
-        b.putFloat(432, ((fc >>> 16) & 0xFF) / 255f);
-        b.putFloat(436, ((fc >>> 8) & 0xFF) / 255f);
-        b.putFloat(440, (fc & 0xFF) / 255f);
-        b.putFloat(444, 1.0f);
+        MemoryUtil.memPutFloat(addr + 432, ((fc >>> 16) & 0xFF) * (1.0f / 255.0f));
+        MemoryUtil.memPutFloat(addr + 436, ((fc >>> 8) & 0xFF) * (1.0f / 255.0f));
+        MemoryUtil.memPutFloat(addr + 440, (fc & 0xFF) * (1.0f / 255.0f));
+        MemoryUtil.memPutFloat(addr + 444, 1.0f);
         // 448: uFogParams (vec4)
         float fogA = fogFloat(bp[0xEE]);
         float fogC = fogFloat(bp[0xF1]);
-        b.putFloat(448, fogA);
-        b.putFloat(452, fogC);
-        b.putFloat(456, 0f);
-        b.putFloat(460, 0f);
+        MemoryUtil.memPutFloat(addr + 448, fogA);
+        MemoryUtil.memPutFloat(addr + 452, fogC);
+        MemoryUtil.memPutFloat(addr + 456, 0f);
+        MemoryUtil.memPutFloat(addr + 460, 0f);
     }
 
-    private static void putArgbVec4(ByteBuffer b, int off, int argb) {
-        b.putFloat(off, ((argb >>> 16) & 0xFF) / 255f);
-        b.putFloat(off + 4, ((argb >>> 8) & 0xFF) / 255f);
-        b.putFloat(off + 8, (argb & 0xFF) / 255f);
-        b.putFloat(off + 12, ((argb >>> 24) & 0xFF) / 255f);
+    private static void putArgbVec4(long addr, int argb) {
+        MemoryUtil.memPutFloat(addr, ((argb >>> 16) & 0xFF) * (1.0f / 255.0f));
+        MemoryUtil.memPutFloat(addr + 4, ((argb >>> 8) & 0xFF) * (1.0f / 255.0f));
+        MemoryUtil.memPutFloat(addr + 8, (argb & 0xFF) * (1.0f / 255.0f));
+        MemoryUtil.memPutFloat(addr + 12, ((argb >>> 24) & 0xFF) * (1.0f / 255.0f));
     }
 
     private static float fogFloat(int bpVal) {
@@ -1340,6 +1422,15 @@ public final class GameCubeVulkanBackend implements FlipperGlBackend, GraphicsBa
     @Override public int framesInFlight() { return ctx.framesInFlight(); }
     @Override public boolean supportsDirectPresentation() { return swapchainWindow != null; }
     @Override public TimingSource timingSource() { return ctx; }
+    @Override public VmaMemoryStats vmaMemoryStats() { return ctx.vmaMemoryStats(); }
+    @Override public CacheStats cacheStats() {
+        int shaders = 2 + specializedCount.get();
+        return new CacheStats(textureCache.size(), shaders, pipelineStore.pipelineCount(),
+                "spvComp=" + shaderCompiler.compiledCount() + ", spvHits=" + shaderCompiler.diskCacheHits());
+    }
+    @Override public GpuError lastGpuError() { return ctx.lastVulkanError(); }
+    @Override public String queueLockStateSummary() { return ctx.queueLockStateSummary(); }
+    @Override public boolean hasFatalGpuError() { return ctx.isDeviceLost(); }
     @Override public int specializedShaderCount() { return specializedCount.get(); }
     @Override public long textureCacheHits() { return textureCache.hits(); }
 

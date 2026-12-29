@@ -41,6 +41,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         long subOffset;
         long subSize = -1L;
         boolean signaled;
+        boolean irqPendingAccounted;
         int resetType; // 0 = ONESHOT, 1 = STICKY, 2 = PULSE
         int semCount = 1;
         int semMax = 1;
@@ -105,6 +106,18 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     private int gspEventHandle;
     private int gspSharedHandle;
     private int sharedFontHandle;
+    private static final int[] Y2R_MORTON_LUT = new int[64];
+    static {
+        for (int y = 0; y < 8; y++) {
+            for (int x = 0; x < 8; x++) {
+                Y2R_MORTON_LUT[(y << 3) | x] = (x & 1) | ((y & 1) << 1)
+                        | ((x & 2) << 1) | ((y & 2) << 2)
+                        | ((x & 4) << 2) | ((y & 4) << 3);
+            }
+        }
+    }
+
+    private final Arm11Cpu.TickSink tickSink = this::advanceTicks;
     private int y2rEndEventHandle;
     private int y2rInputFmt = 1;    // 0=YUV422_INDIV_8, 1=YUV420_INDIV_8, 2=YUV422_16, 3=YUV420_16, 4=YUV422_BATCH
     private int y2rOutputFmt = 0;   // 0=RGBA8, 1=RGB8, 2=RGB5A1, 3=RGB565
@@ -118,6 +131,8 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     private int y2rSrcV, y2rSrcVUnit, y2rSrcVGap;
     private int y2rSrcYuv, y2rSrcYuvUnit, y2rSrcYuvGap;
     private int y2rDst, y2rDstSize, y2rDstUnit, y2rDstGap;
+    private long y2rConversionCount;
+    private long y2rFrameNanos;
     private boolean lcdForceBlack;
     private boolean saveFormatted;
     private int saveFormatTotalSize = 0x0010_0000;
@@ -129,7 +144,19 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     private int extDataTotalSize = 0x0040_0000;
     private int extDataDirs = 100;
     private int extDataFiles = 100;
-    private final List<Integer> dspEventHandles = new ArrayList<>();
+    // Registered DSP interrupt events indexed by [interrupt 0..2][channel 0..3] per 3dbrew DSP:RegisterInterruptEvents
+    private final int[][] dspInterruptEvents = new int[3][4];
+    private int csndSharedHandle;
+    private int csndSharedAddr;
+    private int csndMutexHandle;
+    private int micEventHandle;
+    private boolean micSampling;
+    private int micGain = 0x3F;
+    private boolean micPower;
+    private boolean micClamp;
+    private int udsEventHandle;
+    private int nextHttpContextId = 1;
+    private int psRngState = 0x544F_5533;
     private static final int SHARED_FONT_ADDR = 0x1880_0000;
 
     // 3dbrew GSP Shared Memory constants (4 client slots, 0x40 IRQ queue, 0x80 FB info, 0x200 GX cmd queue)
@@ -191,7 +218,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         this.sharedJit = sharedJit;
     }
 
-    void attachMainCore(Arm11Cpu mainCore) {
+    public void attachMainCore(Arm11Cpu mainCore) {
         this.mainCore = mainCore;
     }
 
@@ -204,7 +231,18 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         workerThreads.clear();
         activeTimers.clear();
         waiterScratch.clear();
-        dspEventHandles.clear();
+        for (int[] row : dspInterruptEvents) java.util.Arrays.fill(row, 0);
+        csndSharedHandle = 0;
+        csndSharedAddr = 0;
+        csndMutexHandle = 0;
+        micEventHandle = 0;
+        micSampling = false;
+        micGain = 0x3F;
+        micPower = false;
+        micClamp = false;
+        udsEventHandle = 0;
+        nextHttpContextId = 1;
+        psRngState = 0x544F_5533;
         debugLog.clear();
         java.util.Arrays.fill(irqGenerated, 0L);
         java.util.Arrays.fill(irqServiced, 0L);
@@ -241,6 +279,8 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         topFbFormat = 1;
         bottomFbFormat = 1;
         gspFramebufferActive = false;
+        y2rConversionCount = 0L;
+        y2rFrameNanos = 0L;
         lcdForceBlack = false;
         saveFormatted = false;
         extDataCreated = false;
@@ -716,12 +756,15 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
             if (id < 7) gspPendingMask |= (1 << id);
         }
         KernelHandle hidEv0 = handles.get(hidEventHandles[0]);
-        KernelHandle hidEv1 = handles.get(hidEventHandles[1]);
-        boolean hidSig = (hidEv0 != null && hidEv0.signaled) || (hidEv1 != null && hidEv1.signaled);
+        boolean hidSig = hidEv0 != null && hidEv0.irqPendingAccounted;
         boolean dspSig = false;
-        for (int hid : dspEventHandles) {
-            KernelHandle ev = handles.get(hid);
-            if (ev != null && ev.signaled) { dspSig = true; break; }
+        outerDsp:
+        for (int[] row : dspInterruptEvents) {
+            for (int hid : row) {
+                if (hid == 0) continue;
+                KernelHandle ev = handles.get(hid);
+                if (ev != null && ev.signaled) { dspSig = true; break outerDsp; }
+            }
         }
         for (int i = 0; i < IRQ_NAMES.length; i++) {
             boolean pending = i <= 6 ? ((gspPendingMask & (1 << i)) != 0) : (i == 7 ? hidSig : dspSig);
@@ -897,7 +940,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         if (delta <= 0L) return;
         systemTick += delta;
         // Write uptime tick into SharedPage (0x1FF81000)
-        mem.write64(N3dsMemory.SHARED_PAGE + 0x20, systemTick);
+        mem.writeSharedPageTick(systemTick);
         if (systemTick >= nextKernelDeadlineTick) {
             processKernelDeadlines();
         }
@@ -914,8 +957,14 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     public void updateHidState(org.emu.core.Input digitalInput) {
         if (n3dsInput == null || digitalInput == null) return;
         n3dsInput.writeToHidSharedMem(mem, hidSharedAddr(), systemTick, digitalInput);
-        irqGenerated[7]++;
-        // Always signal pad0 and pad1 on every HID state update; also signal enabled sensor/debug events
+        // ONESHOT coalescing semantics per 3dbrew HID:GetIPCHandles: count a new generated HID:Pad
+        // interrupt only when pad0 transitions from unconsumed to signaled (so polling-only titles
+        // accurately report 1 coalesced pending signal rather than phantom unserviced counts).
+        KernelHandle pad0 = handles.get(hidEventHandles[0]);
+        if (pad0 != null && !pad0.irqPendingAccounted) {
+            pad0.irqPendingAccounted = true;
+            irqGenerated[7]++;
+        }
         signalEventHandle(hidEventHandles[0]);
         signalEventHandle(hidEventHandles[1]);
         if (n3dsInput.isAccelerometerEnabled()) signalEventHandle(hidEventHandles[2]);
@@ -931,10 +980,50 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         signalDspEvents();
     }
 
+    private boolean isDspEventHandle(int handleId) {
+        if (handleId == 0) return false;
+        for (int i = 0; i < dspInterruptEvents.length; i++) {
+            int[] row = dspInterruptEvents[i];
+            for (int c = 0; c < row.length; c++) {
+                if (row[c] == handleId) return true;
+            }
+        }
+        return false;
+    }
+
+    private void signalDspEventHandle(int handleId) {
+        if (handleId == 0) return;
+        KernelHandle ev = handles.get(handleId);
+        if (ev == null) return;
+        if (!ev.irqPendingAccounted) {
+            ev.irqPendingAccounted = true;
+            irqGenerated[8]++;
+        }
+        signalEventHandle(handleId);
+    }
+
     private void signalDspEvents() {
-        if (!dspEventHandles.isEmpty()) irqGenerated[8]++;
-        for (int i = 0; i < dspEventHandles.size(); i++) {
-            signalEventHandle(dspEventHandles.get(i));
+        // Signal each unique registered DSP interrupt handle once per DSP tick/event.
+        for (int i = 0; i < dspInterruptEvents.length; i++) {
+            int[] row = dspInterruptEvents[i];
+            for (int c = 0; c < row.length; c++) {
+                int h = row[c];
+                if (h == 0) continue;
+                boolean duplicate = false;
+                dupCheck:
+                for (int pi = 0; pi <= i; pi++) {
+                    int maxC = (pi == i) ? c : dspInterruptEvents[pi].length;
+                    for (int pc = 0; pc < maxC; pc++) {
+                        if (dspInterruptEvents[pi][pc] == h) {
+                            duplicate = true;
+                            break dupCheck;
+                        }
+                    }
+                }
+                if (!duplicate) {
+                    signalDspEventHandle(h);
+                }
+            }
         }
     }
 
@@ -949,6 +1038,9 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     public int svcCount() { return svcCount; }
     public int ipcCount() { return ipcCount; }
     public List<String> debugLog() { return List.copyOf(debugLog); }
+
+    public long y2rConversionCount() { return y2rConversionCount; }
+    public long takeY2rNanos() { long v = y2rFrameNanos; y2rFrameNanos = 0L; return v; }
 
     public int workerThreadCount() { return workerThreads.size(); }
     public Arm11Cpu workerThread(int index) { return workerThreads.get(index); }
@@ -977,7 +1069,9 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 // Every thread is blocked/halted: fast-forward directly to the next timer/timeout or VBlank!
                 long nextTick = Math.min(targetEndTick, nextKernelDeadlineTick);
                 if (nextTick > systemTick) {
-                    advanceTicks(nextTick - systemTick);
+                    long delta = nextTick - systemTick;
+                    advanceTicks(delta);
+                    if (core0Main != null) core0Main.recordKernelIdleSkip(delta);
                 } else {
                     break;
                 }
@@ -995,7 +1089,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
             long tickBefore = systemTick;
             if (pick0 != null) {
                 pick0.setRunningCore(0);
-                pick0.setTickSink(this::advanceTicks);
+                pick0.setTickSink(tickSink);
                 currentRunningCore0 = pick0;
                 int ran0 = pick0.runSlice(quantum, sampleDiag);
                 currentRunningCore0 = null;
@@ -1019,7 +1113,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
             } else {
                 // Core 0 is idle while Core 1 has a ready thread: Core 1 drives SystemTick
                 pick1.setRunningCore(1);
-                pick1.setTickSink(this::advanceTicks);
+                pick1.setTickSink(tickSink);
                 currentRunningCore1 = pick1;
                 pick1.runSlice(quantum, sampleDiag);
                 currentRunningCore1 = null;
@@ -1036,7 +1130,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         }
 
         if (core0Main != null) {
-            core0Main.setTickSink(this::advanceTicks);
+            core0Main.setTickSink(tickSink);
         }
         if (targetEndTick > systemTick) {
             advanceTicks(targetEndTick - systemTick);
@@ -1323,6 +1417,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 KernelHandle ev = handles.get(evId);
                 if (ev != null) {
                     ev.signaled = false;
+                    ev.irqPendingAccounted = false;
                     if (isGspEventHandle(evId)) {
                         syncAllGspQueues();
                     }
@@ -1817,9 +1912,14 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
     private void recordEventServiced(KernelHandle h) {
         if (h == null) return;
         // GSP interrupts (0..6) are counted accurately per-ID in syncGspQueueConsumption() as the game pops them.
-        if (h.name != null && h.name.startsWith("hid:")) {
-            irqServiced[7]++;
-        } else if (dspEventHandles.contains(h.id)) {
+        if (h.id == hidEventHandles[0] || h.id == hidEventHandles[1]) {
+            KernelHandle pad0 = handles.get(hidEventHandles[0]);
+            if (pad0 != null && pad0.irqPendingAccounted) {
+                pad0.irqPendingAccounted = false;
+                irqServiced[7]++;
+            }
+        } else if (isDspEventHandle(h.id) && h.irqPendingAccounted) {
+            h.irqPendingAccounted = false;
             irqServiced[8]++;
         }
     }
@@ -1948,7 +2048,19 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 case "ac:u", "ac:i" -> handleAcIpc(cmdBuf, cmdId);
                 case "frd:u", "frd:a" -> handleFrdIpc(cmdBuf, cmdId);
                 case "y2r:u" -> handleY2rIpc(cmdBuf, cmdId);
-                case "ndm:u", "am:u", "am:app", "boss:u", "cecd:u", "ir:rst", "ir:user" ->
+                case "ps:ps" -> handlePsIpc(cmdBuf, cmdId);
+                case "pm:app" -> handlePmAppIpc(cmdBuf, cmdId);
+                case "ns:s" -> handleNsIpc(cmdBuf, cmdId);
+                case "csnd:snd" -> handleCsndIpc(cmdBuf, cmdId);
+                case "mic:u" -> handleMicIpc(cmdBuf, cmdId);
+                case "soc:u" -> handleSocIpc(cmdBuf, cmdId);
+                case "http:c" -> handleHttpIpc(cmdBuf, cmdId);
+                case "nwm::uds" -> handleNwmUdsIpc(cmdBuf, cmdId);
+                case "err:f" -> handleErrFIpc(cmdBuf, cmdId);
+                case "gsp::lcd" -> handleGspLcdIpc(cmdBuf, cmdId);
+                case "news:u" -> handleNewsIpc(cmdBuf, cmdId);
+                case "ndm:u", "am:u", "am:app", "boss:u", "cecd:u", "ir:rst", "ir:user",
+                     "cam:u", "nim:s", "qtm:u", "nfc:u", "nfc:m" ->
                         handleCommonStubIpc(target.name, cmdBuf, cmdId);
                 default -> stubUnsupportedIpc(target.name, cmdBuf, cmdId);
             }
@@ -2880,12 +2992,19 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
             case 0x0015 -> { // RegisterInterruptEvents(interrupt, channel, handleDesc, eventHandle)
+                int interrupt = mem.read32(cmdBuf + 4);
+                int channel = mem.read32(cmdBuf + 8);
                 int evHandle = mem.read32(cmdBuf + 16);
-                if (evHandle != 0 && !dspEventHandles.contains(evHandle)) {
-                    dspEventHandles.add(evHandle);
-                    KernelHandle ev = handles.get(evHandle);
-                    if (ev != null && dspAudio != null && dspAudio.isComponentLoaded()) {
-                        ev.signaled = true;
+                if (interrupt >= 0 && interrupt < dspInterruptEvents.length
+                        && channel >= 0 && channel < dspInterruptEvents[interrupt].length) {
+                    if (evHandle == 0) {
+                        // Unregister per 3dbrew DSP:RegisterInterruptEvents
+                        dspInterruptEvents[interrupt][channel] = 0;
+                    } else {
+                        dspInterruptEvents[interrupt][channel] = evHandle;
+                        if (dspAudio != null && dspAudio.isComponentLoaded()) {
+                            signalDspEventHandle(evHandle);
+                        }
                     }
                 }
                 mem.write32(cmdBuf, 0x0015_0040);
@@ -3164,7 +3283,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
             }
             case 0x0026 -> { // StartConversion -> perform YUV->RGB conversion and signal completion event
+                long ty = System.nanoTime();
                 executeY2rConversion();
+                y2rFrameNanos += System.nanoTime() - ty;
+                y2rConversionCount++;
                 signalEventHandle(y2rEndEventHandle);
                 mem.write32(cmdBuf, 0x0026_0040);
                 mem.write32(cmdBuf + 4, RESULT_SUCCESS);
@@ -3206,7 +3328,10 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         }
     }
 
-    /** Clean-room 3DS Y2R hardware YUV->RGB converter (supports YUV420/422, linear &amp; 8×8 Morton tiled, transferUnit/gap). */
+    /**
+     * Clean-room, zero-allocation 3DS Y2R hardware YUV->RGB converter (YUV420/422, linear &amp; 8×8 Morton tiled,
+     * rotation, transferUnit/gap) using direct 4 KiB page caching and hoisted strip/gap arithmetic.
+     */
     private void executeY2rConversion() {
         if (y2rDst == 0 || y2rLineWidth <= 0 || y2rLines <= 0) return;
         int w = y2rLineWidth;
@@ -3222,36 +3347,65 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
         int cw = w >>> 1;
         int alpha = y2rAlpha & 0xFF;
         int outW = (y2rRotation == 1 || y2rRotation == 3) ? h : w;
-        int outH = (y2rRotation == 1 || y2rRotation == 3) ? w : h;
         int tilesPerRow = Math.max(1, outW >>> 3);
         int dstUnit = y2rDstUnit;
         int dstStep = dstUnit + y2rDstGap;
         boolean hasDstGap = dstUnit > 0 && y2rDstGap > 0;
 
+        // Ultra-fast direct-page path for the dominant 3DS FMV case: 8-bit planar YUV420/YUV422 -> RGBA8/RGB565/RGB8, rot=0
+        if (!batch422 && !bit16 && y2rRotation == 0
+                && y2rSrcYGap == 0 && y2rSrcUGap == 0 && y2rSrcVGap == 0) {
+            executeY2rFastPlanar8(w, h, cw, bpp, yuv420, alpha, tilesPerRow, dstUnit, dstStep, hasDstGap);
+            return;
+        }
+
+        // General zero-allocation path (handles YUV422 batch, 16-bit, rotations 90/180/270, and arbitrary source gaps)
+        int yPageIdx = -1, uPageIdx = -1, vPageIdx = -1, dPageIdx = -1;
+        byte[] yPage = null, uPage = null, vPage = null, dPage = null;
+        int srcShift = bit16 ? 1 : 0;
+        boolean hasYGap = y2rSrcYUnit > 0 && y2rSrcYGap > 0;
+        boolean hasUGap = y2rSrcUUnit > 0 && y2rSrcUGap > 0;
+        boolean hasVGap = y2rSrcVUnit > 0 && y2rSrcVGap > 0;
+        int yStep = y2rSrcYUnit + y2rSrcYGap;
+        int uStep = y2rSrcUUnit + y2rSrcUGap;
+        int vStep = y2rSrcVUnit + y2rSrcVGap;
+        int minDst = Integer.MAX_VALUE, maxDst = Integer.MIN_VALUE;
+
         for (int py = 0; py < h; py++) {
             int cy = yuv420 ? (py >>> 1) : py;
+            int yRowBase = py * w;
+            int cRowBase = cy * cw;
             for (int px = 0; px < w; px++) {
                 int yVal, uVal, vVal;
                 if (batch422) {
-                    int pairIdx = (py * w + (px & ~1)) * 2;
+                    int pairIdx = (yRowBase + (px & ~1)) * 2;
                     int yOff = y2rPlaneAddr(y2rSrcYuv, y2rSrcYuvUnit, y2rSrcYuvGap, pairIdx + ((px & 1) == 0 ? 0 : 2));
                     int uOff = y2rPlaneAddr(y2rSrcYuv, y2rSrcYuvUnit, y2rSrcYuvGap, pairIdx + 1);
                     int vOff = y2rPlaneAddr(y2rSrcYuv, y2rSrcYuvUnit, y2rSrcYuvGap, pairIdx + 3);
-                    yVal = mem.read8(yOff);
-                    uVal = mem.read8(uOff) - 128;
-                    vVal = mem.read8(vOff) - 128;
+                    yVal = mem.fastRead8(yOff);
+                    uVal = mem.fastRead8(uOff) - 128;
+                    vVal = mem.fastRead8(vOff) - 128;
                 } else {
-                    int shift = bit16 ? 1 : 0;
-                    int yIdx = (py * w + px) << shift;
-                    int cIdx = (cy * cw + (px >>> 1)) << shift;
-                    yVal = mem.read8(y2rPlaneAddr(y2rSrcY, y2rSrcYUnit, y2rSrcYGap, yIdx));
-                    uVal = mem.read8(y2rPlaneAddr(y2rSrcU, y2rSrcUUnit, y2rSrcUGap, cIdx)) - 128;
-                    vVal = mem.read8(y2rPlaneAddr(y2rSrcV, y2rSrcVUnit, y2rSrcVGap, cIdx)) - 128;
+                    int yIdx = (yRowBase + px) << srcShift;
+                    int cIdx = (cRowBase + (px >>> 1)) << srcShift;
+                    int yA = hasYGap ? (y2rSrcY + (yIdx / y2rSrcYUnit) * yStep + (yIdx % y2rSrcYUnit)) : (y2rSrcY + yIdx);
+                    int uA = hasUGap ? (y2rSrcU + (cIdx / y2rSrcUUnit) * uStep + (cIdx % y2rSrcUUnit)) : (y2rSrcU + cIdx);
+                    int vA = hasVGap ? (y2rSrcV + (cIdx / y2rSrcVUnit) * vStep + (cIdx % y2rSrcVUnit)) : (y2rSrcV + cIdx);
+                    int yp = yA >>> N3dsMemory.PAGE_SHIFT;
+                    if (yp != yPageIdx) { yPageIdx = yp; yPage = mem.fastPageForRead(yp); }
+                    int up = uA >>> N3dsMemory.PAGE_SHIFT;
+                    if (up != uPageIdx) { uPageIdx = up; uPage = mem.fastPageForRead(up); }
+                    int vp = vA >>> N3dsMemory.PAGE_SHIFT;
+                    if (vp != vPageIdx) { vPageIdx = vp; vPage = mem.fastPageForRead(vp); }
+                    yVal = yPage != null ? (yPage[yA & N3dsMemory.PAGE_MASK] & 0xFF) : 0;
+                    uVal = (uPage != null ? (uPage[uA & N3dsMemory.PAGE_MASK] & 0xFF) : 0) - 128;
+                    vVal = (vPage != null ? (vPage[vA & N3dsMemory.PAGE_MASK] & 0xFF) : 0) - 128;
                 }
                 int c = yVal - 16;
-                int r = clampByte((298 * c + 409 * vVal + 128) >> 8);
-                int g = clampByte((298 * c - 100 * uVal - 208 * vVal + 128) >> 8);
-                int b = clampByte((298 * c + 516 * uVal + 128) >> 8);
+                int c298 = 298 * c + 128;
+                int r = clampByte((c298 + 409 * vVal) >> 8);
+                int g = clampByte((c298 - 100 * uVal - 208 * vVal) >> 8);
+                int b = clampByte((c298 + 516 * uVal) >> 8);
 
                 int ox, oy;
                 switch (y2rRotation) {
@@ -3263,10 +3417,7 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 int pixIdx;
                 if (y2rBlockAlign == 1) { // PICA200 8×8 Morton tiled
                     int tileIdx = (oy >>> 3) * tilesPerRow + (ox >>> 3);
-                    int inTile = (ox & 1) | ((oy & 1) << 1)
-                            | ((ox & 2) << 1) | ((oy & 2) << 2)
-                            | ((ox & 4) << 2) | ((oy & 4) << 3);
-                    pixIdx = (tileIdx << 6) + inTile;
+                    pixIdx = (tileIdx << 6) + Y2R_MORTON_LUT[((oy & 7) << 3) | (ox & 7)];
                 } else {
                     pixIdx = oy * outW + ox;
                 }
@@ -3274,25 +3425,173 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
                 int dstAddr = hasDstGap
                         ? (y2rDst + (linByte / dstUnit) * dstStep + (linByte % dstUnit))
                         : (y2rDst + linByte);
-                switch (y2rOutputFmt) {
-                    case 0 -> { // RGBA8 (PICA200 little-endian: byte0=A, byte1=B, byte2=G, byte3=R)
-                        mem.write32(dstAddr, (r << 24) | (g << 16) | (b << 8) | alpha);
+                if (dstAddr < minDst) minDst = dstAddr;
+                if (dstAddr + bpp > maxDst) maxDst = dstAddr + bpp;
+                int dp = dstAddr >>> N3dsMemory.PAGE_SHIFT;
+                int doff = dstAddr & N3dsMemory.PAGE_MASK;
+                if (doff <= N3dsMemory.PAGE_SIZE - bpp) {
+                    if (dp != dPageIdx) { dPageIdx = dp; dPage = mem.fastPageForWrite(dp); }
+                    writeY2rPixelToPage(dPage, doff, y2rOutputFmt, r, g, b, alpha);
+                } else {
+                    writeY2rPixelSlow(dstAddr, y2rOutputFmt, r, g, b, alpha);
+                }
+            }
+        }
+        if (maxDst > minDst && (minDst >>> N3dsMemory.PAGE_SHIFT) < mem.codePages().pageCount()) {
+            mem.codePages().onWriteRange(minDst, maxDst - minDst);
+        }
+    }
+
+    private void executeY2rFastPlanar8(int w, int h, int cw, int bpp, boolean yuv420, int alpha,
+                                       int tilesPerRow, int dstUnit, int dstStep, boolean hasDstGap) {
+        int outFmt = y2rOutputFmt;
+        boolean morton = (y2rBlockAlign == 1);
+        int yPageIdx = -1, uPageIdx = -1, vPageIdx = -1, dPageIdx = -1;
+        byte[] yPage = null, uPage = null, vPage = null, dPage = null;
+        int minDst = y2rDst;
+        int maxDst = y2rDst;
+        int tileRowBytes = tilesPerRow * 64 * bpp;
+        boolean fastMortonRowGap = morton && hasDstGap && (dstUnit == tileRowBytes);
+
+        for (int py = 0; py < h; py++) {
+            int yRowAddr = y2rSrcY + py * w;
+            int cy = yuv420 ? (py >>> 1) : py;
+            int uRowAddr = y2rSrcU + cy * cw;
+            int vRowAddr = y2rSrcV + cy * cw;
+            int tileY = py >>> 3;
+            int tileYBase = tileY * tilesPerRow;
+            int mortonRowOff = (py & 7) << 3;
+            int mortonRowDstBase = fastMortonRowGap ? (y2rDst + tileY * dstStep) : (y2rDst + tileY * tileRowBytes);
+            int linRowPix = py * w;
+
+            for (int px = 0; px < w; px += 2) {
+                int yA0 = yRowAddr + px;
+                int yp0 = yA0 >>> N3dsMemory.PAGE_SHIFT;
+                if (yp0 != yPageIdx) { yPageIdx = yp0; yPage = mem.fastPageForRead(yp0); }
+                int yOff0 = yA0 & N3dsMemory.PAGE_MASK;
+                int y0 = yPage != null ? (yPage[yOff0] & 0xFF) : 0;
+                int y1;
+                if (px + 1 < w) {
+                    if (yOff0 + 1 < N3dsMemory.PAGE_SIZE) {
+                        y1 = yPage != null ? (yPage[yOff0 + 1] & 0xFF) : 0;
+                    } else {
+                        yPageIdx = (yA0 + 1) >>> N3dsMemory.PAGE_SHIFT;
+                        yPage = mem.fastPageForRead(yPageIdx);
+                        y1 = yPage != null ? (yPage[0] & 0xFF) : 0;
                     }
-                    case 1 -> { // RGB8 (BGR8)
-                        mem.write8(dstAddr, b);
-                        mem.write8(dstAddr + 1, g);
-                        mem.write8(dstAddr + 2, r);
+                } else {
+                    y1 = y0;
+                }
+
+                int cx = px >>> 1;
+                int uA = uRowAddr + cx;
+                int up = uA >>> N3dsMemory.PAGE_SHIFT;
+                if (up != uPageIdx) { uPageIdx = up; uPage = mem.fastPageForRead(up); }
+                int vA = vRowAddr + cx;
+                int vp = vA >>> N3dsMemory.PAGE_SHIFT;
+                if (vp != vPageIdx) { vPageIdx = vp; vPage = mem.fastPageForRead(vp); }
+
+                int uVal = (uPage != null ? (uPage[uA & N3dsMemory.PAGE_MASK] & 0xFF) : 0) - 128;
+                int vVal = (vPage != null ? (vPage[vA & N3dsMemory.PAGE_MASK] & 0xFF) : 0) - 128;
+                int rAdd = 409 * vVal + 128;
+                int gAdd = -100 * uVal - 208 * vVal + 128;
+                int bAdd = 516 * uVal + 128;
+
+                // Pixel 0 (even px)
+                int c0 = 298 * (y0 - 16);
+                int r0 = clampByte((c0 + rAdd) >> 8);
+                int g0 = clampByte((c0 + gAdd) >> 8);
+                int b0 = clampByte((c0 + bAdd) >> 8);
+
+                int dstAddr0;
+                if (morton) {
+                    int inRowByte0 = (((px >>> 3) << 6) + Y2R_MORTON_LUT[mortonRowOff | (px & 7)]) * bpp;
+                    if (!hasDstGap || fastMortonRowGap) {
+                        dstAddr0 = mortonRowDstBase + inRowByte0;
+                    } else {
+                        int linByte = (((tileYBase + (px >>> 3)) << 6) + Y2R_MORTON_LUT[mortonRowOff | (px & 7)]) * bpp;
+                        dstAddr0 = y2rDst + (linByte / dstUnit) * dstStep + (linByte % dstUnit);
                     }
-                    case 2 -> { // RGB5A1
-                        int p = ((r >>> 3) << 11) | ((g >>> 3) << 6) | ((b >>> 3) << 1) | (alpha >= 128 ? 1 : 0);
-                        mem.write16(dstAddr, p);
+                } else {
+                    int linByte = (linRowPix + px) * bpp;
+                    dstAddr0 = hasDstGap ? (y2rDst + (linByte / dstUnit) * dstStep + (linByte % dstUnit)) : (y2rDst + linByte);
+                }
+                if (dstAddr0 + bpp > maxDst) maxDst = dstAddr0 + bpp;
+                int dp0 = dstAddr0 >>> N3dsMemory.PAGE_SHIFT;
+                int doff0 = dstAddr0 & N3dsMemory.PAGE_MASK;
+                if (doff0 <= N3dsMemory.PAGE_SIZE - bpp) {
+                    if (dp0 != dPageIdx) { dPageIdx = dp0; dPage = mem.fastPageForWrite(dp0); }
+                    writeY2rPixelToPage(dPage, doff0, outFmt, r0, g0, b0, alpha);
+                } else {
+                    writeY2rPixelSlow(dstAddr0, outFmt, r0, g0, b0, alpha);
+                }
+
+                // Pixel 1 (odd px + 1, shares exact same U/V chroma sample!)
+                if (px + 1 < w) {
+                    int c1 = 298 * (y1 - 16);
+                    int r1 = clampByte((c1 + rAdd) >> 8);
+                    int g1 = clampByte((c1 + gAdd) >> 8);
+                    int b1 = clampByte((c1 + bAdd) >> 8);
+                    int dstAddr1;
+                    if (!hasDstGap || fastMortonRowGap) {
+                        // In both linear and Morton 8x8, pixel (even+1) is IMMEDIATELY adjacent (+bpp bytes) to (even)!
+                        dstAddr1 = dstAddr0 + bpp;
+                    } else {
+                        int px1 = px + 1;
+                        int linByte = morton
+                                ? ((((tileYBase + (px1 >>> 3)) << 6) + Y2R_MORTON_LUT[mortonRowOff | (px1 & 7)]) * bpp)
+                                : ((linRowPix + px1) * bpp);
+                        dstAddr1 = y2rDst + (linByte / dstUnit) * dstStep + (linByte % dstUnit);
                     }
-                    default -> { // RGB565
-                        int p = ((r >>> 3) << 11) | ((g >>> 2) << 5) | (b >>> 3);
-                        mem.write16(dstAddr, p);
+                    if (dstAddr1 + bpp > maxDst) maxDst = dstAddr1 + bpp;
+                    int dp1 = dstAddr1 >>> N3dsMemory.PAGE_SHIFT;
+                    int doff1 = dstAddr1 & N3dsMemory.PAGE_MASK;
+                    if (doff1 <= N3dsMemory.PAGE_SIZE - bpp) {
+                        if (dp1 != dPageIdx) { dPageIdx = dp1; dPage = mem.fastPageForWrite(dp1); }
+                        writeY2rPixelToPage(dPage, doff1, outFmt, r1, g1, b1, alpha);
+                    } else {
+                        writeY2rPixelSlow(dstAddr1, outFmt, r1, g1, b1, alpha);
                     }
                 }
             }
+        }
+        if (maxDst > minDst && (minDst >>> N3dsMemory.PAGE_SHIFT) < mem.codePages().pageCount()) {
+            mem.codePages().onWriteRange(minDst, maxDst - minDst);
+        }
+    }
+
+    private static void writeY2rPixelToPage(byte[] page, int off, int fmt, int r, int g, int b, int alpha) {
+        switch (fmt) {
+            case 0 -> { // RGBA8 little-endian: byte0=A, byte1=B, byte2=G, byte3=R
+                page[off] = (byte) alpha;
+                page[off + 1] = (byte) b;
+                page[off + 2] = (byte) g;
+                page[off + 3] = (byte) r;
+            }
+            case 1 -> { // RGB8 (BGR8)
+                page[off] = (byte) b;
+                page[off + 1] = (byte) g;
+                page[off + 2] = (byte) r;
+            }
+            case 2 -> { // RGB5A1
+                int p = ((r >>> 3) << 11) | ((g >>> 3) << 6) | ((b >>> 3) << 1) | (alpha >= 128 ? 1 : 0);
+                page[off] = (byte) p;
+                page[off + 1] = (byte) (p >>> 8);
+            }
+            default -> { // RGB565
+                int p = ((r >>> 3) << 11) | ((g >>> 2) << 5) | (b >>> 3);
+                page[off] = (byte) p;
+                page[off + 1] = (byte) (p >>> 8);
+            }
+        }
+    }
+
+    private void writeY2rPixelSlow(int dstAddr, int fmt, int r, int g, int b, int alpha) {
+        switch (fmt) {
+            case 0 -> mem.write32(dstAddr, (r << 24) | (g << 16) | (b << 8) | alpha);
+            case 1 -> { mem.write8(dstAddr, b); mem.write8(dstAddr + 1, g); mem.write8(dstAddr + 2, r); }
+            case 2 -> mem.write16(dstAddr, ((r >>> 3) << 11) | ((g >>> 3) << 6) | ((b >>> 3) << 1) | (alpha >= 128 ? 1 : 0));
+            default -> mem.write16(dstAddr, ((r >>> 3) << 11) | ((g >>> 2) << 5) | (b >>> 3));
         }
     }
 
@@ -3305,6 +3604,388 @@ public final class N3dsKernelHle implements Arm11Cpu.SvcHandler {
 
     private static int clampByte(int v) {
         return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    // ---- Marco A5: Clean-room HLE System Services per public 3dbrew specs ----
+
+    private int nextPsRandomWord() {
+        int x = psRngState;
+        x ^= (x << 13);
+        x ^= (x >>> 17);
+        x ^= (x << 5);
+        psRngState = (x == 0) ? 0x544F_5533 : x;
+        return psRngState;
+    }
+
+    private void handlePsIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0001, 0x0002 -> { // SignRsaSha256 / VerifyRsaSha256
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0004 -> { // EncryptDecryptAes
+                int size = Math.max(0, Math.min(0x10000, mem.read32(cmdBuf + 4)));
+                int srcPtr = mem.read32(cmdBuf + 24);
+                int dstPtr = mem.read32(cmdBuf + 32);
+                if (size > 0 && srcPtr != 0 && dstPtr != 0) {
+                    byte[] buf = new byte[size];
+                    mem.readBytes(srcPtr, buf, 0, size);
+                    mem.writeBytes(dstPtr, buf, 0, size);
+                }
+                mem.write32(cmdBuf, 0x0004_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0006, 0x0007 -> { // GetRomId / GetRomId2 (16 bytes)
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0140);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x544F_5545);
+                mem.write32(cmdBuf + 12, 0x4D55_3344);
+                mem.write32(cmdBuf + 16, 0x5352_4F4D);
+                mem.write32(cmdBuf + 20, 0x0000_0001);
+            }
+            case 0x0008 -> { // GetRomMakerCode
+                mem.write32(cmdBuf, 0x0008_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x3031); // "01" (Nintendo)
+            }
+            case 0x0009 -> { // GetCTRCardAutoDetect
+                mem.write32(cmdBuf, 0x0009_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 1);
+            }
+            case 0x000A -> { // GetLocalFriendCodeSeed (u64)
+                mem.write32(cmdBuf, 0x000A_00C0);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x544F_5545);
+                mem.write32(cmdBuf + 12, 0x0000_0001);
+            }
+            case 0x000B -> { // GetDeviceId (u32)
+                mem.write32(cmdBuf, 0x000B_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x544F_5533);
+            }
+            case 0x000D -> { // GenerateRandomBytes(size, desc, dstPtr)
+                int size = Math.max(0, Math.min(0x10000, mem.read32(cmdBuf + 4)));
+                int dstPtr = mem.read32(cmdBuf + 12);
+                if (dstPtr != 0 && size > 0) {
+                    byte[] out = new byte[size];
+                    int off = 0;
+                    while (off < size) {
+                        int w = nextPsRandomWord();
+                        for (int b = 0; b < 4 && off < size; b++) {
+                            out[off++] = (byte) (w >>> (b * 8));
+                        }
+                    }
+                    mem.writeBytes(dstPtr, out, 0, size);
+                }
+                mem.write32(cmdBuf, 0x000D_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            default -> handleCommonStubIpc("ps:ps", cmdBuf, cmdId);
+        }
+    }
+
+    private void handlePmAppIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0001, 0x0002, 0x0003, 0x0004, 0x0008, 0x000A -> {
+                if (cmdId == 0x0008) {
+                    int limit = mem.read32(cmdBuf + 4);
+                    if (limit > 0 && limit <= 80) appCpuTimeLimit = limit;
+                }
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0007 -> { // GetTitleExheaderFlags
+                mem.write32(cmdBuf, 0x0007_00C0);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+                mem.write32(cmdBuf + 12, 0);
+            }
+            case 0x0009 -> { // GetAppResourceLimit
+                mem.write32(cmdBuf, 0x0009_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, appCpuTimeLimit);
+            }
+            default -> handleCommonStubIpc("pm:app", cmdBuf, cmdId);
+        }
+    }
+
+    private void handleNsIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0002 -> { // LaunchTitle -> returns PID = 0
+                mem.write32(cmdBuf, 0x0002_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0010, 0x0016 -> { // RebootToTitle / LaunchApplicationFIRM
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            default -> handleCommonStubIpc("ns:s", cmdBuf, cmdId);
+        }
+    }
+
+    private void handleCsndIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0001 -> { // Initialize(sharedMemSize, ...) -> copy 2 handles: mutex + sharedMem (3dbrew CSND:Initialize)
+                int reqSize = Math.max(0x4000, Math.min(0x0010_0000, mem.read32(cmdBuf + 4)));
+                if (csndSharedHandle == 0 || !handles.containsKey(csndSharedHandle)) {
+                    csndSharedAddr = allocHeap(reqSize, false);
+                    mem.mapRange(csndSharedAddr, reqSize);
+                    KernelHandle shm = createHandle(HandleKind.SHARED_MEM, "csnd:shared");
+                    shm.intValue = csndSharedAddr;
+                    csndSharedHandle = shm.id;
+                }
+                if (csndMutexHandle == 0 || !handles.containsKey(csndMutexHandle)) {
+                    KernelHandle mtx = createHandle(HandleKind.MUTEX, "csnd:mutex");
+                    csndMutexHandle = mtx.id;
+                }
+                mem.write32(cmdBuf, 0x0001_0043);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x0004_0000); // Copy 2 handles
+                mem.write32(cmdBuf + 12, csndMutexHandle);
+                mem.write32(cmdBuf + 16, csndSharedHandle);
+            }
+            case 0x0003, 0x0004 -> { // ExecuteCommands(offset) / ExecuteType1Commands(offset)
+                int offset = mem.read32(cmdBuf + 4);
+                if (csndSharedAddr != 0 && offset >= 0 && offset <= 0x000F_FFF0) {
+                    // Mark command finished (byte +4 = 1 per 3dbrew CSND command header) so polling loops never stall
+                    mem.write8(csndSharedAddr + offset + 4, 1);
+                }
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0005 -> { // AcquireSoundChannels -> bitmask of channels 8..31 available
+                mem.write32(cmdBuf, 0x0005_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0xFFFF_FF00);
+            }
+            case 0x0002, 0x0006, 0x0007, 0x0008, 0x0009, 0x000A, 0x000B, 0x000C -> {
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            default -> handleCommonStubIpc("csnd:SND", cmdBuf, cmdId);
+        }
+    }
+
+    private void handleMicIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0001, 0x0002, 0x000D -> { // MapSharedMem / UnmapSharedMem / SetAllowShellClosed
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0003 -> { // StartSampling
+                micSampling = true;
+                mem.write32(cmdBuf, 0x0003_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0004 -> { // StopSampling
+                micSampling = false;
+                mem.write32(cmdBuf, 0x0004_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0005 -> { // GetSampleDataSize
+                mem.write32(cmdBuf, 0x0005_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x1000);
+            }
+            case 0x0006 -> { // GetLastSampleOffset
+                mem.write32(cmdBuf, 0x0006_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0007 -> { // SetGain
+                micGain = mem.read32(cmdBuf + 4) & 0xFF;
+                mem.write32(cmdBuf, 0x0007_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0008 -> { // GetGain
+                mem.write32(cmdBuf, 0x0008_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, micGain);
+            }
+            case 0x0009 -> { // SetPower
+                micPower = (mem.read32(cmdBuf + 4) & 0xFF) != 0;
+                mem.write32(cmdBuf, 0x0009_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x000A -> { // GetPower
+                mem.write32(cmdBuf, 0x000A_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, micPower ? 1 : 0);
+            }
+            case 0x000B -> { // SetClamp
+                micClamp = (mem.read32(cmdBuf + 4) & 0xFF) != 0;
+                mem.write32(cmdBuf, 0x000B_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x000C -> { // GetClamp
+                mem.write32(cmdBuf, 0x000C_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, micClamp ? 1 : 0);
+            }
+            case 0x000E -> { // IsSampling
+                mem.write32(cmdBuf, 0x000E_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, micSampling ? 1 : 0);
+            }
+            case 0x000F -> { // GetEventHandle
+                if (micEventHandle == 0 || !handles.containsKey(micEventHandle)) {
+                    KernelHandle ev = createHandle(HandleKind.EVENT, "mic:event");
+                    ev.resetType = 0;
+                    ev.signaled = false;
+                    micEventHandle = ev.id;
+                }
+                mem.write32(cmdBuf, 0x000F_0042);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+                mem.write32(cmdBuf + 12, micEventHandle);
+            }
+            default -> handleCommonStubIpc("mic:u", cmdBuf, cmdId);
+        }
+    }
+
+    private void handleSocIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0001, 0x0019 -> { // InitializeSockets / ShutdownSockets
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0015 -> { // GetHostId -> 127.0.0.1
+                mem.write32(cmdBuf, 0x0015_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0x7F00_0001);
+            }
+            default -> {
+                // Offline socket operations return non-blocking -1 / 0 so games take offline branch cleanly
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, -1);
+            }
+        }
+    }
+
+    private void handleHttpIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0001, 0x0003, 0x0004, 0x0009, 0x0039, 0x003A -> {
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0002 -> { // CreateContext
+                mem.write32(cmdBuf, 0x0002_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, nextHttpContextId++);
+            }
+            case 0x0005 -> { // GetRequestState -> 5 (ready/complete)
+                mem.write32(cmdBuf, 0x0005_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 5);
+            }
+            case 0x0006 -> { // GetDownloadSizeState -> (0 downloaded, 0 total)
+                mem.write32(cmdBuf, 0x0006_00C0);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+                mem.write32(cmdBuf + 12, 0);
+            }
+            case 0x0022 -> { // GetResponseStatusCode
+                mem.write32(cmdBuf, 0x0022_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 200);
+            }
+            default -> handleCommonStubIpc("http:C", cmdBuf, cmdId);
+        }
+    }
+
+    private void handleNwmUdsIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0001 -> { // Shutdown
+                mem.write32(cmdBuf, 0x0001_0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x000B -> { // GetConnectionStatus -> idle (status = 3)
+                mem.write32(cmdBuf, 0x000B_0340);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 3);
+                for (int i = 1; i < 12; i++) {
+                    mem.write32(cmdBuf + 8 + i * 4, 0);
+                }
+            }
+            case 0x000E -> { // RecvBeaconBroadcastData -> 0 packets
+                mem.write32(cmdBuf, 0x000E_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0010, 0x001B -> { // Initialize / InitializeWithVersion -> return recvEvent handle
+                if (udsEventHandle == 0 || !handles.containsKey(udsEventHandle)) {
+                    KernelHandle ev = createHandle(HandleKind.EVENT, "nwm:uds_recv");
+                    ev.resetType = 0;
+                    ev.signaled = false;
+                    udsEventHandle = ev.id;
+                }
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0042);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+                mem.write32(cmdBuf + 12, udsEventHandle);
+            }
+            default -> handleCommonStubIpc("nwm::UDS", cmdBuf, cmdId);
+        }
+    }
+
+    private void handleErrFIpc(int cmdBuf, int cmdId) {
+        if (cmdId == 0x0001) { // ThrowFatalError
+            int errType = mem.read32(cmdBuf + 4);
+            int errCode = mem.read32(cmdBuf + 8);
+            int errPc = mem.read32(cmdBuf + 12);
+            String detail = String.format(Locale.ROOT, "type=%d code=0x%08X pc=0x%08X", errType, errCode, errPc);
+            if (debugLog.size() < 64) debugLog.add("err:f ThrowFatalError " + detail);
+            DeveloperDiagnostics.Collector diag = diagnostics;
+            if (diag != null && diag.isEnabled()) {
+                diag.recordUnsupported("3DS-ERRF", "ThrowFatalError", detail);
+            }
+            mem.write32(cmdBuf, 0x0001_0040);
+            mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            return;
+        }
+        handleCommonStubIpc("err:f", cmdBuf, cmdId);
+    }
+
+    private void handleGspLcdIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x000F, 0x0011 -> { // PowerOnAllBacklights / PowerOnBacklight
+                lcdForceBlack = false;
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0010, 0x0012 -> { // PowerOffAllBacklights / PowerOffBacklight
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x000A, 0x000B, 0x0013 -> { // SetBrightnessRaw / SetBrightness / SetLedForceOff
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            case 0x0014 -> { // GetVendors -> 1 (Sharp)
+                mem.write32(cmdBuf, 0x0014_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 1);
+            }
+            default -> handleCommonStubIpc("gsp::Lcd", cmdBuf, cmdId);
+        }
+    }
+
+    private void handleNewsIpc(int cmdBuf, int cmdId) {
+        switch (cmdId) {
+            case 0x0005 -> { // GetTotalNotifications -> 0
+                mem.write32(cmdBuf, 0x0005_0080);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+                mem.write32(cmdBuf + 8, 0);
+            }
+            case 0x0001, 0x0006, 0x0007, 0x0008, 0x000C -> {
+                mem.write32(cmdBuf, (cmdId << 16) | 0x0040);
+                mem.write32(cmdBuf + 4, RESULT_SUCCESS);
+            }
+            default -> handleCommonStubIpc("news:u", cmdBuf, cmdId);
+        }
     }
 
     private void handleCommonStubIpc(String service, int cmdBuf, int cmdId) {

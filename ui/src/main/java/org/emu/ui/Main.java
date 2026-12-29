@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 
 public final class Main {
-    private static final String USAGE = "Uso: TouEmu [--bios-dir DIRETÓRIO] [ROM_OU_ZIP]" + System.lineSeparator()
+    private static final String USAGE = "Uso: TouEmu [--bios-dir DIRETÓRIO] [--diag-jfr] [ROM_OU_ZIP]" + System.lineSeparator()
             + "     TouEmu --benchmark [--frames N] [--warmup N] [--csv ARQUIVO] [--out ARQUIVO] [--bios-dir DIRETÓRIO] ROM_OU_ZIP" + System.lineSeparator()
             + "     TouEmu --benchmark-scene PASTA_CENA [--rom ROM] [--frames N] [--warmup N] [--csv ARQUIVO] [--out ARQUIVO] [--bios-dir DIRETÓRIO]" + System.lineSeparator()
             + "     TouEmu --accuracy [--console CONSOLE] [--frames N] [--bios-dir DIRETÓRIO] PASTA_OU_ROM" + System.lineSeparator()
@@ -57,6 +57,8 @@ public final class Main {
                 accuracy = true;
             } else if (argument.equals("--smoke-test")) {
                 smokeTest = true;
+            } else if (argument.equals("--diag-jfr")) {
+                System.setProperty("touemu.diag.jfr", "true");
             } else if (argument.equals("--console") && index + 1 < args.length) {
                 consoleFilter = parseConsole(args[++index]);
             } else if (argument.equals("--warmup") && index + 1 < args.length) {
@@ -131,6 +133,10 @@ public final class Main {
 
         Path startupRom = rom;
         BiosSettings biosSettings = new BiosSettings(biosDirectory);
+        Thread.setDefaultUncaughtExceptionHandler((t, ex) -> {
+            System.err.println("[TouEmu uncaught em " + t.getName() + "] " + ex);
+            ex.printStackTrace(System.err);
+        });
         SwingUtilities.invokeLater(() -> {
             var settings = new DesktopSettings(DesktopFiles.directory().resolve("desktop.properties"), System.err::println);
             UiText.use(settings.text("language", "pt"));

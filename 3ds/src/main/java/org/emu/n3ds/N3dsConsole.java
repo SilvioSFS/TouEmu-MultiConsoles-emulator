@@ -90,6 +90,7 @@ public final class N3dsConsole extends ExperimentalConsole implements DeveloperD
 
     @Override
     public void close() {
+        sharedJit.close();
         gpu.attachGlBackend(null);
         mvdVideo.close();
         fileSystem.close();
@@ -105,9 +106,18 @@ public final class N3dsConsole extends ExperimentalConsole implements DeveloperD
         }
     }
 
+    private volatile int emulatedCpuClockPercent = ConsoleClock.DEFAULT_CLOCK_PERCENT;
+
     @Override public BootRom bootRom() { return BootRom.notRequired(); }
     @Override public double frameRate() { return ConsoleClock.N3DS_FPS; }
-    public ConsoleClock.Spec clockSpec() { return ConsoleClock.n3ds(); }
+    @Override public long effectiveCycleCount() { return kernel.systemTick(); }
+    @Override public boolean supportsEmulatedCpuClockOverride() { return true; }
+    @Override public int emulatedCpuClockPercent() { return emulatedCpuClockPercent; }
+    @Override public void setEmulatedCpuClockPercent(int percent) {
+        this.emulatedCpuClockPercent = ConsoleClock.clampClockPercent(percent);
+    }
+    @Override public double configuredCpi() { return ConsoleClock.n3dsCpi(); }
+    public ConsoleClock.Spec clockSpec() { return ConsoleClock.n3ds(emulatedCpuClockPercent); }
     @Override public ExperimentalAudio audio() { return audio; }
 
     @Override
@@ -186,10 +196,27 @@ public final class N3dsConsole extends ExperimentalConsole implements DeveloperD
         rd.finish();
     }
 
+    // Cumulative per-frame timing breakdown for Diagnostic Report v2 (Marco A4)
+    private long v2FramesSampled;
+    private long v2PresentedFrames;
+    private long v2CpuJitNanos;
+    private long v2CpuInterpNanos;
+    private long v2GpuCmdNanos;
+    private long v2Y2rNanos;
+    private long v2DisplayTransferNanos;
+    private long v2PresentNanos;
+    private long v2AudioNanos;
+    private long v2DevModeNanos;
+    private long v2TotalFrameNanos;
+
     @Override
     public void reset() {
         frameCounter = 0;
         frameCycleFracRemainder = 0.0;
+        v2FramesSampled = 0;
+        v2PresentedFrames = 0;
+        v2CpuJitNanos = v2CpuInterpNanos = v2GpuCmdNanos = v2Y2rNanos = 0L;
+        v2DisplayTransferNanos = v2PresentNanos = v2AudioNanos = v2DevModeNanos = v2TotalFrameNanos = 0L;
         diagnostics.markSessionStart();
         stallDetector.reset();
         audio.resetAudio();
@@ -253,9 +280,12 @@ public final class N3dsConsole extends ExperimentalConsole implements DeveloperD
 
     @Override
     public void runFrame() {
+        long frameT0 = System.nanoTime();
         frameCounter++;
+        long devT0 = diagnostics.isEnabled() ? System.nanoTime() : 0L;
         diagnostics.beginFrame(frameCounter);
-        ConsoleClock.Spec clock = ConsoleClock.n3ds();
+        if (devT0 != 0L) diagnostics.addOverheadNanos(System.nanoTime() - devT0);
+        ConsoleClock.Spec clock = clockSpec();
         arm11Cores[0].setCpi(clock.cpi());
         arm11Cores[1].setCpi(clock.cpi());
         double exactCycles = clock.exactCyclesPerFrame() + frameCycleFracRemainder;
@@ -284,32 +314,65 @@ public final class N3dsConsole extends ExperimentalConsole implements DeveloperD
             kernel.advanceTicks(tailTicks);
         }
         kernel.signalVBlank(input());
-        if (componentTiming) {
-            long ta = System.nanoTime();
-            audio.tickFrame();
-            audioAdvanceNanos += System.nanoTime() - ta;
-        } else {
-            audio.tickFrame();
-        }
+        long ta = System.nanoTime();
+        audio.tickFrame();
+        long frameAudioNs = System.nanoTime() - ta;
+        if (componentTiming) audioAdvanceNanos += frameAudioNs;
+
+        long framePresentNs = 0L;
         if (kernel.hasGspFramebuffer()) {
-            if (componentTiming) {
-                long tv = System.nanoTime();
-                presentGspFramebuffers();
-                videoPresentNanos += System.nanoTime() - tv;
-            } else {
-                presentGspFramebuffers();
-            }
+            long tv = System.nanoTime();
+            presentGspFramebuffers();
+            framePresentNs = System.nanoTime() - tv;
+            if (componentTiming) videoPresentNanos += framePresentNs;
+            v2PresentedFrames++;
         } else if (frameCounter == 1) {
             renderDiagnosticScreen();
+            v2PresentedFrames++;
         }
         if (diagnostics.isEnabled()) {
+            long td = System.nanoTime();
             Arm11Cpu c0 = arm11Cores[0];
             boolean waiting = c0.isHalted() || (c0.isSleeping() && c0.executedInstructions() == c0InsnsBefore);
             stallDetector.observeFrame(
                     c0.recentPcs(), c0.pc(), frameRate(),
                     waiting, c0.waitReason(),
                     N3dsMemory::describeAddress);
+            diagnostics.addOverheadNanos(System.nanoTime() - td);
         }
+        // Accumulate non-overlapping Marco A4 per-frame breakdown across Core 0, Core 1 & all worker threads
+        long frameTotalNs = System.nanoTime() - frameT0;
+        long cJit = arm11Cores[0].takeCpuJitNanos() + arm11Cores[1].takeCpuJitNanos();
+        long cInt = arm11Cores[0].takeCpuInterpNanos() + arm11Cores[1].takeCpuInterpNanos();
+        for (int i = 0; i < kernel.workerThreadCount(); i++) {
+            Arm11Cpu w = kernel.workerThread(i);
+            cJit += w.takeCpuJitNanos();
+            cInt += w.takeCpuInterpNanos();
+        }
+        long y2rNs = kernel.takeY2rNanos();
+        long xferNs = gpu.takeDisplayTransferNanos();
+        long gpuRender = gpu.takeV2RenderNanos();
+        long devOv = diagnostics.takeOverheadNanos();
+        long gpuCmd = Math.max(0L, gpuRender - xferNs - devOv);
+        // Subtract nested SVC work (Y2R, GSP/PICA200, DevMode) from CPU slice wall time
+        long nestedInCpu = y2rNs + xferNs + gpuCmd + devOv;
+        long cpuSum = cJit + cInt;
+        if (cpuSum > 0L && nestedInCpu > 0L) {
+            long ded = Math.min(cpuSum, nestedInCpu);
+            long dedJit = (cJit * ded) / cpuSum;
+            cJit = Math.max(0L, cJit - dedJit);
+            cInt = Math.max(0L, cInt - (ded - dedJit));
+        }
+        v2FramesSampled++;
+        v2CpuJitNanos += cJit;
+        v2CpuInterpNanos += cInt;
+        v2GpuCmdNanos += gpuCmd;
+        v2Y2rNanos += y2rNs;
+        v2DisplayTransferNanos += xferNs;
+        v2PresentNanos += framePresentNs;
+        v2AudioNanos += frameAudioNs;
+        v2DevModeNanos += devOv;
+        v2TotalFrameNanos += frameTotalNs;
     }
 
     @Override public int read8(int address) { return memory.read8(address); }
@@ -421,6 +484,85 @@ public final class N3dsConsole extends ExperimentalConsole implements DeveloperD
                 kernel.gspQueueStatus());
     }
 
+    @Override
+    public java.util.List<DeveloperDiagnostics.FramebufferSnapshot> captureDiagnosticFramebuffers() {
+        // 1) Top LCD (400x240) from rows 0..239
+        int[] topArgb = new int[400 * 240];
+        System.arraycopy(framebuffer, 0, topArgb, 0, topArgb.length);
+        double topLuma = DeveloperDiagnostics.meanLuminance(topArgb, 400, 240);
+
+        // 2) Bottom LCD (320x240) from rows 240..479, cols 40..359
+        int[] botArgb = new int[320 * 240];
+        for (int y = 0; y < 240; y++) {
+            System.arraycopy(framebuffer, (240 + y) * WIDTH + 40, botArgb, y * 320, 320);
+        }
+        double botLuma = DeveloperDiagnostics.meanLuminance(botArgb, 320, 240);
+
+        // 3) PICA200 internal color buffer
+        DeveloperDiagnostics.FramebufferSnapshot internalSnap = gpu.captureInternalColorBufferSnapshot();
+        return java.util.List.of(
+                new DeveloperDiagnostics.FramebufferSnapshot(
+                        "Tela superior (LCD 3DS)", "tela_superior.png", 400, 240, topArgb, topLuma),
+                new DeveloperDiagnostics.FramebufferSnapshot(
+                        "Tela inferior (LCD 3DS)", "tela_inferior.png", 320, 240, botArgb, botLuma),
+                internalSnap);
+    }
+
+    @Override
+    public DeveloperDiagnostics.ReportV2Extras diagnosticV2Extras() {
+        long f = Math.max(1L, v2FramesSampled);
+        double div = f * 1_000_000.0;
+        var breakdown = new DeveloperDiagnostics.FrameTimeBreakdown(
+                v2CpuJitNanos / div,
+                v2CpuInterpNanos / div,
+                v2GpuCmdNanos / div,
+                0.0,
+                v2Y2rNanos / div,
+                v2DisplayTransferNanos / div,
+                v2PresentNanos / div,
+                v2AudioNanos / div,
+                v2DevModeNanos / div,
+                v2TotalFrameNanos / div,
+                v2FramesSampled);
+        var jitMetrics = DeveloperDiagnostics.JitReportMetrics.from(
+                arm11Cores[0].jitStats(),
+                org.emu.core.HleMemOpsConfig.n3dsMemOps(),
+                org.emu.core.HleMemOpsConfig.n3dsMemBytes(),
+                0L);
+        long nowTick = kernel.systemTick();
+        java.util.List<DeveloperDiagnostics.ThreadPerfProfile> profiles = new java.util.ArrayList<>();
+        profiles.add(buildThreadProfile(arm11Cores[0], frameCounter, nowTick));
+        if (!arm11Cores[1].isHalted() || arm11Cores[1].executedInstructions() > 0) {
+            profiles.add(buildThreadProfile(arm11Cores[1], frameCounter, nowTick));
+        }
+        for (int i = 0; i < kernel.workerThreadCount(); i++) {
+            profiles.add(buildThreadProfile(kernel.workerThread(i), frameCounter, nowTick));
+        }
+        double upSec = Math.max(0.001, diagnostics.uptimeMillis() / 1000.0);
+        double effMips = (nowTick / 1_000_000.0) / upSec;
+        double presFps = v2PresentedFrames / upSec;
+        double speedPct = (frameCounter / upSec) * 100.0 / Math.max(1.0, frameRate());
+        var videoCounters = new DeveloperDiagnostics.VideoCounters(
+                kernel.y2rConversionCount(), gpu.displayTransferCount(), v2PresentedFrames,
+                presFps, speedPct, effMips);
+        return new DeveloperDiagnostics.ReportV2Extras(
+                diagnostics.isEnabled(), breakdown, jitMetrics, profiles,
+                videoCounters, java.util.List.of(), java.util.List.of(),
+                emulatedCpuClockPercent, configuredCpi());
+    }
+
+    private static DeveloperDiagnostics.ThreadPerfProfile buildThreadProfile(Arm11Cpu cpu, int frames, long nowTick) {
+        String state = cpu.isHalted() ? "Parada" : (cpu.isSleeping() ? "Esperando" : "Executando");
+        double ipf = frames > 0 ? ((double) cpu.executedInstructions() / frames) : 0.0;
+        long lifeTicks = Math.max(1L, nowTick - cpu.createdAtTick());
+        long blockedTicks = Math.min(lifeTicks, cpu.totalBlockedTicks(nowTick));
+        double blockedPct = (blockedTicks * 100.0) / lifeTicks;
+        double blockedMs = blockedTicks / (ConsoleClock.N3DS_CPU_HZ / 1000.0);
+        return new DeveloperDiagnostics.ThreadPerfProfile(
+                cpu.coreId(), cpu.threadName(), state, ipf, cpu.executedInstructions(),
+                blockedPct, blockedMs, cpu.lastBlockedReason(), cpu.topPcRegions(20));
+    }
+
     private static void add3dsThreadSnapshot(
             Arm11Cpu cpu,
             java.util.List<DeveloperDiagnostics.PcHistory> pcHistories,
@@ -466,11 +608,17 @@ public final class N3dsConsole extends ExperimentalConsole implements DeveloperD
             else if (w.isSleeping()) sleepingWorkers++;
             else runningWorkers++;
         }
-        String extra = String.format(
-                "SVCs=%d | IPCs=%d | Draws=%d | Tris=%d | Xfers=%d | SaveFiles=%d | Workers=%d (at=%d, esp=%d, fim=%d) | Font=%s",
+        org.emu.core.JitStats.Snapshot js = arm11Cores[0].jitStats();
+        String clockTag = emulatedCpuClockPercent < ConsoleClock.DEFAULT_CLOCK_PERCENT
+                ? (" | RelógioCPU=" + emulatedCpuClockPercent + "%") : "";
+        String extra = String.format(java.util.Locale.ROOT,
+                "SVCs=%d | IPCs=%d | Draws=%d | Tris=%d | Xfers=%d | SaveFiles=%d | Workers=%d (at=%d, esp=%d, fim=%d) | Font=%s | JIT[blk=%d, comp=%d, evict=%d, col=%d, super=%d, %.1f/%.0fMiB]%s",
                 kernel.svcCount(), kernel.ipcCount(), gpu.drawCallCount(), gpu.trianglesDrawn(),
                 gpu.displayTransferCount(), fileSystem.saveFileCount(), kernel.workerThreadCount(),
-                runningWorkers, sleepingWorkers, haltedWorkers, firmware.sharedFontItem().status());
+                runningWorkers, sleepingWorkers, haltedWorkers, firmware.sharedFontItem().status(),
+                js.compiledBlocks(), js.asyncCompletedCompiles(), js.evictedBlocks(),
+                js.cacheCollisions(), js.superblocksCompiled(),
+                js.codeBudgetUsedMiB(), js.codeBudgetMaxMiB(), clockTag);
         return new DeveloperDiagnostics.BootStatus(
                 "Nintendo 3DS", stage, cpuState,
                 String.format("0x%08X", c0.pc()),

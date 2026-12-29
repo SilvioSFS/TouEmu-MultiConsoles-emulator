@@ -18,10 +18,12 @@ public final class CodePageInvalidator {
     public static final int DEFAULT_PAGE_SHIFT = 12; // 4 KiB pages
 
     private final int pageShift;
+    private final int lineShift;
     private final int pageSize;
     private final int pageCount;
     private final int[] pageVersion;
     private final long[] hasCodeBits;
+    private final long[] codeLineMask;
     private final long[] pageContentHash;
     private final boolean[] hasContentHash;
     private int globalVersion = 1;
@@ -37,10 +39,12 @@ public final class CodePageInvalidator {
             throw new IllegalArgumentException("Invalid pageShift: " + pageShift);
         }
         this.pageShift = pageShift;
+        this.lineShift = Math.max(0, pageShift - 6); // 64 sub-lines per page (= 64 B lines for 4 KiB pages)
         this.pageSize = 1 << pageShift;
         this.pageCount = Math.max(1, (addressSpaceBytes + pageSize - 1) >>> pageShift);
         this.pageVersion = new int[pageCount];
         this.hasCodeBits = new long[(pageCount + 63) >>> 6];
+        this.codeLineMask = new long[pageCount];
         this.pageContentHash = new long[pageCount];
         this.hasContentHash = new boolean[pageCount];
         Arrays.fill(pageVersion, 1);
@@ -57,16 +61,17 @@ public final class CodePageInvalidator {
         return (hasCodeBits[pageIndex >>> 6] & (1L << (pageIndex & 63))) != 0L;
     }
 
-    /** Marks a page as containing cached/compiled code and returns its current version stamp. */
+    /** Marks an entire page as containing cached/compiled code and returns its current version stamp. */
     public int markCodePage(int pageIndex) {
         if (pageIndex < 0 || pageIndex >= pageCount) return 0;
         hasCodeBits[pageIndex >>> 6] |= (1L << (pageIndex & 63));
+        codeLineMask[pageIndex] = -1L;
         hasContentHash[pageIndex] = false;
         return pageVersion[pageIndex];
     }
 
     /**
-     * Marks a page as containing cached/compiled code and records its 64-bit content hash from
+     * Marks an entire page as containing cached/compiled code and records its 64-bit content hash from
      * {@code backingRam} so unchanged overlay reloads during cutscenes avoid unnecessary invalidation.
      */
     public int markCodePage(int pageIndex, byte[] backingRam) {
@@ -75,6 +80,30 @@ public final class CodePageInvalidator {
         long mask = 1L << (pageIndex & 63);
         boolean wasMarked = (hasCodeBits[word] & mask) != 0L;
         hasCodeBits[word] |= mask;
+        codeLineMask[pageIndex] = -1L;
+        if ((!wasMarked || !hasContentHash[pageIndex]) && backingRam != null) {
+            int byteOff = pageIndex << pageShift;
+            if (byteOff >= 0 && byteOff < backingRam.length) {
+                int len = Math.min(pageSize, backingRam.length - byteOff);
+                pageContentHash[pageIndex] = FastHash.hashBytes64(backingRam, byteOff, len, pageIndex);
+                hasContentHash[pageIndex] = true;
+            }
+        }
+        return pageVersion[pageIndex];
+    }
+
+    /**
+     * Marks only the exact 64-byte cache line containing {@code physOffset} as containing code.
+     * Prevents false-sharing invalidations when data variables share a 4 KiB page with code.
+     */
+    public int markCodeLine(int physOffset, byte[] backingRam) {
+        int pageIndex = physOffset >>> pageShift;
+        if (pageIndex < 0 || pageIndex >= pageCount) return 0;
+        int word = pageIndex >>> 6;
+        long mask = 1L << (pageIndex & 63);
+        boolean wasMarked = (hasCodeBits[word] & mask) != 0L;
+        hasCodeBits[word] |= mask;
+        codeLineMask[pageIndex] |= (1L << ((physOffset >>> lineShift) & 63));
         if ((!wasMarked || !hasContentHash[pageIndex]) && backingRam != null) {
             int byteOff = pageIndex << pageShift;
             if (byteOff >= 0 && byteOff < backingRam.length) {
@@ -92,6 +121,11 @@ public final class CodePageInvalidator {
         return pageVersion[pageIndex];
     }
 
+    /** Unchecked fast page version read for pre-validated page indices on the JIT hot path. */
+    public int pageVersionFast(int pageIndex) {
+        return pageVersion[pageIndex];
+    }
+
     /** Returns true if a block spanning [startPage..endPage] is still valid. */
     public boolean isValid(int startPage, int endPage, int startVer, int endVer, int globalVer) {
         if (globalVer != globalVersion) return false;
@@ -100,19 +134,66 @@ public final class CodePageInvalidator {
         return endPage == startPage || pageVersion[endPage] == endVer;
     }
 
-    /** Fast single-address write notification (hot path for CPU stores — 1 L1-cached bit test). */
+    /** Unchecked fast validity check for single-page or two-page blocks with pre-validated indices. */
+    public boolean isValidFast(int startPage, int endPage, int startVer, int endVer, int globalVer) {
+        return globalVer == globalVersion
+                && pageVersion[startPage] == startVer
+                && (endPage == startPage || pageVersion[endPage] == endVer);
+    }
+
+    /** Multi-page validity check for superblocks spanning 3+ non-contiguous 4 KiB pages. */
+    public boolean isValidPages(int[] pages, int[] vers, int globalVer) {
+        if (globalVer != globalVersion) return false;
+        int[] pv = this.pageVersion;
+        for (int i = 0; i < pages.length; i++) {
+            if (pv[pages[i]] != vers[i]) return false;
+        }
+        return true;
+    }
+
+    /** Fast single-address write notification (hot path for CPU stores — 64-byte line precision). */
     public void onWrite(int physOffset) {
         int page = physOffset >>> pageShift;
         if (page >= 0 && page < pageCount) {
-            int word = page >>> 6;
-            long mask = 1L << (page & 63);
-            if ((hasCodeBits[word] & mask) != 0L) {
-                pageVersion[page]++;
-                hasCodeBits[word] &= ~mask;
-                hasContentHash[page] = false;
-                invalidationCount++;
+            long lineBit = 1L << ((physOffset >>> lineShift) & 63);
+            if ((codeLineMask[page] & lineBit) != 0L) {
+                invalidateCodePageSlow(page, page >>> 6, 1L << (page & 63));
             }
         }
+    }
+
+    /** Fast single-page write notification when {@code page} is already bounds-checked. */
+    public void onWritePageFast(int page) {
+        int word = page >>> 6;
+        long mask = 1L << (page & 63);
+        if ((hasCodeBits[word] & mask) != 0L) {
+            invalidateCodePageSlow(page, word, mask);
+        }
+    }
+
+    /** Fast single-address write notification with 64-byte cache-line precision (pre-bounds-checked). */
+    public void onWriteAddrFast(int page, int offsetInPage) {
+        long lineBit = 1L << ((offsetInPage >>> lineShift) & 63);
+        if ((codeLineMask[page] & lineBit) != 0L) {
+            invalidateCodePageSlow(page, page >>> 6, 1L << (page & 63));
+        }
+    }
+
+    /** Fast single-address write notification when {@code physOffset} is already bounds-checked. */
+    public void onWriteFast(int physOffset) {
+        int page = physOffset >>> pageShift;
+        long lineBit = 1L << ((physOffset >>> lineShift) & 63);
+        if ((codeLineMask[page] & lineBit) != 0L) {
+            invalidateCodePageSlow(page, page >>> 6, 1L << (page & 63));
+        }
+    }
+
+    private void invalidateCodePageSlow(int page, int word, long mask) {
+        pageVersion[page]++;
+        hasCodeBits[word] &= ~mask;
+        codeLineMask[page] = 0L;
+        hasContentHash[page] = false;
+        invalidationCount++;
     }
 
     /** Fast range write notification (hot path for DMA transfers and memset/memcpy). */
@@ -128,6 +209,7 @@ public final class CodePageInvalidator {
             if ((hasCodeBits[word] & mask) != 0L) {
                 pageVersion[p]++;
                 hasCodeBits[word] &= ~mask;
+                codeLineMask[p] = 0L;
                 hasContentHash[p] = false;
                 invalidationCount++;
             }
@@ -166,6 +248,7 @@ public final class CodePageInvalidator {
             }
             pageVersion[p]++;
             hasCodeBits[word] &= ~mask;
+            codeLineMask[p] = 0L;
             hasContentHash[p] = false;
             invalidationCount++;
         }
@@ -175,6 +258,7 @@ public final class CodePageInvalidator {
     public void invalidateAll() {
         globalVersion++;
         Arrays.fill(hasCodeBits, 0L);
+        Arrays.fill(codeLineMask, 0L);
         Arrays.fill(hasContentHash, false);
         invalidationCount++;
     }

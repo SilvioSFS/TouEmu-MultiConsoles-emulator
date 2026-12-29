@@ -5,6 +5,7 @@ import org.emu.core.DeveloperDiagnostics;
 import org.emu.core.ExperimentalConsole;
 import org.emu.core.GpuRendererConfig;
 import org.emu.core.GraphicsBackend;
+import org.emu.core.RuntimeTelemetry;
 import org.emu.core.Video;
 import org.emu.ui.gl.OpenGlBackendFactory;
 
@@ -17,16 +18,39 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Exports a complete diagnostic frame dump (PNG framebuffer, decoded texture previews,
- * unsupported counters CSV, draw-call list CSV, and boot/CPU status report) into the
- * user data directory (outside the Git repository).
+ * Exports Diagnostic Report v2 bundles (text report + display/internal framebuffer PNGs + luminance),
+ * as well as complete diagnostic frame dumps (textures, draw-call CSV, unsupported counters CSV)
+ * into the user data directory (outside the Git repository).
  */
 public final class FrameDumpExporter {
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
+
+    /** Immutable snapshot captured under the emulation lock so PNG/file I/O can run asynchronously. */
+    public record CapturedBundle(
+            String consoleTag,
+            String romName,
+            String api,
+            String gpu,
+            String driverInfo,
+            DeveloperDiagnostics.ReportSnapshot reportSnapshot,
+            DeveloperDiagnostics.ReportV2Extras v2Extras,
+            DeveloperDiagnostics.HostInputTrace hostInput,
+            RuntimeTelemetry.Snapshot telemetry,
+            List<DeveloperDiagnostics.FramebufferSnapshot> framebuffers
+    ) {}
+
+    /** Result of saving a Diagnostic Report v2 bundle (.txt + framebuffer PNGs). */
+    public record SavedBundle(
+            Path reportFile,
+            Path directory,
+            List<Path> pngFiles,
+            String reportText
+    ) {}
 
     private FrameDumpExporter() { }
 
@@ -35,15 +59,19 @@ public final class FrameDumpExporter {
     }
 
     /**
-     * Builds the complete copy-pasteable plain-text diagnostic report for the active console,
-     * including active graphics backend (OpenGL/Vulkan/Software, GPU, driver), execution uptime,
-     * last 30 PCs (per thread on 3DS), instruction histogram, interrupts, SI/HID input trace,
-     * DVD reads, Timebase/Decrementer, threads/wait objects, services, and unsupported counters.
+     * Captures all immutable diagnostic data (v1 + v2 + display/internal framebuffers) synchronously
+     * so disk writes and PNG encoding can proceed off the emulation/EDT threads without contention.
      */
-    public static String buildDiagnosticReport(Console console, DeveloperDiagnostics.Target target,
-                                               DeveloperDiagnostics.HostInputTrace hostInput) {
+    public static CapturedBundle captureDiagnosticBundle(
+            Console console,
+            DeveloperDiagnostics.Target target,
+            DeveloperDiagnostics.HostInputTrace hostInput,
+            RuntimeTelemetry.Snapshot telemetry,
+            EmulationLoop.FrameStats liveStats,
+            double gpuRealMs,
+            double hostPresentMs) {
         if (console == null || target == null) {
-            return "Nenhum jogo de GameCube ou Nintendo 3DS está aberto.";
+            return null;
         }
         GraphicsBackend active = OpenGlBackendFactory.activeBackend(console);
         GraphicsBackend.SelectionReport sel = GpuRendererConfig.lastSelectionReport();
@@ -55,8 +83,149 @@ public final class FrameDumpExporter {
                     + (sel.fallbackUsed() ? " [fallback]" : "");
         }
         String romName = console.rom() != null ? console.rom().fileName() : "(nenhuma)";
+        String consoleTag = console.type().name().toLowerCase(Locale.ROOT);
+        DeveloperDiagnostics.ReportSnapshot reportSnap = target.diagnosticReportSnapshot();
+        List<DeveloperDiagnostics.FramebufferSnapshot> fbs = target.captureDiagnosticFramebuffers();
+        DeveloperDiagnostics.ReportV2Extras baseV2 = target.diagnosticV2Extras();
+        DeveloperDiagnostics.ReportV2Extras mergedV2 = mergeHostMetrics(baseV2, liveStats, gpuRealMs, hostPresentMs, fbs, List.of());
+        return new CapturedBundle(consoleTag, romName, api, gpu, driverInfo,
+                reportSnap, mergedV2, hostInput, telemetry, fbs);
+    }
+
+    private static DeveloperDiagnostics.ReportV2Extras mergeHostMetrics(
+            DeveloperDiagnostics.ReportV2Extras baseV2,
+            EmulationLoop.FrameStats liveStats,
+            double gpuRealMs,
+            double hostPresentMs,
+            List<DeveloperDiagnostics.FramebufferSnapshot> fbs,
+            List<String> pngPaths) {
+        DeveloperDiagnostics.ReportV2Extras v2 = baseV2 != null ? baseV2 : DeveloperDiagnostics.ReportV2Extras.EMPTY;
+        DeveloperDiagnostics.FrameTimeBreakdown fb = v2.frameBreakdown();
+        DeveloperDiagnostics.FrameTimeBreakdown mergedFb = fb;
+        if (fb != null && fb.sampledFrames() > 0) {
+            double mergedGpu = gpuRealMs > 0.0 ? gpuRealMs : fb.gpuRealMs();
+            double extraPresent = Math.max(0.0, hostPresentMs);
+            double mergedPresent = fb.presentMs() + extraPresent;
+            double mergedTotal = fb.totalFrameMs() + extraPresent;
+            mergedFb = new DeveloperDiagnostics.FrameTimeBreakdown(
+                    fb.cpuJitMs(), fb.cpuInterpMs(), fb.gpuCmdMs(), mergedGpu,
+                    fb.y2rMs(), fb.displayTransferMs(), mergedPresent,
+                    fb.audioMs(), fb.devModeOverheadMs(), mergedTotal, fb.sampledFrames());
+        }
+        DeveloperDiagnostics.VideoCounters vc = v2.videoCounters() != null
+                ? v2.videoCounters() : DeveloperDiagnostics.VideoCounters.EMPTY;
+        DeveloperDiagnostics.VideoCounters mergedVc = vc;
+        if (liveStats != null) {
+            double fps = liveStats.fps() > 0 ? liveStats.fps() : vc.presentationFps();
+            double pct = liveStats.emulationPercent() > 0 ? liveStats.emulationPercent() : vc.emulationSpeedPercent();
+            double mips = liveStats.effectiveMips() > 0.0 ? liveStats.effectiveMips() : vc.effectiveMips();
+            mergedVc = new DeveloperDiagnostics.VideoCounters(
+                    vc.framesConverted(), vc.framesUploaded(), vc.framesPresented(), fps, pct, mips);
+        }
+        return v2.withHostMerge(mergedFb, mergedVc, fbs, pngPaths);
+    }
+
+    /** Writes framebuffer PNGs and the full Report v2 .txt file for a previously captured bundle. */
+    public static SavedBundle writeDiagnosticBundle(Path rootDir, String prefix, CapturedBundle captured) throws IOException {
+        if (captured == null) {
+            throw new IllegalArgumentException("Snapshot de diagnóstico vazio.");
+        }
+        Files.createDirectories(rootDir);
+        String safePrefix = (prefix == null || prefix.isBlank()) ? "relatorio" : prefix;
+        String baseName = safePrefix + "_" + captured.consoleTag() + "_" + STAMP.format(LocalDateTime.now());
+        Path outDir = rootDir.resolve(baseName);
+        int suffix = 1;
+        while (Files.exists(outDir)) {
+            outDir = rootDir.resolve(baseName + "_" + (suffix++));
+        }
+        Files.createDirectories(outDir);
+
+        List<Path> pngFiles = writeFramebufferPngs(outDir, captured.framebuffers());
+        List<String> pngPaths = new ArrayList<>(pngFiles.size());
+        for (Path p : pngFiles) {
+            pngPaths.add(p.toAbsolutePath().toString());
+        }
+        DeveloperDiagnostics.ReportV2Extras finalV2 = captured.v2Extras()
+                .withHostMerge(null, null, captured.framebuffers(), pngPaths);
+        String reportText = DeveloperDiagnostics.formatCopyableReport(
+                captured.reportSnapshot(), captured.romName(), captured.api(),
+                captured.gpu(), captured.driverInfo(), captured.hostInput(),
+                captured.telemetry(), finalV2);
+        Path reportFile = outDir.resolve(baseName + ".txt");
+        Files.writeString(reportFile, reportText, StandardCharsets.UTF_8);
+        return new SavedBundle(reportFile, outDir, pngFiles, reportText);
+    }
+
+    /** Convenience synchronous capture + write of a Diagnostic Report v2 bundle (.txt + PNGs). */
+    public static SavedBundle saveDiagnosticBundle(
+            Path rootDir,
+            Console console,
+            DeveloperDiagnostics.Target target,
+            String prefix,
+            DeveloperDiagnostics.HostInputTrace hostInput,
+            RuntimeTelemetry.Snapshot telemetry,
+            EmulationLoop.FrameStats liveStats,
+            double gpuRealMs,
+            double hostPresentMs) throws IOException {
+        CapturedBundle captured = captureDiagnosticBundle(
+                console, target, hostInput, telemetry, liveStats, gpuRealMs, hostPresentMs);
+        if (captured == null) {
+            throw new IllegalArgumentException("Console e alvo de diagnóstico são obrigatórios.");
+        }
+        return writeDiagnosticBundle(rootDir, prefix, captured);
+    }
+
+    /** Writes each captured display/internal framebuffer as a PNG image in {@code outDir}. */
+    public static List<Path> writeFramebufferPngs(Path outDir, List<DeveloperDiagnostics.FramebufferSnapshot> snapshots)
+            throws IOException {
+        List<Path> written = new ArrayList<>();
+        if (snapshots == null || snapshots.isEmpty()) return written;
+        Files.createDirectories(outDir);
+        for (DeveloperDiagnostics.FramebufferSnapshot fb : snapshots) {
+            if (fb == null || fb.width() <= 0 || fb.height() <= 0 || fb.argb() == null
+                    || fb.argb().length < fb.width() * fb.height()) {
+                continue;
+            }
+            BufferedImage img = new BufferedImage(fb.width(), fb.height(), BufferedImage.TYPE_INT_ARGB);
+            int[] dst = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
+            System.arraycopy(fb.argb(), 0, dst, 0, fb.width() * fb.height());
+            String name = fb.fileName() != null && !fb.fileName().isBlank() ? fb.fileName() : "framebuffer.png";
+            Path out = outDir.resolve(name);
+            ImageIO.write(img, "png", out.toFile());
+            written.add(out);
+        }
+        return written;
+    }
+
+    /**
+     * Builds the complete copy-pasteable plain-text diagnostic report v2 for the active console.
+     */
+    public static String buildDiagnosticReport(Console console, DeveloperDiagnostics.Target target,
+                                               DeveloperDiagnostics.HostInputTrace hostInput) {
+        return buildDiagnosticReport(console, target, hostInput, null, null, 0.0, 0.0);
+    }
+
+    public static String buildDiagnosticReport(Console console, DeveloperDiagnostics.Target target,
+                                               DeveloperDiagnostics.HostInputTrace hostInput,
+                                               RuntimeTelemetry.Snapshot telemetry) {
+        return buildDiagnosticReport(console, target, hostInput, telemetry, null, 0.0, 0.0);
+    }
+
+    public static String buildDiagnosticReport(Console console, DeveloperDiagnostics.Target target,
+                                               DeveloperDiagnostics.HostInputTrace hostInput,
+                                               RuntimeTelemetry.Snapshot telemetry,
+                                               EmulationLoop.FrameStats liveStats,
+                                               double gpuRealMs,
+                                               double hostPresentMs) {
+        if (console == null || target == null) {
+            return "Nenhum jogo de GameCube ou Nintendo 3DS está aberto.";
+        }
+        CapturedBundle captured = captureDiagnosticBundle(
+                console, target, hostInput, telemetry, liveStats, gpuRealMs, hostPresentMs);
         return DeveloperDiagnostics.formatCopyableReport(
-                target.diagnosticReportSnapshot(), romName, api, gpu, driverInfo, hostInput);
+                captured.reportSnapshot(), captured.romName(), captured.api(),
+                captured.gpu(), captured.driverInfo(), captured.hostInput(),
+                captured.telemetry(), captured.v2Extras());
     }
 
     /** Saves the copyable plain-text diagnostic report into the user data directory (outside repo). */
@@ -86,13 +255,19 @@ public final class FrameDumpExporter {
         }
         Files.createDirectories(outDir);
 
-        // 1. Framebuffer PNG
+        // 1. Framebuffer PNG + per-screen & internal framebuffer PNGs (Marco A4)
         Video video = console.video();
         if (video != null && video.width() > 0 && video.height() > 0) {
             BufferedImage frameImg = new BufferedImage(video.width(), video.height(), BufferedImage.TYPE_INT_ARGB);
             int[] dst = ((DataBufferInt) frameImg.getRaster().getDataBuffer()).getData();
             video.copyArgbTo(dst);
             ImageIO.write(frameImg, "png", outDir.resolve("frame.png").toFile());
+        }
+        List<DeveloperDiagnostics.FramebufferSnapshot> extraFbs = target.captureDiagnosticFramebuffers();
+        List<Path> writtenExtraPngs = writeFramebufferPngs(outDir, extraFbs);
+        List<String> extraPngPaths = new ArrayList<>(writtenExtraPngs.size());
+        for (Path p : writtenExtraPngs) {
+            extraPngPaths.add(p.toAbsolutePath().toString());
         }
 
         // Collect diagnostic snapshots
@@ -102,9 +277,20 @@ public final class FrameDumpExporter {
         List<DeveloperDiagnostics.TextureInfo> textures = target.capturedTextures();
         List<DeveloperDiagnostics.DrawCallInfo> draws = target.frameDrawCalls();
 
-        // 2. Human-readable report (unified rich report + firmware summary + draw calls preview)
+        // 2. Human-readable report (unified rich report v2 + firmware summary + draw calls preview)
         StringBuilder txt = new StringBuilder(6144);
-        txt.append(buildDiagnosticReport(console, target, DeveloperDiagnostics.HostInputTrace.NONE));
+        CapturedBundle captured = captureDiagnosticBundle(
+                console, target, DeveloperDiagnostics.HostInputTrace.NONE, null, null, 0.0, 0.0);
+        if (captured != null) {
+            DeveloperDiagnostics.ReportV2Extras v2WithPngs = captured.v2Extras()
+                    .withHostMerge(null, null, extraFbs, extraPngPaths);
+            txt.append(DeveloperDiagnostics.formatCopyableReport(
+                    captured.reportSnapshot(), captured.romName(), captured.api(),
+                    captured.gpu(), captured.driverInfo(), captured.hostInput(),
+                    captured.telemetry(), v2WithPngs));
+        } else {
+            txt.append(buildDiagnosticReport(console, target, DeveloperDiagnostics.HostInputTrace.NONE));
+        }
         txt.append('\n');
         txt.append("Resolução do framebuffer: ").append(video != null ? video.width() + "x" + video.height() : "-").append('\n');
         if (console instanceof ExperimentalConsole exp) {

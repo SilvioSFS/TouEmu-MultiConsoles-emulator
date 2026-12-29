@@ -41,8 +41,11 @@ import java.awt.image.DataBufferInt;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -60,13 +63,18 @@ import java.util.function.Supplier;
  * </ol>
  */
 final class DeveloperDiagnosticsDialog extends JDialog {
-    record CopyResult(Path savedFile, boolean copiedToClipboard) {}
+    record CopyResult(Path savedFile, int pngCount, boolean copiedToClipboard) {
+        CopyResult(Path savedFile, boolean copiedToClipboard) {
+            this(savedFile, 0, copiedToClipboard);
+        }
+    }
 
     private final Supplier<Console> consoleSupplier;
     private final Runnable stepFrameAction;
     private final Supplier<Path> dumpAction;
     private final Supplier<CopyResult> copyReportAction;
     private final Supplier<DeveloperDiagnostics.HostInputTrace> inputTraceSupplier;
+    private final Consumer<ControlAction> injectInputAction;
     private final Timer refreshTimer;
 
     // Tab 1: Where the game stopped + Stall alert + Unsupported counters + Call log
@@ -98,7 +106,7 @@ final class DeveloperDiagnosticsDialog extends JDialog {
         @Override public boolean isCellEditable(int r, int c) { return false; }
     };
     private final DefaultTableModel threadModel = new DefaultTableModel(
-            new Object[]{"ID", "Thread", "Estado", "PC", "LR", "Instruções", "Objeto de espera"}, 0) {
+            new Object[]{"ID", "Thread", "Estado", "PC", "LR", "Instruções", "Instr/q", "Bloqueio", "Objeto de espera"}, 0) {
         @Override public boolean isCellEditable(int r, int c) { return false; }
     };
     private final DefaultTableModel histModel = new DefaultTableModel(
@@ -149,15 +157,26 @@ final class DeveloperDiagnosticsDialog extends JDialog {
                                Runnable stepFrameAction, Supplier<Path> dumpAction,
                                Supplier<CopyResult> copyReportAction,
                                Supplier<DeveloperDiagnostics.HostInputTrace> inputTraceSupplier) {
+        this(owner, consoleSupplier, stepFrameAction, dumpAction, copyReportAction, inputTraceSupplier, null);
+    }
+
+    DeveloperDiagnosticsDialog(JFrame owner, Supplier<Console> consoleSupplier,
+                               Runnable stepFrameAction, Supplier<Path> dumpAction,
+                               Supplier<CopyResult> copyReportAction,
+                               Supplier<DeveloperDiagnostics.HostInputTrace> inputTraceSupplier,
+                               Consumer<ControlAction> injectInputAction) {
         super(owner, "Modo Desenvolvedor — Diagnóstico (GameCube / 3DS)", false);
         this.consoleSupplier = consoleSupplier;
         this.stepFrameAction = stepFrameAction;
         this.dumpAction = dumpAction;
         this.copyReportAction = copyReportAction;
         this.inputTraceSupplier = inputTraceSupplier;
+        this.injectInputAction = injectInputAction;
 
         setDefaultCloseOperation(HIDE_ON_CLOSE);
-        setPreferredSize(new Dimension(1060, 740));
+        setPreferredSize(new Dimension(1080, 760));
+
+        add(buildInputInjectionToolbar(), BorderLayout.NORTH);
 
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Onde o jogo parou & Log", buildStatusTab());
@@ -174,7 +193,7 @@ final class DeveloperDiagnosticsDialog extends JDialog {
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
         JButton copyReportBtn = new JButton("Copiar relatório de diagnóstico");
-        copyReportBtn.setToolTipText("Copia o relatório completo para a área de transferência e grava um .txt na pasta de dados do usuário");
+        copyReportBtn.setToolTipText("Copia o relatório v2 completo para a área de transferência e grava .txt + PNGs dos framebuffers na pasta de dados do usuário");
         copyReportBtn.addActionListener(e -> performCopyReport());
         JButton dumpBtn = new JButton("Despejar quadro + diagnóstico…");
         dumpBtn.addActionListener(e -> performDump());
@@ -196,6 +215,44 @@ final class DeveloperDiagnosticsDialog extends JDialog {
                 hideAndReset();
             }
         });
+    }
+
+    private JPanel buildInputInjectionToolbar() {
+        JPanel bar = new JPanel(new BorderLayout(8, 2));
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(195, 200, 210)),
+                BorderFactory.createEmptyBorder(5, 10, 5, 10)));
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+        JLabel title = new JLabel("Injetar entrada:");
+        title.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
+        left.add(title);
+        addInjectButton(left, "Start", ControlAction.START);
+        addInjectButton(left, "A", ControlAction.A);
+        addInjectButton(left, "B", ControlAction.B);
+        addInjectButton(left, "↑", ControlAction.UP);
+        addInjectButton(left, "↓", ControlAction.DOWN);
+        addInjectButton(left, "←", ControlAction.LEFT);
+        addInjectButton(left, "→", ControlAction.RIGHT);
+        bar.add(left, BorderLayout.WEST);
+
+        JLabel bgNote = new JLabel("2º plano ativo (não pausa ao trocar foco)");
+        bgNote.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
+        bgNote.setForeground(new Color(30, 110, 50));
+        bar.add(bgNote, BorderLayout.EAST);
+        return bar;
+    }
+
+    private void addInjectButton(JPanel target, String label, ControlAction action) {
+        JButton btn = new JButton(label);
+        btn.setFocusable(false);
+        btn.setToolTipText("Envia pulso de " + label + " (~180 ms) direto para o console ativo (direcionais acionam D-Pad + analógico).");
+        btn.addActionListener(e -> {
+            if (injectInputAction != null) {
+                injectInputAction.accept(action);
+                lblFooterStatus.setText("Entrada injetada (180 ms): " + label + " — veja a resposta no jogo e no Rastreador de entrada.");
+            }
+        });
+        target.add(btn);
     }
 
     void openAndStart() {
@@ -327,13 +384,15 @@ final class DeveloperDiagnosticsDialog extends JDialog {
         upperSplit.setResizeWeight(0.55);
 
         JTable threadTable = new JTable(threadModel);
-        threadTable.getColumnModel().getColumn(0).setPreferredWidth(40);
-        threadTable.getColumnModel().getColumn(1).setPreferredWidth(160);
-        threadTable.getColumnModel().getColumn(2).setPreferredWidth(90);
-        threadTable.getColumnModel().getColumn(3).setPreferredWidth(95);
-        threadTable.getColumnModel().getColumn(4).setPreferredWidth(95);
-        threadTable.getColumnModel().getColumn(5).setPreferredWidth(95);
-        threadTable.getColumnModel().getColumn(6).setPreferredWidth(260);
+        threadTable.getColumnModel().getColumn(0).setPreferredWidth(36);
+        threadTable.getColumnModel().getColumn(1).setPreferredWidth(145);
+        threadTable.getColumnModel().getColumn(2).setPreferredWidth(85);
+        threadTable.getColumnModel().getColumn(3).setPreferredWidth(88);
+        threadTable.getColumnModel().getColumn(4).setPreferredWidth(88);
+        threadTable.getColumnModel().getColumn(5).setPreferredWidth(90);
+        threadTable.getColumnModel().getColumn(6).setPreferredWidth(75);
+        threadTable.getColumnModel().getColumn(7).setPreferredWidth(75);
+        threadTable.getColumnModel().getColumn(8).setPreferredWidth(210);
         JPanel threadPanel = new JPanel(new BorderLayout(4, 4));
         threadPanel.setBorder(BorderFactory.createTitledBorder("Threads e objeto de espera (3DS / GameCube)"));
         threadPanel.add(new JScrollPane(threadTable), BorderLayout.CENTER);
@@ -547,8 +606,9 @@ final class DeveloperDiagnosticsDialog extends JDialog {
                 lblFooterStatus.setText("Nenhum jogo de GameCube ou 3DS está aberto.");
                 return;
             }
-            String clipMsg = res.copiedToClipboard() ? "Relatório copiado para a área de transferência" : "Relatório gerado";
-            String fileMsg = res.savedFile() != null ? " e salvo em: " + res.savedFile().toAbsolutePath() : "";
+            String clipMsg = res.copiedToClipboard() ? "Relatório v2 copiado para a área de transferência" : "Relatório v2 gerado";
+            String pngMsg = res.pngCount() > 0 ? " (+" + res.pngCount() + " PNGs)" : "";
+            String fileMsg = res.savedFile() != null ? " e salvo em: " + res.savedFile().toAbsolutePath() + pngMsg : "";
             lblFooterStatus.setText(clipMsg + fileMsg);
         } catch (RuntimeException ex) {
             Throwable cause = ex.getCause() instanceof IOException ? ex.getCause() : ex;
@@ -683,13 +743,25 @@ final class DeveloperDiagnosticsDialog extends JDialog {
             });
         }
 
+        Map<Integer, DeveloperDiagnostics.ThreadPerfProfile> perfByTid = new HashMap<>();
+        DeveloperDiagnostics.ReportV2Extras v2 = target.diagnosticV2Extras();
+        if (v2 != null && v2.threadProfiles() != null) {
+            for (var tp : v2.threadProfiles()) {
+                perfByTid.put(tp.threadId(), tp);
+            }
+        }
         threadModel.setRowCount(0);
         for (var th : snap.threads()) {
+            var tp = perfByTid.get(th.threadId());
+            String instrPerFrame = tp != null ? String.format(Locale.ROOT, "%.0f", tp.instructionsPerFrame()) : "-";
+            String blockedStr = tp != null ? String.format(Locale.ROOT, "%.1f%%", tp.blockedPercent()) : "-";
             threadModel.addRow(new Object[]{
                     th.threadId(), th.name(), th.state(),
                     String.format(Locale.ROOT, "0x%08X", th.pc()),
                     String.format(Locale.ROOT, "0x%08X", th.lr()),
                     th.instructions(),
+                    instrPerFrame,
+                    blockedStr,
                     th.waitObject()
             });
         }
@@ -746,10 +818,11 @@ final class DeveloperDiagnosticsDialog extends JDialog {
                     devIn.gameReadCount(), devIn.hostPollCount()));
             lblInputGameSeen.setText(devIn.gameSeenState());
             lblInputDeviceRegs.setText(devIn.extraDetail());
+            boolean bgActive = hostTrace.targetConsole() != null && hostTrace.targetConsole().contains("2º plano ativo");
             if (hostTrace.paused()) {
                 lblInputVerdict.setForeground(new Color(180, 100, 0));
                 lblInputVerdict.setText("Emulação pausada — despause para o jogo ler os controles.");
-            } else if (!hostTrace.windowFocused()) {
+            } else if (!hostTrace.windowFocused() && !bgActive) {
                 lblInputVerdict.setForeground(new Color(180, 100, 0));
                 lblInputVerdict.setText("A janela principal do TouEmu não está em foco — clique na tela do jogo para enviar teclado.");
             } else if (devIn.gameReadCount() == 0) {
@@ -757,7 +830,8 @@ final class DeveloperDiagnosticsDialog extends JDialog {
                 lblInputVerdict.setText("ATENÇÃO: O jogo ainda fez 0 leituras de controle (SI/HID) até agora.");
             } else {
                 lblInputVerdict.setForeground(new Color(25, 115, 45));
-                lblInputVerdict.setText("OK: O jogo está lendo o dispositivo de entrada (" + devIn.gameReadCount() + " leituras).");
+                lblInputVerdict.setText("OK: O jogo está lendo o dispositivo de entrada (" + devIn.gameReadCount() + " leituras"
+                        + (bgActive ? " · 2º plano ativo" : "") + ").");
             }
         }
 

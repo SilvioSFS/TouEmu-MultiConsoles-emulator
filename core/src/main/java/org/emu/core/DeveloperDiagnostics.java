@@ -5,6 +5,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -203,6 +204,178 @@ public final class DeveloperDiagnostics {
                 -1, 0, 0, 0, 0, 0, 0L, 0L, 0L, 0L, new long[0], 0, 0, 0, 0, "-");
     }
 
+    /** Per-frame timing breakdown (ms/frame) across the 9 diagnostic components (Marco A4). */
+    public record FrameTimeBreakdown(
+            double cpuJitMs,
+            double cpuInterpMs,
+            double gpuCmdMs,
+            double gpuRealMs,
+            double y2rMs,
+            double displayTransferMs,
+            double presentMs,
+            double audioMs,
+            double devModeOverheadMs,
+            double totalFrameMs,
+            long sampledFrames
+    ) {
+        public static final FrameTimeBreakdown EMPTY =
+                new FrameTimeBreakdown(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    /** Comprehensive JIT &amp; HLE statistics for Diagnostic Report v2 (Marco A4). */
+    public record JitReportMetrics(
+            double hitRatePercent,
+            long cacheHits,
+            long cacheTotal,
+            int compiledBlocks,
+            long totalCompiled,
+            long evictedBlocks,
+            long pendingCompiles,
+            long queuedTotal,
+            long droppedCompiles,
+            double jitSharePercent,
+            long jitExecutions,
+            long interpExecutions,
+            long cacheCollisions,
+            long superblocksCompiled,
+            double totalCompileMs,
+            double budgetUsedMiB,
+            double budgetMaxMiB,
+            long idleSkips,
+            long idleCyclesSaved,
+            long hleMemOps,
+            long hleMemBytes,
+            long hleCacheOps
+    ) {
+        public static final JitReportMetrics EMPTY = new JitReportMetrics(
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+        public static JitReportMetrics from(JitStats.Snapshot js, long hleMemOps, long hleMemBytes, long hleCacheOps) {
+            if (js == null) return EMPTY;
+            return new JitReportMetrics(
+                    js.hitRatePercent(),
+                    js.cacheHits(),
+                    js.cacheHits() + js.cacheMisses(),
+                    js.compiledBlocks(),
+                    js.asyncCompletedCompiles(),
+                    js.evictedBlocks(),
+                    js.pendingCompiles(),
+                    js.asyncQueuedCompiles(),
+                    js.asyncDroppedCompiles(),
+                    js.jitSharePercent(),
+                    js.jitExecutions(),
+                    js.interpExecutions(),
+                    js.cacheCollisions(),
+                    js.superblocksCompiled(),
+                    js.totalCompileNanos() / 1_000_000.0,
+                    js.codeBudgetUsedMiB(),
+                    js.codeBudgetMaxMiB(),
+                    js.idleSkips(),
+                    js.idleCyclesSaved(),
+                    hleMemOps,
+                    hleMemBytes,
+                    hleCacheOps);
+        }
+    }
+
+    /** Hot 256-byte PC execution region for per-thread hotspot profiling (Marco A4). */
+    public record PcRegionStat(int regionStartPc, int regionEndPc, long samples) {}
+
+    /** Per-thread execution &amp; blocking profile (3DS multi-thread &amp; GameCube main thread). */
+    public record ThreadPerfProfile(
+            int threadId,
+            String name,
+            String state,
+            double instructionsPerFrame,
+            long totalInstructions,
+            double blockedPercent,
+            double blockedMsTotal,
+            String blockedReason,
+            List<PcRegionStat> topPcRegions
+    ) {}
+
+    /** Video pipeline counters &amp; live performance indicators (Marco A4). */
+    public record VideoCounters(
+            long framesConverted,
+            long framesUploaded,
+            long framesPresented,
+            double presentationFps,
+            double emulationSpeedPercent,
+            double effectiveMips
+    ) {
+        public static final VideoCounters EMPTY = new VideoCounters(0, 0, 0, 0.0, 0.0, 0.0);
+    }
+
+    /** Captured framebuffer snapshot with ITU-R BT.709 mean luminance (0..255). */
+    public record FramebufferSnapshot(
+            String label,
+            String fileName,
+            int width,
+            int height,
+            int[] argb,
+            double meanLuminance
+    ) {}
+
+    /** Computes mean ITU-R BT.709 luminance (0.0..255.0) across all pixels of an ARGB8888 buffer. */
+    public static double meanLuminance(int[] argb, int width, int height) {
+        if (argb == null || width <= 0 || height <= 0) return 0.0;
+        int n = Math.min(argb.length, width * height);
+        if (n <= 0) return 0.0;
+        double sum = 0.0;
+        for (int i = 0; i < n; i++) {
+            int p = argb[i];
+            int r = (p >>> 16) & 0xFF;
+            int g = (p >>> 8) & 0xFF;
+            int b = p & 0xFF;
+            sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+        return sum / n;
+    }
+
+    /** Aggregated Diagnostic Report v2 metrics &amp; framebuffer luminance summaries (Marco A4/A6). */
+    public record ReportV2Extras(
+            boolean devModeEnabled,
+            FrameTimeBreakdown frameBreakdown,
+            JitReportMetrics jitMetrics,
+            List<ThreadPerfProfile> threadProfiles,
+            VideoCounters videoCounters,
+            List<FramebufferSnapshot> framebuffers,
+            List<String> savedPngPaths,
+            int emulatedCpuClockPercent,
+            double configuredCpi
+    ) {
+        public ReportV2Extras(
+                boolean devModeEnabled,
+                FrameTimeBreakdown frameBreakdown,
+                JitReportMetrics jitMetrics,
+                List<ThreadPerfProfile> threadProfiles,
+                VideoCounters videoCounters,
+                List<FramebufferSnapshot> framebuffers,
+                List<String> savedPngPaths) {
+            this(devModeEnabled, frameBreakdown, jitMetrics, threadProfiles, videoCounters,
+                    framebuffers, savedPngPaths, ConsoleClock.DEFAULT_CLOCK_PERCENT, ConsoleClock.DEFAULT_CPI);
+        }
+
+        public static final ReportV2Extras EMPTY = new ReportV2Extras(
+                false, FrameTimeBreakdown.EMPTY, JitReportMetrics.EMPTY,
+                List.of(), VideoCounters.EMPTY, List.of(), List.of(),
+                ConsoleClock.DEFAULT_CLOCK_PERCENT, ConsoleClock.DEFAULT_CPI);
+
+        public ReportV2Extras withHostMerge(FrameTimeBreakdown mergedBreakdown, VideoCounters mergedVideo,
+                                            List<FramebufferSnapshot> fbs, List<String> pngPaths) {
+            return new ReportV2Extras(
+                    devModeEnabled,
+                    mergedBreakdown != null ? mergedBreakdown : frameBreakdown,
+                    jitMetrics,
+                    threadProfiles,
+                    mergedVideo != null ? mergedVideo : videoCounters,
+                    fbs != null ? fbs : framebuffers,
+                    pngPaths != null ? pngPaths : savedPngPaths,
+                    emulatedCpuClockPercent,
+                    configuredCpi);
+        }
+    }
+
     /** Complete snapshot used both by the Developer Mode UI and the copy-pasteable text report. */
     public record ReportSnapshot(
             long uptimeMillis,
@@ -266,6 +439,16 @@ public final class DeveloperDiagnostics {
                     false, 0L, 0, 0L,
                     List.of(), List.of(), unsupportedCounters(),
                     diagnosticStallInfo(), recentDiagnosticLog());
+        }
+
+        /** Extended Diagnostic Report v2 metrics (per-frame breakdown, JIT/HLE, threads, video). */
+        default ReportV2Extras diagnosticV2Extras() {
+            return ReportV2Extras.EMPTY;
+        }
+
+        /** Captures display &amp; internal framebuffers (ARGB8888 + mean luminance) for PNG export. */
+        default List<FramebufferSnapshot> captureDiagnosticFramebuffers() {
+            return List.of();
         }
     }
 
@@ -517,11 +700,28 @@ public final class DeveloperDiagnostics {
         private final Map<String, Counter> unsupported = new LinkedHashMap<>();
         private final Map<String, Counter> servicesCalled = new LinkedHashMap<>();
         private final Map<Long, TextureInfo> textures = new LinkedHashMap<>(64, 0.75f, true);
+        private final Map<Long, Long> textureHashes = new HashMap<>(64);
         private final List<DrawCallInfo> currentFrameDraws = new ArrayList<>(128);
         private List<DrawCallInfo> lastCompletedFrameDraws = List.of();
         private int frameDrawCounter;
+        private int frameTexCaptures;
+        private static final int MAX_NEW_TEX_CAPTURES_PER_FRAME = 8;
+        private long devOverheadNanos;
 
         public boolean isEnabled() { return enabled; }
+
+        /** Adds measured wall-clock overhead spent inside Developer Mode hooks (0 when disabled). */
+        public void addOverheadNanos(long nanos) {
+            if (enabled && nanos > 0L) {
+                devOverheadNanos += nanos;
+            }
+        }
+
+        public long takeOverheadNanos() {
+            long v = devOverheadNanos;
+            devOverheadNanos = 0L;
+            return v;
+        }
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
@@ -559,6 +759,31 @@ public final class DeveloperDiagnostics {
                     // Keep last non-empty frame list visible when paused/idle between draws
                 }
                 frameDrawCounter = 0;
+                frameTexCaptures = 0;
+            }
+        }
+
+        /** Fast check before formatting draw-call strings (avoids GC churn past the per-frame cap). */
+        public boolean wantsDrawCallDetails() {
+            return enabled && frameDrawCounter <= DEFAULT_MAX_DRAW_CALLS;
+        }
+
+        /**
+         * Fast pre-check before CPU texture decoding in Developer Mode: skips redundant decodes
+         * and allocations for textures already captured on this frame or unchanged by content hash.
+         */
+        public boolean needsTextureCapture(long key, long contentHash) {
+            if (!enabled) return false;
+            synchronized (this) {
+                TextureInfo existing = textures.get(key);
+                if (existing != null) {
+                    if (existing.lastFrame() == currentFrame) return false;
+                    if (contentHash != 0L) {
+                        Long prevHash = textureHashes.get(key);
+                        if (prevHash != null && prevHash == contentHash) return false;
+                    }
+                }
+                return frameTexCaptures < MAX_NEW_TEX_CAPTURES_PER_FRAME;
             }
         }
 
@@ -632,6 +857,21 @@ public final class DeveloperDiagnostics {
         public void captureTexture(long key, String formatName, int formatCode, int address,
                                    int width, int height, int paletteAddress, String paletteFormat,
                                    int[] argbPreview) {
+            captureTextureInternal(key, 0L, formatName, formatCode, address, width, height,
+                    paletteAddress, paletteFormat, argbPreview, true);
+        }
+
+        /** Captures a freshly allocated preview array without cloning it a second time. */
+        public void captureTextureOwned(long key, long contentHash, String formatName, int formatCode,
+                                        int address, int width, int height, int paletteAddress,
+                                        String paletteFormat, int[] ownedArgbPreview) {
+            captureTextureInternal(key, contentHash, formatName, formatCode, address, width, height,
+                    paletteAddress, paletteFormat, ownedArgbPreview, false);
+        }
+
+        private void captureTextureInternal(long key, long contentHash, String formatName, int formatCode,
+                                            int address, int width, int height, int paletteAddress,
+                                            String paletteFormat, int[] argbPreview, boolean cloneArray) {
             if (!enabled) return;
             synchronized (this) {
                 TextureInfo existing = textures.get(key);
@@ -639,11 +879,18 @@ public final class DeveloperDiagnostics {
                 if (textures.size() >= DEFAULT_MAX_TEXTURES && !textures.containsKey(key)) {
                     Long oldest = textures.keySet().iterator().next();
                     textures.remove(oldest);
+                    textureHashes.remove(oldest);
                 }
-                int[] copy = argbPreview == null ? new int[0] : argbPreview.clone();
+                int[] stored = argbPreview == null ? new int[0] : (cloneArray ? argbPreview.clone() : argbPreview);
                 textures.put(key, new TextureInfo(textures.size(), formatName, formatCode, address,
                         width, height, paletteAddress, paletteFormat == null ? "-" : paletteFormat,
-                        currentFrame, copy));
+                        currentFrame, stored));
+                if (contentHash != 0L) {
+                    textureHashes.put(key, contentHash);
+                } else {
+                    textureHashes.remove(key);
+                }
+                frameTexCaptures++;
             }
         }
 
@@ -698,9 +945,12 @@ public final class DeveloperDiagnostics {
             unsupported.clear();
             servicesCalled.clear();
             textures.clear();
+            textureHashes.clear();
             currentFrameDraws.clear();
             lastCompletedFrameDraws = List.of();
             frameDrawCounter = 0;
+            frameTexCaptures = 0;
+            devOverheadNanos = 0L;
             lastCall = "(nenhum)";
         }
     }
@@ -709,13 +959,35 @@ public final class DeveloperDiagnostics {
     public static String formatCopyableReport(ReportSnapshot snap, String romName,
                                               String graphicsApi, String gpuDevice,
                                               String gpuDriverOrInfo, HostInputTrace hostInput) {
-        StringBuilder sb = new StringBuilder(6144);
+        return formatCopyableReport(snap, romName, graphicsApi, gpuDevice,
+                gpuDriverOrInfo, hostInput, null);
+    }
+
+    public static String formatCopyableReport(ReportSnapshot snap, String romName,
+                                              String graphicsApi, String gpuDevice,
+                                              String gpuDriverOrInfo, HostInputTrace hostInput,
+                                              RuntimeTelemetry.Snapshot telemetry) {
+        return formatCopyableReport(snap, romName, graphicsApi, gpuDevice,
+                gpuDriverOrInfo, hostInput, telemetry, null);
+    }
+
+    public static String formatCopyableReport(ReportSnapshot snap, String romName,
+                                              String graphicsApi, String gpuDevice,
+                                              String gpuDriverOrInfo, HostInputTrace hostInput,
+                                              RuntimeTelemetry.Snapshot telemetry,
+                                              ReportV2Extras v2) {
+        StringBuilder sb = new StringBuilder(8192);
         BootStatus b = snap.bootStatus();
         HostInputTrace hi = hostInput != null ? hostInput : HostInputTrace.NONE;
 
         sb.append("========================================================================\n");
-        sb.append("TouEmu — Relatório de Diagnóstico (Modo Desenvolvedor)\n");
+        sb.append("TouEmu — Relatório de Diagnóstico v2\n");
         sb.append("Gerado em: ").append(REPORT_TIMESTAMP.format(LocalDateTime.now())).append('\n');
+        if (v2 != null && v2.devModeEnabled()) {
+            sb.append("Modo Desenvolvedor: LIGADO (ATENÇÃO: para medir FPS e % reais sem sobrecarga, meça com o Modo Desenvolvedor DESLIGADO — o relatório automático de 60 s funciona mesmo desligado).\n");
+        } else if (v2 != null) {
+            sb.append("Modo Desenvolvedor: DESLIGADO (medição limpa de desempenho real).\n");
+        }
         sb.append("========================================================================\n\n");
 
         sb.append("[1. AMBIENTE E EXECUÇÃO]\n");
@@ -726,6 +998,19 @@ public final class DeveloperDiagnostics {
         sb.append("Driver / Detalhes gráficos: ").append(nonBlank(gpuDriverOrInfo, "-")).append('\n');
         sb.append(String.format(Locale.ROOT, "Tempo de execução: %.2f s (%d quadros @ %.2f Hz alvo)%n",
                 snap.uptimeMillis() / 1000.0, snap.frameCount(), snap.targetFps()));
+        if (v2 != null) {
+            int clk = ConsoleClock.clampClockPercent(v2.emulatedCpuClockPercent());
+            double cpiVal = v2.configuredCpi() > 0.0 ? v2.configuredCpi() : ConsoleClock.DEFAULT_CPI;
+            if (clk < ConsoleClock.DEFAULT_CLOCK_PERCENT) {
+                sb.append(String.format(Locale.ROOT,
+                        "Relógio da CPU emulada: %d%% (MODO DESEMPENHO OPCIONAL — altera o tempo interno do jogo) | CPI: %.2f%n",
+                        clk, cpiVal));
+            } else {
+                sb.append(String.format(Locale.ROOT,
+                        "Relógio da CPU emulada: 100%% (fiel ao hardware — padrão/desligado) | CPI: %.2f%n",
+                        cpiVal));
+            }
+        }
         sb.append("Etapa do boot: ").append(b.bootStage()).append('\n');
         sb.append("Estado da CPU: ").append(b.cpuState())
                 .append(" | PC=").append(b.pcHex())
@@ -909,7 +1194,122 @@ public final class DeveloperDiagnostics {
                         e.unsupported() ? " [NAO SUPORTADO]" : ""));
             }
         }
+        if (telemetry != null && telemetry.latest() != null) {
+            sb.append('\n');
+            sb.append(RuntimeTelemetry.formatTelemetrySection(telemetry));
+        }
+        if (v2 != null) {
+            appendV2Sections(sb, v2);
+        }
         return sb.toString();
+    }
+
+    private static void appendV2Sections(StringBuilder sb, ReportV2Extras v2) {
+        FrameTimeBreakdown fb = v2.frameBreakdown();
+        if (fb != null && fb.sampledFrames() > 0) {
+            sb.append("\n[13. DIVISÃO DO TEMPO POR QUADRO (ms e % — média em ")
+                    .append(fb.sampledFrames()).append(" quadros)]\n");
+            double denom = Math.max(0.001, fb.totalFrameMs() > 0.0
+                    ? fb.totalFrameMs()
+                    : (fb.cpuJitMs() + fb.cpuInterpMs() + fb.gpuCmdMs() + fb.y2rMs()
+                    + fb.displayTransferMs() + fb.presentMs() + fb.audioMs() + fb.devModeOverheadMs()));
+            appendTimingLine(sb, "CPU em JIT (Tier 2)", fb.cpuJitMs(), denom);
+            appendTimingLine(sb, "CPU em interpretador", fb.cpuInterpMs(), denom);
+            appendTimingLine(sb, "Comandos da GPU (CPU)", fb.gpuCmdMs(), denom);
+            appendTimingLine(sb, "GPU (tempo real HW)", fb.gpuRealMs(), denom);
+            appendTimingLine(sb, "Y2R (YUV->RGB 3DS)", fb.y2rMs(), denom);
+            appendTimingLine(sb, "DisplayTransfer / EFB", fb.displayTransferMs(), denom);
+            appendTimingLine(sb, "Apresentação", fb.presentMs(), denom);
+            appendTimingLine(sb, "Áudio (DSP/AI/saída)", fb.audioMs(), denom);
+            appendTimingLine(sb, "Custo Modo Desenvolvedor", fb.devModeOverheadMs(), denom);
+            sb.append(String.format(Locale.ROOT, "  %-26s %8.3f ms  (100.0%%)%n", "Total por quadro", denom));
+        }
+
+        JitReportMetrics jm = v2.jitMetrics();
+        if (jm != null && (jm.cacheTotal() > 0 || jm.compiledBlocks() > 0 || jm.totalCompiled() > 0)) {
+            sb.append("\n[14. ESTATÍSTICAS DO JIT & HLE]\n");
+            sb.append(String.format(Locale.ROOT,
+                    "  Acertos cache:    %.1f%% (%d / %d) | Colisões: %d%n",
+                    jm.hitRatePercent(), jm.cacheHits(), jm.cacheTotal(), jm.cacheCollisions()));
+            sb.append(String.format(Locale.ROOT,
+                    "  Blocos JIT:       ativos=%d | compilados=%d | descartados(LRU)=%d | em fila=%d (enfileirados=%d, perdidos=%d)%n",
+                    jm.compiledBlocks(), jm.totalCompiled(), jm.evictedBlocks(),
+                    jm.pendingCompiles(), jm.queuedTotal(), jm.droppedCompiles()));
+            sb.append(String.format(Locale.ROOT,
+                    "  Execução em JIT:  %.1f%% (jitExec=%d, interpExec=%d) | Superblocos=%d%n",
+                    jm.jitSharePercent(), jm.jitExecutions(), jm.interpExecutions(), jm.superblocksCompiled()));
+            double avgCompileUs = jm.totalCompiled() > 0 ? (jm.totalCompileMs() * 1000.0 / jm.totalCompiled()) : 0.0;
+            sb.append(String.format(Locale.ROOT,
+                    "  Geração classes:  %.2f ms total (%.1f µs/classe) | Orçamento código: %.2f / %.0f MiB%n",
+                    jm.totalCompileMs(), avgCompileUs, jm.budgetUsedMiB(), jm.budgetMaxMiB()));
+            sb.append(String.format(Locale.ROOT,
+                    "  Idle skip / HLE:  idleSkips=%d (%d ciclos) | HLE mem=%s (%d ops, %.2f MiB; cache=%d ops)%n",
+                    jm.idleSkips(), jm.idleCyclesSaved(),
+                    HleMemOpsConfig.isEnabled() ? "LIGADO" : "DESLIGADO",
+                    jm.hleMemOps(), jm.hleMemBytes() / (1024.0 * 1024.0), jm.hleCacheOps()));
+        }
+
+        List<ThreadPerfProfile> tps = v2.threadProfiles();
+        if (tps != null && !tps.isEmpty()) {
+            sb.append("\n[15. PERFIL POR THREAD (INSTR/QUADRO, BLOQUEIO E TOP 20 REGIÕES DE PC)]\n");
+            for (ThreadPerfProfile tp : tps) {
+                sb.append(String.format(Locale.ROOT,
+                        "  [T%d] %-24s estado=%-11s instr/q=%10.1f | total=%d | bloqueada=%5.1f%% (%.1f ms) | motivo=%s%n",
+                        tp.threadId(), tp.name(), tp.state(), tp.instructionsPerFrame(),
+                        tp.totalInstructions(), tp.blockedPercent(), tp.blockedMsTotal(),
+                        nonBlank(tp.blockedReason(), "-")));
+                List<PcRegionStat> regs = tp.topPcRegions();
+                if (regs != null && !regs.isEmpty()) {
+                    long sumSamples = 0L;
+                    for (PcRegionStat r : regs) sumSamples += r.samples();
+                    int limit = Math.min(20, regs.size());
+                    sb.append("    Top ").append(limit).append(" regiões de PC (blocos de 256 B):\n");
+                    for (int i = 0; i < limit; i++) {
+                        PcRegionStat r = regs.get(i);
+                        double pct = sumSamples > 0 ? (100.0 * r.samples() / sumSamples) : 0.0;
+                        sb.append(String.format(Locale.ROOT,
+                                "      #%02d 0x%08X..0x%08X  %10d amostras (%5.1f%%)%n",
+                                i + 1, r.regionStartPc(), r.regionEndPc(), r.samples(), pct));
+                    }
+                }
+            }
+        }
+
+        VideoCounters vc = v2.videoCounters();
+        List<FramebufferSnapshot> fbs = v2.framebuffers();
+        List<String> pngs = v2.savedPngPaths();
+        if ((vc != null && (vc.framesPresented() > 0 || vc.framesConverted() > 0 || vc.framesUploaded() > 0 || vc.effectiveMips() > 0))
+                || (fbs != null && !fbs.isEmpty())) {
+            sb.append("\n[16. CONTADORES DE VÍDEO & LUMINÂNCIA DOS FRAMEBUFFERS]\n");
+            if (vc != null) {
+                sb.append(String.format(Locale.ROOT,
+                        "  Desempenho: FPS apresentação=%.1f | Velocidade emulação=%.1f%% | MIPS efetivos=%.2f%n",
+                        vc.presentationFps(), vc.emulationSpeedPercent(), vc.effectiveMips()));
+                sb.append(String.format(Locale.ROOT,
+                        "  Vídeo:      quadros convertidos=%d | quadros enviados=%d | quadros apresentados=%d%n",
+                        vc.framesConverted(), vc.framesUploaded(), vc.framesPresented()));
+            }
+            if (fbs != null && !fbs.isEmpty()) {
+                for (FramebufferSnapshot fbSnap : fbs) {
+                    double pctWhite = (fbSnap.meanLuminance() * 100.0) / 255.0;
+                    sb.append(String.format(Locale.ROOT,
+                            "  Framebuffer %-28s %dx%d | luminância média=%.2f / 255 (%.1f%%) | arquivo=%s%n",
+                            fbSnap.label(), fbSnap.width(), fbSnap.height(),
+                            fbSnap.meanLuminance(), pctWhite, fbSnap.fileName()));
+                }
+            }
+            if (pngs != null && !pngs.isEmpty()) {
+                sb.append("  PNGs salvos:\n");
+                for (String p : pngs) {
+                    sb.append("    ").append(p).append('\n');
+                }
+            }
+        }
+    }
+
+    private static void appendTimingLine(StringBuilder sb, String label, double ms, double denomMs) {
+        double pct = denomMs > 0.0 ? (ms * 100.0 / denomMs) : 0.0;
+        sb.append(String.format(Locale.ROOT, "  %-26s %8.3f ms  (%5.1f%%)%n", label, ms, pct));
     }
 
     /** Copies an int ring buffer (ordered oldest to newest) into an exact-sized array. */

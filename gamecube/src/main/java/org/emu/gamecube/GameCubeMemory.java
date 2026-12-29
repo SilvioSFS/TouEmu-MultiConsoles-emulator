@@ -90,6 +90,7 @@ public final class GameCubeMemory {
     private int aiControl;
     private int aiVolume = 0xFFFF;
     private int aiSampleCounter;
+    private int aiInterruptTiming;
     private int gxFifoWrites;
     private byte[] iplRom;
     private boolean hasDecHandler;
@@ -190,6 +191,7 @@ public final class GameCubeMemory {
         aiControl = 0;
         aiVolume = 0xFFFF;
         aiSampleCounter = 0;
+        aiInterruptTiming = 0;
         gxFifoWrites = 0;
         hasDecHandler = false;
         Arrays.fill(piIrqGenerated, 0L);
@@ -525,6 +527,15 @@ public final class GameCubeMemory {
 
     byte[] rawMem1() { return mem1; }
 
+    int toMem1Phys(int addr) { return toMem1Offset(addr); }
+
+    void notifyBulkMem1Write(int physOff, int byteLen) {
+        if (physOff <= 0x0903 && physOff + byteLen > 0x0900) {
+            refreshDecHandlerFlag();
+        }
+        codePages.onWriteRange(physOff, byteLen);
+    }
+
     public void zeroRange(int address, int length) {
         int phys = toMem1Offset(address);
         if (phys >= 0 && phys < MEM1_SIZE) {
@@ -534,12 +545,81 @@ public final class GameCubeMemory {
             codePages.onWriteRange(phys, count);
             return;
         }
+        if ((address & 0xFFFF_C000) == 0xE000_0000) {
+            int off = address & 0x3FFF;
+            int count = Math.min(length, lockedCache.length - off);
+            if (count > 0) {
+                Arrays.fill(lockedCache, off, off + count, (byte) 0);
+            }
+            return;
+        }
         for (int i = 0; i < length; i++) write8(address + i, 0);
     }
 
-    // ---- Big-endian CPU bus accessors ----
+    // ---- Big-endian CPU bus accessors (with inlineable fastmem MEM1 paths for GekkoJit) ----
+
+    public int fastRead8(int addr) {
+        int off = addr ^ 0x8000_0000;
+        if (Integer.compareUnsigned(off, MEM1_SIZE) < 0) {
+            return mem1[off] & 0xFF;
+        }
+        return read8Slow(addr);
+    }
+
+    public int fastRead16(int addr) {
+        int off = addr ^ 0x8000_0000;
+        if (Integer.compareUnsigned(off, MEM1_SIZE - 1) < 0) {
+            return (short) BE_SHORT.get(mem1, off) & 0xFFFF;
+        }
+        return read16Slow(addr);
+    }
+
+    public int fastRead32(int addr) {
+        int off = addr ^ 0x8000_0000;
+        if (Integer.compareUnsigned(off, MEM1_SIZE - 3) < 0) {
+            return (int) BE_INT.get(mem1, off);
+        }
+        return read32Slow(addr);
+    }
+
+    public void fastWrite8(int addr, int value) {
+        int off = addr ^ 0x8000_0000;
+        if (Integer.compareUnsigned(off, MEM1_SIZE) < 0) {
+            mem1[off] = (byte) value;
+            if ((off & ~3) == 0x0900) refreshDecHandlerFlag();
+            codePages.onWriteFast(off);
+            return;
+        }
+        write8Slow(addr, value);
+    }
+
+    public void fastWrite16(int addr, int value) {
+        int off = addr ^ 0x8000_0000;
+        if (Integer.compareUnsigned(off, MEM1_SIZE - 1) < 0) {
+            BE_SHORT.set(mem1, off, (short) value);
+            if (Integer.compareUnsigned(off - 0x08FF, 5) < 0) refreshDecHandlerFlag();
+            codePages.onWriteFast(off);
+            return;
+        }
+        write16Slow(addr, value);
+    }
+
+    public void fastWrite32(int addr, int value) {
+        int off = addr ^ 0x8000_0000;
+        if (Integer.compareUnsigned(off, MEM1_SIZE - 3) < 0) {
+            BE_INT.set(mem1, off, value);
+            if (Integer.compareUnsigned(off - 0x08FD, 7) < 0) refreshDecHandlerFlag();
+            codePages.onWriteFast(off);
+            return;
+        }
+        write32Slow(addr, value);
+    }
 
     public int read8(int addr) {
+        return fastRead8(addr);
+    }
+
+    private int read8Slow(int addr) {
         int phys = toMem1Offset(addr);
         if (phys >= 0) return phys < MEM1_SIZE ? (mem1[phys] & 0xFF) : 0;
         if ((addr & 0xFFFF_C000) == 0xE000_0000) return lockedCache[addr & 0x3FFF] & 0xFF;
@@ -551,6 +631,10 @@ public final class GameCubeMemory {
     }
 
     public int read16(int addr) {
+        return fastRead16(addr);
+    }
+
+    private int read16Slow(int addr) {
         int phys = toMem1Offset(addr);
         if (phys >= 0) {
             if (phys + 1 < MEM1_SIZE) return (short) BE_SHORT.get(mem1, phys) & 0xFFFF;
@@ -564,6 +648,10 @@ public final class GameCubeMemory {
     }
 
     public int read32(int addr) {
+        return fastRead32(addr);
+    }
+
+    private int read32Slow(int addr) {
         int phys = toMem1Offset(addr);
         if (phys >= 0) {
             if (phys + 3 < MEM1_SIZE) return (int) BE_INT.get(mem1, phys);
@@ -583,12 +671,16 @@ public final class GameCubeMemory {
     }
 
     public void write8(int addr, int value) {
+        fastWrite8(addr, value);
+    }
+
+    private void write8Slow(int addr, int value) {
         int phys = toMem1Offset(addr);
         if (phys >= 0) {
             if (phys < MEM1_SIZE) {
                 mem1[phys] = (byte) value;
                 if ((phys & ~3) == 0x0900) refreshDecHandlerFlag();
-                codePages.onWrite(phys);
+                codePages.onWriteFast(phys);
             }
             return;
         }
@@ -607,12 +699,16 @@ public final class GameCubeMemory {
     }
 
     public void write16(int addr, int value) {
+        fastWrite16(addr, value);
+    }
+
+    private void write16Slow(int addr, int value) {
         int phys = toMem1Offset(addr);
         if (phys >= 0) {
             if (phys + 1 < MEM1_SIZE) {
                 BE_SHORT.set(mem1, phys, (short) value);
                 if (phys <= 0x0903 && phys + 1 >= 0x0900) refreshDecHandlerFlag();
-                codePages.onWrite(phys);
+                codePages.onWriteFast(phys);
             }
             return;
         }
@@ -629,12 +725,16 @@ public final class GameCubeMemory {
     }
 
     public void write32(int addr, int value) {
+        fastWrite32(addr, value);
+    }
+
+    private void write32Slow(int addr, int value) {
         int phys = toMem1Offset(addr);
         if (phys >= 0) {
             if (phys + 3 < MEM1_SIZE) {
                 BE_INT.set(mem1, phys, value);
                 if (phys <= 0x0903 && phys + 3 >= 0x0900) refreshDecHandlerFlag();
-                codePages.onWrite(phys);
+                codePages.onWriteFast(phys);
             }
             return;
         }
@@ -747,6 +847,7 @@ public final class GameCubeMemory {
                     case 0x00 -> audio != null ? audio.aiControl() : aiControl;
                     case 0x04 -> audio != null ? audio.aiVolume() : aiVolume;
                     case 0x08 -> audio != null ? audio.aiSampleCounter() : aiSampleCounter;
+                    case 0x0C -> audio != null ? audio.aiInterruptTiming() : aiInterruptTiming;
                     default -> 0;
                 };
             }
@@ -785,6 +886,7 @@ public final class GameCubeMemory {
                         case 0x00 -> { aiControl = value; if (audio != null) audio.writeAiControl(value); }
                         case 0x04 -> { aiVolume = value; if (audio != null) audio.writeAiVolume(value); }
                         case 0x08 -> { aiSampleCounter = 0; if (audio != null) audio.resetSampleCounter(); }
+                        case 0x0C -> { aiInterruptTiming = value; if (audio != null) audio.writeAiInterruptTiming(value); }
                         default -> { }
                     }
                 }

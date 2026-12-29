@@ -103,6 +103,8 @@ public final class Pica200Gpu {
     private int displayTransferCount;
     private boolean timingEnabled;
     private long renderNanos;
+    private long v2RenderNanos;
+    private long displayTransferNanos;
     // Reusable scratch buffer for GSP RequestDma / SetTextureCopy (zero per-frame GC allocations)
     private byte[] dmaScratch = new byte[0];
     private Pica200GlBackend glBackend;
@@ -155,6 +157,8 @@ public final class Pica200Gpu {
         cmdListsProcessed = 0;
         memFillCount = 0;
         displayTransferCount = 0;
+        v2RenderNanos = 0L;
+        displayTransferNanos = 0L;
         if (glBackend != null) {
             glBackend.reset();
         }
@@ -181,11 +185,51 @@ public final class Pica200Gpu {
     public void setTimingEnabled(boolean enabled) {
         this.timingEnabled = enabled;
         this.renderNanos = 0;
+        this.v2RenderNanos = 0;
+        this.displayTransferNanos = 0;
     }
     public long takeRenderNanos() {
         long nanos = renderNanos;
         renderNanos = 0;
         return nanos;
+    }
+    public long takeV2RenderNanos() {
+        long nanos = v2RenderNanos;
+        v2RenderNanos = 0;
+        return nanos;
+    }
+    public long takeDisplayTransferNanos() {
+        long nanos = displayTransferNanos;
+        displayTransferNanos = 0;
+        return nanos;
+    }
+
+    /** Captures the active PICA200 internal color buffer (GPU surface or RAM fallback) with mean luminance. */
+    public DeveloperDiagnostics.FramebufferSnapshot captureInternalColorBufferSnapshot() {
+        int colorAddr = colorBufferAddress();
+        int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
+        int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
+        if (colorAddr == 0 || fbW < 8 || fbH < 8) {
+            int[] empty = new int[240 * 400];
+            return new DeveloperDiagnostics.FramebufferSnapshot(
+                    "Framebuffer interno (PICA200)", "framebuffer_interno.png", 240, 400, empty, 0.0);
+        }
+        int[] argb = new int[fbW * fbH];
+        boolean readFromGpu = glBackend != null && glBackend.hasSurface(colorAddr)
+                && glBackend.readSurfaceArgb(colorAddr, argb, fbW, fbH);
+        if (!readFromGpu) {
+            int fmt = (regs[REG_COLOR_FORMAT] >>> 16) & 7;
+            int bpp = formatBpp(fmt);
+            for (int y = 0; y < fbH; y++) {
+                int row = y * fbW;
+                for (int x = 0; x < fbW; x++) {
+                    argb[row + x] = readPixel(colorAddr + (row + x) * bpp, fmt);
+                }
+            }
+        }
+        double luma = DeveloperDiagnostics.meanLuminance(argb, fbW, fbH);
+        return new DeveloperDiagnostics.FramebufferSnapshot(
+                "Framebuffer interno (PICA200)", "framebuffer_interno.png", fbW, fbH, argb, luma);
     }
 
     void saveState(StateCodec.Writer w) {
@@ -257,7 +301,11 @@ public final class Pica200Gpu {
         // Finalize queue header cleanly (count=0, status=0, processing/halt flags=0)
         mem.write32(queueBase, index);
         mem.write32(queueBase + 4, 0);
-        if (timingEnabled) renderNanos += System.nanoTime() - t0;
+        if (timingEnabled) {
+            long dt = System.nanoTime() - t0;
+            renderNanos += dt;
+            v2RenderNanos += dt;
+        }
         return irqMask;
     }
 
@@ -268,17 +316,14 @@ public final class Pica200Gpu {
                 int src = picaPhysToVirtual(mem.read32(cmdAddr + 4));
                 int dst = picaPhysToVirtual(mem.read32(cmdAddr + 8));
                 int size = Math.min(4 * 1024 * 1024, Math.max(0, mem.read32(cmdAddr + 12)));
-                if (size > 0) {
-                    byte[] tmp = ensureDmaScratch(size);
-                    mem.readBytes(src, tmp, 0, size);
-                    mem.writeBytes(dst, tmp, 0, size);
-                }
-                if (glBackend != null) {
-                    if (glBackend.hasSurface(src)) {
-                        int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
-                        int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
-                        glBackend.displayTransfer(src, dst, fbW, fbH, fbW, fbH, false);
-                    } else if (size > 0) {
+                boolean gpuSurfaceCopy = glBackend != null && glBackend.hasSurface(src);
+                if (gpuSurfaceCopy) {
+                    int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
+                    int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
+                    glBackend.displayTransfer(src, dst, fbW, fbH, fbW, fbH, false);
+                } else if (size > 0) {
+                    mem.copyBytesFast(src, dst, size);
+                    if (glBackend != null) {
                         glBackend.invalidateSurface(dst);
                     }
                 }
@@ -337,12 +382,16 @@ public final class Pica200Gpu {
                 int flags = mem.read32(cmdAddr + 20);
                 DeveloperDiagnostics.Collector d = diagnostics;
                 if (d != null && d.isEnabled()) {
+                    long dt0 = System.nanoTime();
                     d.recordCall("PICA-GSP", "DisplayTransfer",
                             String.format("in=0x%08X out=0x%08X inDim=%dx%d outDim=%dx%d flags=0x%08X",
                                     inAddr, outAddr, inDim & 0xFFFF, (inDim >>> 16) & 0xFFFF,
                                     outDim & 0xFFFF, (outDim >>> 16) & 0xFFFF, flags), false);
+                    d.addOverheadNanos(System.nanoTime() - dt0);
                 }
+                long xferT0 = System.nanoTime();
                 displayTransfer(inAddr, outAddr, inDim, outDim, flags);
+                displayTransferNanos += System.nanoTime() - xferT0;
                 displayTransferCount++;
                 if (irqSink != null) irqSink.accept(GSP_IRQ_PPF);
                 yield 1 << GSP_IRQ_PPF;
@@ -353,44 +402,44 @@ public final class Pica200Gpu {
                 int size = Math.min(4 * 1024 * 1024, Math.max(0, mem.read32(cmdAddr + 12)));
                 int inDim = mem.read32(cmdAddr + 16);
                 int outDim = mem.read32(cmdAddr + 20);
-                if (size > 0) {
-                    int inWidth = (inDim & 0xFFFF) * 16;
-                    int inGap = ((inDim >>> 16) & 0xFFFF) * 16;
-                    int outWidth = (outDim & 0xFFFF) * 16;
-                    int outGap = ((outDim >>> 16) & 0xFFFF) * 16;
-                    if ((inWidth > 0 && inGap > 0) || (outWidth > 0 && outGap > 0)) {
-                        int inW = inWidth > 0 ? inWidth : size;
-                        int outW = outWidth > 0 ? outWidth : size;
-                        int srcOff = 0, dstOff = 0, copied = 0;
-                        int inRem = inW, outRem = outW;
-                        while (copied < size) {
-                            int chunk = Math.min(size - copied, Math.min(inRem, outRem));
-                            byte[] tmp = ensureDmaScratch(chunk);
-                            mem.readBytes(inAddr + srcOff, tmp, 0, chunk);
-                            mem.writeBytes(outAddr + dstOff, tmp, 0, chunk);
-                            srcOff += chunk;
-                            dstOff += chunk;
-                            copied += chunk;
-                            inRem -= chunk;
-                            outRem -= chunk;
-                            if (inRem == 0) { srcOff += inGap; inRem = inW; }
-                            if (outRem == 0) { dstOff += outGap; outRem = outW; }
+                int inWidth = (inDim & 0xFFFF) * 16;
+                int inGap = ((inDim >>> 16) & 0xFFFF) * 16;
+                int outWidth = (outDim & 0xFFFF) * 16;
+                int outGap = ((outDim >>> 16) & 0xFFFF) * 16;
+                boolean hasGap = (inWidth > 0 && inGap > 0) || (outWidth > 0 && outGap > 0);
+                long tcT0 = System.nanoTime();
+                boolean gpuSurfaceCopy = !hasGap && glBackend != null && glBackend.hasSurface(inAddr);
+                if (gpuSurfaceCopy) {
+                    int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
+                    int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
+                    glBackend.displayTransfer(inAddr, outAddr, fbW, fbH, fbW, fbH, false);
+                } else {
+                    if (size > 0) {
+                        if (hasGap) {
+                            int inW = inWidth > 0 ? inWidth : size;
+                            int outW = outWidth > 0 ? outWidth : size;
+                            int srcOff = 0, dstOff = 0, copied = 0;
+                            int inRem = inW, outRem = outW;
+                            while (copied < size) {
+                                int chunk = Math.min(size - copied, Math.min(inRem, outRem));
+                                mem.copyBytesFast(inAddr + srcOff, outAddr + dstOff, chunk);
+                                srcOff += chunk;
+                                dstOff += chunk;
+                                copied += chunk;
+                                inRem -= chunk;
+                                outRem -= chunk;
+                                if (inRem == 0) { srcOff += inGap; inRem = inW; }
+                                if (outRem == 0) { dstOff += outGap; outRem = outW; }
+                            }
+                        } else {
+                            mem.copyBytesFast(inAddr, outAddr, size);
                         }
-                    } else {
-                        byte[] tmp = ensureDmaScratch(size);
-                        mem.readBytes(inAddr, tmp, 0, size);
-                        mem.writeBytes(outAddr, tmp, 0, size);
                     }
-                }
-                if (glBackend != null) {
-                    if (glBackend.hasSurface(inAddr)) {
-                        int fbW = Math.max(1, Math.min(512, regs[REG_FB_DIM] & 0x7FF));
-                        int fbH = Math.max(1, Math.min(512, ((regs[REG_FB_DIM] >>> 12) & 0x3FF) + 1));
-                        glBackend.displayTransfer(inAddr, outAddr, fbW, fbH, fbW, fbH, false);
-                    } else if (size > 0) {
+                    if (glBackend != null && size > 0) {
                         glBackend.invalidateSurface(outAddr);
                     }
                 }
+                displayTransferNanos += System.nanoTime() - tcT0;
                 if (irqSink != null) irqSink.accept(GSP_IRQ_PPF);
                 yield 1 << GSP_IRQ_PPF;
             }
@@ -662,18 +711,7 @@ public final class Pica200Gpu {
             glBackend.clearSurface(startAddr, fbW, fbH, clearArgb, true);
             return;
         }
-        if (widthBits == 0) {
-            for (int off = 0; off + 2 <= len; off += 2) mem.write16(startAddr + off, fillVal);
-        } else if (widthBits == 1) {
-            int b0 = fillVal & 0xFF, b1 = (fillVal >>> 8) & 0xFF, b2 = (fillVal >>> 16) & 0xFF;
-            for (int off = 0; off + 3 <= len; off += 3) {
-                mem.write8(startAddr + off, b0);
-                mem.write8(startAddr + off + 1, b1);
-                mem.write8(startAddr + off + 2, b2);
-            }
-        } else {
-            for (int off = 0; off + 4 <= len; off += 4) mem.write32(startAddr + off, fillVal);
-        }
+        mem.fillMemoryFast(startAddr, fillVal, len, widthBits);
     }
 
     private static int decodeClearFillValue(int fillVal, int widthBits) {
@@ -921,36 +959,44 @@ public final class Pica200Gpu {
         boolean allow = diag.shouldExecuteDrawCall();
         int callIdx = diag.nextDrawCallIndex();
         if (diag.isEnabled()) {
+            long diagT0 = System.nanoTime();
             boolean tex0On = (regs[REG_TEXUNIT_CFG] & 1) != 0 && regs[REG_TEX0_ADDR1] != 0;
             int texAddr = tex0On ? picaPhysToVirtual(regs[REG_TEX0_ADDR1] << 3) : 0;
             int texW = tex0On ? Math.max(1, (regs[REG_TEX0_DIM] >>> 16) & 0x7FF) : 0;
             int texH = tex0On ? Math.max(1, regs[REG_TEX0_DIM] & 0x7FF) : 0;
             int texFmt = tex0On ? (regs[REG_TEX0_TYPE] & 0xF) : -1;
-            String primName = switch (primMode & 3) {
-                case 1 -> "TRI_STRIP";
-                case 2 -> "TRI_FAN";
-                case 3 -> "GEO_PRIM";
-                default -> "TRIANGLES";
-            };
-            String fmtName = tex0On ? picaTexFormatName(texFmt) : "NONE";
             if (tex0On && texFmt > 13) {
-                diag.recordUnsupported("PICA-TEX", fmtName,
+                diag.recordUnsupported("PICA-TEX", picaTexFormatName(texFmt),
                         String.format("addr=0x%08X %dx%d", texAddr, texW, texH));
             }
-            diag.recordDrawCall(callIdx, primName + (indexed ? "(idx)" : ""), count,
-                    texAddr, fmtName, texW, texH,
-                    String.format("fb=0x%08X blend=%s alphaTest=%s",
-                            colorAddr,
-                            (regs[0x100] & 0x100) != 0 ? String.format("ON(0x%08X)", regs[0x101]) : "OFF",
-                            (regs[0x104] & 1) != 0 ? String.format("ON(0x%04X)", regs[0x104] & 0xFFFF) : "OFF"));
+            if (diag.wantsDrawCallDetails()) {
+                String primName = switch (primMode & 3) {
+                    case 1 -> "TRI_STRIP";
+                    case 2 -> "TRI_FAN";
+                    case 3 -> "GEO_PRIM";
+                    default -> "TRIANGLES";
+                };
+                String fmtName = tex0On ? picaTexFormatName(texFmt) : "NONE";
+                diag.recordDrawCall(callIdx, indexed ? (primName + "(idx)") : primName, count,
+                        texAddr, fmtName, texW, texH,
+                        String.format("fb=0x%08X blend=%s alphaTest=%s",
+                                colorAddr,
+                                (regs[0x100] & 0x100) != 0 ? String.format("ON(0x%08X)", regs[0x101]) : "OFF",
+                                (regs[0x104] & 1) != 0 ? String.format("ON(0x%04X)", regs[0x104] & 0xFFFF) : "OFF"));
+            }
             if (tex0On && texW <= 512 && texH <= 512) {
                 long key = (((long) texAddr) << 24) ^ (((long) texW) << 12) ^ texH ^ ((long) texFmt << 56);
-                int needed = texW * texH;
-                if (diagTexPreview.length < needed) diagTexPreview = new int[needed];
-                decodeTextureMortonToArgb(texAddr, texW, texH, texFmt, diagTexPreview);
-                int[] exact = Arrays.copyOf(diagTexPreview, needed);
-                diag.captureTexture(key, fmtName, texFmt, texAddr, texW, texH, 0, "Direto (PICA200)", exact);
+                long hashTag = textureContentHash(texAddr, texW, texH, texFmt) | 1L;
+                if (diag.needsTextureCapture(key, hashTag)) {
+                    String fmtName = picaTexFormatName(texFmt);
+                    int needed = texW * texH;
+                    if (diagTexPreview.length < needed) diagTexPreview = new int[needed];
+                    decodeTextureMortonToArgb(texAddr, texW, texH, texFmt, diagTexPreview);
+                    int[] exact = Arrays.copyOf(diagTexPreview, needed);
+                    diag.captureTextureOwned(key, hashTag, fmtName, texFmt, texAddr, texW, texH, 0, "Direto (PICA200)", exact);
+                }
             }
+            diag.addOverheadNanos(System.nanoTime() - diagT0);
         }
         return allow;
     }

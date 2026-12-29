@@ -13,11 +13,13 @@ import java.util.concurrent.locks.LockSupport;
  */
 public final class GlCommandQueue {
     public static final int DEFAULT_CAPACITY = 256;
+    public static final long DEFAULT_BACKPRESSURE_TIMEOUT_NANOS = 2_000_000_000L; // 2 s hard cap
 
     private final Runnable[] ring;
     private final int mask;
     private final AtomicLong producerIndex = new AtomicLong();
     private final AtomicLong consumerIndex = new AtomicLong();
+    private final AtomicLong droppedOnTimeout = new AtomicLong();
     private long cachedHead;
     private long cachedTail;
 
@@ -56,17 +58,27 @@ public final class GlCommandQueue {
 
     /**
      * Enqueues {@code task}, parking briefly via {@link LockSupport#parkNanos(long)} only if the
-     * bounded queue is temporarily full (no busy-spin CPU burn).
+     * bounded queue is temporarily full, with a hard timeout so a wedged GPU thread can never
+     * hang callers indefinitely.
      */
     public boolean offerWithBackpressure(Runnable task, Thread consumerThread) {
+        return offerWithBackpressure(task, consumerThread, DEFAULT_BACKPRESSURE_TIMEOUT_NANOS);
+    }
+
+    public boolean offerWithBackpressure(Runnable task, Thread consumerThread, long timeoutNanos) {
         if (offer(task)) {
             return true;
         }
+        long deadline = System.nanoTime() + Math.max(1_000_000L, timeoutNanos);
         int spins = 0;
         while (!offer(task)) {
             if (consumerThread != null) {
                 LockSupport.unpark(consumerThread);
                 if (!consumerThread.isAlive()) return false;
+            }
+            if (System.nanoTime() >= deadline) {
+                droppedOnTimeout.incrementAndGet();
+                return false;
             }
             if (++spins <= 4) {
                 Thread.onSpinWait();
@@ -75,6 +87,10 @@ public final class GlCommandQueue {
             }
         }
         return true;
+    }
+
+    public long droppedOnTimeoutCount() {
+        return droppedOnTimeout.get();
     }
 
     /** Non-blocking SPSC poll on the consumer (GL) thread; returns null if empty. */

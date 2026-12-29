@@ -130,12 +130,16 @@ public final class VkSwapchainWindow implements AutoCloseable {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer pImageIndex = stack.mallocInt(1);
             int acq = KHRSwapchain.vkAcquireNextImageKHR(
-                    ctx.device(), swapchain, Long.MAX_VALUE, imgAvail, VK10.VK_NULL_HANDLE, pImageIndex);
+                    ctx.device(), swapchain, 2_000_000_000L, imgAvail, VK10.VK_NULL_HANDLE, pImageIndex);
             if (acq == KHRSwapchain.VK_ERROR_OUT_OF_DATE_KHR) {
                 recreateSwapchain();
                 return false;
             }
+            if (VkContext.isFatalResult(acq)) {
+                ctx.checkInstance(acq, "vkAcquireNextImageKHR");
+            }
             if (acq != VK10.VK_SUCCESS && acq != KHRSwapchain.VK_SUBOPTIMAL_KHR) {
+                ctx.recordVulkanError(acq, "vkAcquireNextImageKHR");
                 return false;
             }
             int imageIndex = pImageIndex.get(0);
@@ -170,6 +174,9 @@ public final class VkSwapchainWindow implements AutoCloseable {
                     .pSwapchains(stack.longs(swapchain))
                     .pImageIndices(pImageIndex);
             int pres = KHRSwapchain.vkQueuePresentKHR(ctx.graphicsQueue(), pi);
+            if (VkContext.isFatalResult(pres)) {
+                ctx.checkInstance(pres, "vkQueuePresentKHR");
+            }
             if (pres == KHRSwapchain.VK_ERROR_OUT_OF_DATE_KHR || pres == KHRSwapchain.VK_SUBOPTIMAL_KHR || framebufferResized) {
                 recreateSwapchain();
             }

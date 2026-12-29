@@ -47,8 +47,10 @@ dsp_coef.bin
 *.state
 cenas-problematicas/
 diagnosticos/
+travamentos/
 *.touemu-scene
 *.jfr
+*.hprof
 /Vulkan/
 vulkansdk-*.tar.xz
 VulkanSDK-*.exe

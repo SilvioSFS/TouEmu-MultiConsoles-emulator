@@ -15,16 +15,35 @@ import java.util.function.Consumer;
 final class AudioOutput implements AutoCloseable {
     private static final int STEREO_FRAME_BYTES = 4;
     private final Consumer<String> onError;
+    private final Thread worker;
     private volatile Playback requested;
     private volatile boolean closed;
     private volatile double gain = 1.0;
+    private volatile String lastErrorSummary = "";
 
     AudioOutput(Consumer<String> onError) {
         this.onError = onError;
-        Thread worker = new Thread(this::run, "TouEmu áudio");
-        worker.setDaemon(true);
-        CoreThreadPolicy.applyAudioPriority(worker);
-        worker.start();
+        this.worker = new Thread(this::run, "TouEmu áudio");
+        this.worker.setDaemon(true);
+        CoreThreadPolicy.applyAudioPriority(this.worker);
+        this.worker.start();
+    }
+
+    /** Lock-free state summary safe to invoke from the watchdog thread without contending on monitors. */
+    String stateSummary() {
+        Playback pb = requested;
+        if (pb == null) {
+            return String.format(java.util.Locale.ROOT,
+                    "thread=%s(%s), estado=PARADO, gain=%.2f%s",
+                    worker.getName(), worker.getState(), gain,
+                    lastErrorSummary.isEmpty() ? "" : (", err=" + lastErrorSummary));
+        }
+        return String.format(java.util.Locale.ROOT,
+                "thread=%s(%s), ativo=%s, falhou=%s, %dHz/%dch, fila=%d quadros, underruns=%d, drc=%.4f, gain=%.2f%s",
+                worker.getName(), worker.getState(), pb.deviceActive, pb.deviceFailed,
+                pb.sampleRate, pb.channels, pb.ring.availableFrames(), pb.underrunCount(),
+                pb.currentRateRatio(), gain,
+                lastErrorSummary.isEmpty() ? "" : (", err=" + lastErrorSummary));
     }
 
     synchronized Playback start(int sampleRate, int channels) {
@@ -62,9 +81,10 @@ final class AudioOutput implements AutoCloseable {
             while ((playback = awaitPlayback(playback)) != null) {
                 try {
                     play(playback);
-                } catch (LineUnavailableException | RuntimeException e) {
+                } catch (LineUnavailableException | RuntimeException | Error e) {
                     Playback failed = playback;
                     failed.deviceFailed = true;
+                    lastErrorSummary = e.getClass().getSimpleName() + ": " + e.getMessage();
                     SwingUtilities.invokeLater(() -> {
                         if (requested == failed) {
                             onError.accept("Saída de áudio indisponível em " + failed.sampleRate + " Hz. "

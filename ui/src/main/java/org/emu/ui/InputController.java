@@ -13,6 +13,7 @@ import org.emu.n64.N64Controller;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.text.JTextComponent;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.Window;
@@ -21,12 +22,15 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static org.emu.ui.ControlAction.*;
@@ -68,6 +72,9 @@ final class InputController implements AutoCloseable {
     private volatile boolean polling;
     private volatile boolean windowFocused;
     private volatile boolean menuSelected;
+    private volatile boolean allowBackgroundInput;
+    private volatile Window companionWindow;
+    private final EnumMap<ControlAction, Long> injectedUntilNanos = new EnumMap<>(ControlAction.class);
     private final WindowAdapter focusListener = new WindowAdapter() {
         @Override
         public void windowGainedFocus(WindowEvent event) {
@@ -77,9 +84,12 @@ final class InputController implements AutoCloseable {
 
         @Override
         public void windowLostFocus(WindowEvent event) {
-            windowFocused = false;
-            synchronized (inputLock) {
-                keys.clear();
+            boolean companion = isTargetOrCompanionWindow(event.getOppositeWindow());
+            windowFocused = companion;
+            if (!companion) {
+                synchronized (inputLock) {
+                    keys.clear();
+                }
             }
             refreshTarget();
         }
@@ -120,8 +130,10 @@ final class InputController implements AutoCloseable {
         }
         savedDeviceKeys = savedKeys(settings);
         reloadProfiles();
-        window.addWindowFocusListener(focusListener);
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher);
+        if (window != null) {
+            window.addWindowFocusListener(focusListener);
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher);
+        }
         poller.setDaemon(true);
         polling = true;
         poller.start();
@@ -146,6 +158,73 @@ final class InputController implements AutoCloseable {
 
     String settingsError() {
         return settingsError;
+    }
+
+    /** Keeps keyboard (from companion Dev dialog) and gamepad input active without main-window focus. */
+    void setAllowBackgroundInput(boolean enabled) {
+        this.allowBackgroundInput = enabled;
+        refreshTarget();
+    }
+
+    boolean allowBackgroundInput() {
+        return allowBackgroundInput;
+    }
+
+    /** Registers a companion window (e.g. DeveloperDiagnosticsDialog) whose focus preserves gameplay input. */
+    void setCompanionWindow(Window companion) {
+        this.companionWindow = companion;
+    }
+
+    /**
+     * Injects a timed virtual button pulse directly into the active console (used by Developer Mode
+     * "Injetar entrada" buttons). Directional pulses activate both D-pad and analog stick so menus
+     * reading either input source respond reliably.
+     */
+    void injectPulse(ControlAction action, int durationMillis) {
+        if (action == null) return;
+        long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(40, durationMillis));
+        synchronized (inputLock) {
+            injectedUntilNanos.put(action, until);
+            switch (action) {
+                case UP -> injectedUntilNanos.put(STICK_UP, until);
+                case DOWN -> injectedUntilNanos.put(STICK_DOWN, until);
+                case LEFT -> injectedUntilNanos.put(STICK_LEFT, until);
+                case RIGHT -> injectedUntilNanos.put(STICK_RIGHT, until);
+                default -> { }
+            }
+        }
+        deliverBeforeFrame();
+    }
+
+    private boolean isCompanionFocused() {
+        Window comp = companionWindow;
+        return comp != null && comp.isFocused();
+    }
+
+    private boolean isTargetOrCompanionWindow(Window candidate) {
+        Window comp = companionWindow;
+        for (Window w = candidate; w != null; w = w.getOwner()) {
+            if (w == window || (comp != null && w == comp)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean collectInjectedLocked(EnumSet<ControlAction> actions, long now) {
+        if (injectedUntilNanos.isEmpty()) return false;
+        boolean any = false;
+        Iterator<Map.Entry<ControlAction, Long>> it = injectedUntilNanos.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<ControlAction, Long> e = it.next();
+            if (e.getValue() <= now) {
+                it.remove();
+            } else {
+                actions.add(e.getKey());
+                any = true;
+            }
+        }
+        return any;
     }
 
     /** Captures live host keyboard/gamepad -> logical actions -> logical buttons trace for Developer Mode. */
@@ -188,6 +267,15 @@ final class InputController implements AutoCloseable {
                     }
                 }
             }
+            long now = System.nanoTime();
+            EnumSet<ControlAction> injectedNow = EnumSet.noneOf(ControlAction.class);
+            for (var e : injectedUntilNanos.entrySet()) {
+                if (e.getValue() > now) injectedNow.add(e.getKey());
+            }
+            if (!injectedNow.isEmpty()) {
+                if (!raw.isEmpty()) raw.append(" | ");
+                raw.append("Injetado").append(injectedNow);
+            }
             rawStr = raw.isEmpty() ? "(nenhuma tecla ou gamepad pressionado)" : raw.toString();
 
             EnumSet<ControlAction> actions = EnumSet.noneOf(ControlAction.class);
@@ -195,11 +283,15 @@ final class InputController implements AutoCloseable {
             if (keyboard != null) {
                 collectInputsLocked(actions, secondActions);
             }
+            actions.addAll(injectedNow);
             actionsStr = actions.isEmpty() ? "(nenhuma)" : actions.toString();
             buttonsStr = sent.isEmpty() ? "(nenhum)" : sent.toString();
+            if (allowBackgroundInput) {
+                consoleName = consoleName + " [2º plano ativo]";
+            }
         }
         return new DeveloperDiagnostics.HostInputTrace(
-                rawStr, actionsStr, buttonsStr, focused, menu, isPaused, consoleName);
+                rawStr, actionsStr, buttonsStr, focused || isCompanionFocused(), menu, isPaused, consoleName);
     }
 
     void saveSettings(ControlSettings updated) throws IOException {
@@ -305,6 +397,7 @@ final class InputController implements AutoCloseable {
             secondTarget = secondInput;
             this.consoleType = consoleType;
             keys.clear();
+            injectedUntilNanos.clear();
             gameRumble = false;
             reloadProfiles();
         }
@@ -372,7 +465,10 @@ final class InputController implements AutoCloseable {
             if (n64Ports != null) return false;
         }
         int code = event.getKeyCode();
-        boolean focused = window.isFocused();
+        boolean mainFocused = window != null && window.isFocused();
+        boolean compFocused = allowBackgroundInput && isCompanionFocused()
+                && !(event.getComponent() instanceof JTextComponent);
+        boolean focused = mainFocused || compFocused;
         windowFocused = focused;
         boolean menuOpen = menuOpen();
         menuSelected = menuOpen;
@@ -441,12 +537,16 @@ final class InputController implements AutoCloseable {
                 }
                 EnumSet<ControlAction> actions = EnumSet.noneOf(ControlAction.class);
                 EnumSet<ControlAction> secondActions = EnumSet.noneOf(ControlAction.class);
-                collectInputsLocked(actions, secondActions);
-                boolean gameplay = windowFocused && !menuSelected && !paused;
+                boolean gameplay = (windowFocused || allowBackgroundInput) && !menuSelected && !paused;
+                if (gameplay) {
+                    collectInputsLocked(actions, secondActions);
+                }
                 long now = System.nanoTime();
-                applyButtons(target, sent, turbo.buttons(gameplay ? actions : Set.of(), now));
+                boolean hasInjected = !paused && collectInjectedLocked(actions, now);
+                boolean activeDelivery = gameplay || hasInjected;
+                applyButtons(target, sent, turbo.buttons(activeDelivery ? actions : Set.of(), now));
                 applyButtons(secondTarget, secondSent, secondTurbo.buttons(gameplay ? secondActions : Set.of(), now));
-                deliverNextGenAnalogsLocked(gameplay, actions);
+                deliverNextGenAnalogsLocked(activeDelivery, actions);
                 return;
             }
         }
@@ -564,7 +664,8 @@ final class InputController implements AutoCloseable {
     }
 
     private void refreshTarget() {
-        boolean focused = window.isFocused();
+        boolean mainFocused = window != null && window.isFocused();
+        boolean focused = mainFocused || (allowBackgroundInput && isCompanionFocused());
         boolean menuOpen = menuOpen();
         windowFocused = focused;
         menuSelected = menuOpen;
@@ -573,11 +674,16 @@ final class InputController implements AutoCloseable {
         boolean gameplay;
         synchronized (inputLock) {
             if (n64Ports != null) return;
-            collectInputsLocked(actions, secondActions);
-            gameplay = focused && !menuOpen && !paused && target != null;
+            gameplay = (focused || allowBackgroundInput) && !menuOpen && !paused && target != null;
+            if (gameplay || mainFocused) {
+                collectInputsLocked(actions, secondActions);
+            }
             long now = System.nanoTime();
-            applyButtons(target, sent, turbo.buttons(gameplay ? actions : Set.of(), now));
+            boolean hasInjected = !paused && target != null && collectInjectedLocked(actions, now);
+            boolean activeDelivery = gameplay || hasInjected;
+            applyButtons(target, sent, turbo.buttons(activeDelivery ? actions : Set.of(), now));
             applyButtons(secondTarget, secondSent, secondTurbo.buttons(gameplay ? secondActions : Set.of(), now));
+            deliverNextGenAnalogsLocked(activeDelivery, actions);
         }
 
         EnumSet<ControlAction> pressed = actions.clone();
@@ -588,11 +694,11 @@ final class InputController implements AutoCloseable {
         speedShortcuts.update(gameplay && actions.contains(FAST), gameplay && pressed.contains(FAST),
                 gameplay && actions.contains(REWIND));
 
-        if (focused) {
+        if (mainFocused) {
             for (ControlAction command : pressed) {
                 if (command != FAST && command != REWIND && (!menuOpen || command == MENU)) {
                     SwingUtilities.invokeLater(() -> {
-                        if (window.isFocused() && (!menuOpen() || command == MENU)) {
+                        if (window != null && window.isFocused() && (!menuOpen() || command == MENU)) {
                             commands.accept(command);
                         }
                     });
@@ -641,8 +747,10 @@ final class InputController implements AutoCloseable {
         polling = false;
         poller.interrupt();
         timer.stop();
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dispatcher);
-        window.removeWindowFocusListener(focusListener);
+        if (window != null) {
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dispatcher);
+            window.removeWindowFocusListener(focusListener);
+        }
         attach(null, null, null);
         backend.close();
     }

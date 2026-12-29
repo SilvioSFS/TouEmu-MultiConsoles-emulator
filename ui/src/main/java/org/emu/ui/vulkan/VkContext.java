@@ -10,7 +10,10 @@ import org.lwjgl.glfw.GLFWVulkan;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaAllocatorCreateInfo;
+import org.lwjgl.util.vma.VmaBudget;
+import org.lwjgl.util.vma.VmaStatistics;
 import org.lwjgl.util.vma.VmaVulkanFunctions;
+import org.lwjgl.vulkan.KHRSurface;
 import org.lwjgl.vulkan.KHRSwapchain;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
@@ -40,13 +43,17 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
+import javax.swing.SwingUtilities;
 
 /**
  * Clean-room native Vulkan 1.1+ context built on LWJGL Vulkan + VMA (MIT):
@@ -64,10 +71,37 @@ import java.util.function.BooleanSupplier;
  * </ul>
  */
 public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSource {
+    /** Exception thrown on fatal Vulkan runtime errors (device lost, GPU/host OOM, or fence timeout). */
+    public static final class VulkanFatalException extends RuntimeException {
+        private final int vkResult;
+        private final String operation;
+
+        public VulkanFatalException(int vkResult, String operation) {
+            super("Vulkan " + operation + " falhou: " + vkResultName(vkResult) + " (VkResult=" + vkResult + ")");
+            this.vkResult = vkResult;
+            this.operation = operation;
+        }
+
+        public int vkResult() { return vkResult; }
+        public String operation() { return operation; }
+        public boolean isDeviceLost() { return vkResult == VK10.VK_ERROR_DEVICE_LOST || vkResult == VK10.VK_TIMEOUT; }
+        public boolean isOutOfMemory() {
+            return vkResult == VK10.VK_ERROR_OUT_OF_HOST_MEMORY || vkResult == VK10.VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        }
+    }
+
     public static final boolean DEBUG_VALIDATION =
             Boolean.getBoolean("touemu.vk.validation") || Boolean.getBoolean("touemu.gl.debug");
+    private static final long FENCE_TIMEOUT_NANOS =
+            Long.getLong("touemu.vk.waitTimeoutMs", 2_000L) * 1_000_000L;
+    private static final long SYNC_TIMEOUT_MS =
+            Math.max(500L, Long.getLong("touemu.vk.syncTimeoutMs", 2_500L));
+    private static final long EDT_SYNC_TIMEOUT_MS = 500L;
+    private static final long VMA_REFRESH_INTERVAL_NS = 5_000_000_000L;
+    private static final DateTimeFormatter ERR_TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
     private static final AtomicInteger THREAD_SEQ = new AtomicInteger(1);
     private static volatile String lastFailureReason = "";
+    private static volatile GraphicsBackend.GpuError globalLastVulkanError;
 
     private final Thread vkThread;
     private final boolean surfaceRequested;
@@ -109,6 +143,8 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
     private volatile Throwable pendingError;
     private volatile boolean taskDone;
     private final GlCommandQueue asyncQueue = new GlCommandQueue(GlCommandQueue.DEFAULT_CAPACITY);
+    private volatile boolean vkParked;
+    private volatile boolean vkBusy;
     private volatile boolean ready;
     private volatile boolean shutdown;
     private volatile Throwable initError;
@@ -119,6 +155,15 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
     private volatile long frameShaderCompileNanos;
     private volatile long frameReadbackNanos;
     private volatile long totalReadbackNanos;
+
+    // Watchdog & fault-resilience telemetry (lock-free readable from watchdog thread)
+    private volatile int memoryHeapCount = 1;
+    private volatile GraphicsBackend.VmaMemoryStats cachedVmaStats = GraphicsBackend.VmaMemoryStats.UNAVAILABLE;
+    private long lastVmaRefreshNs;
+    private volatile GraphicsBackend.GpuError lastVulkanError;
+    private volatile Throwable fatalGpuError;
+    private volatile boolean deviceLost;
+    private volatile String activeOperation = "IDLE";
 
     private VkContext(boolean surfaceRequested, int framesInFlight) {
         this.surfaceRequested = surfaceRequested;
@@ -164,10 +209,17 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
     }
 
     private void waitUntilReady() {
+        long deadline = System.nanoTime() + 5_000_000_000L;
         synchronized (syncLock) {
             while (!ready && vkThread.isAlive()) {
+                long remMs = (deadline - System.nanoTime()) / 1_000_000L;
+                if (remMs <= 0L) {
+                    initError = new VulkanFatalException(VK10.VK_TIMEOUT, "initVulkan(timeout)");
+                    recordVulkanError(VK10.VK_TIMEOUT, "initVulkan(timeout)");
+                    break;
+                }
                 try {
-                    syncLock.wait(25);
+                    syncLock.wait(Math.min(25L, remMs));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
@@ -178,9 +230,15 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
 
     private void vkThreadMain() {
         try {
+            activeOperation = "INIT_VULKAN";
             initVulkanOnThread();
+            refreshVmaStatsOnThread();
+            activeOperation = "IDLE";
         } catch (Throwable t) {
             initError = t;
+            if (t instanceof VulkanFatalException vfe) {
+                recordVulkanError(vfe.vkResult(), vfe.operation());
+            }
             cleanupOnThread();
         } finally {
             synchronized (syncLock) {
@@ -197,22 +255,34 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             Runnable async = asyncQueue.poll();
             if (async != null) {
                 idleSpins = 0;
+                vkBusy = true;
+                activeOperation = "ASYNC_TASK";
                 try {
-                    async.run();
+                    if (!deviceLost) {
+                        async.run();
+                    }
                 } catch (Throwable t) {
-                    System.err.println("[TouEmu-VK async error] " + t);
-                    t.printStackTrace(System.err);
+                    handleGpuThreadThrowable("async", t);
+                } finally {
+                    vkBusy = false;
+                    activeOperation = "IDLE";
                 }
                 continue;
             }
             Runnable sync = pendingTask;
             if (sync != null) {
                 idleSpins = 0;
+                vkBusy = true;
                 Throwable err = null;
+                activeOperation = "SYNC_TASK";
                 try {
                     sync.run();
                 } catch (Throwable t) {
                     err = t;
+                    handleGpuThreadThrowable("sync", t);
+                } finally {
+                    vkBusy = false;
+                    activeOperation = "IDLE";
                 }
                 synchronized (syncLock) {
                     pendingError = err;
@@ -222,14 +292,34 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
                 }
                 continue;
             }
-            if (++idleSpins < 32) {
+            if (++idleSpins <= 2) {
                 Thread.onSpinWait();
             } else {
-                LockSupport.parkNanos(250_000L);
+                vkParked = true;
+                if (asyncQueue.isEmpty() && pendingTask == null && !shutdown) {
+                    LockSupport.parkNanos(1_000_000L);
+                }
+                vkParked = false;
+                idleSpins = 0;
             }
         }
         drainAsyncOnThread();
         cleanupOnThread();
+    }
+
+    private void handleGpuThreadThrowable(String phase, Throwable t) {
+        if (t instanceof VulkanFatalException vfe) {
+            recordVulkanError(vfe.vkResult(), vfe.operation());
+            deviceLost = true;
+            fatalGpuError = vfe;
+        } else if (t instanceof OutOfMemoryError oom) {
+            recordVulkanError(VK10.VK_ERROR_OUT_OF_HOST_MEMORY, "JVM_OOM(" + phase + ")");
+            deviceLost = true;
+            fatalGpuError = oom;
+        } else if (DEBUG_VALIDATION) {
+            System.err.println("[TouEmu-VK " + phase + " error] " + t);
+            t.printStackTrace(System.err);
+        }
     }
 
     private void drainAsyncOnThread() {
@@ -556,11 +646,17 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
 
     /** Ensures the current frame slot's command buffer is open for recording, waiting on its fence first. */
     public VkCommandBuffer ensureRecording() {
+        if (deviceLost) {
+            throw asFatal("ensureRecording");
+        }
         if (frameRecording) {
             return commandBuffers[currentFrameSlot];
         }
         int slot = currentFrameSlot;
-        VK10.vkWaitForFences(device, inFlightFences[slot], true, Long.MAX_VALUE);
+        activeOperation = "WAIT_FENCE(slot=" + slot + ")";
+        int waitRes = VK10.vkWaitForFences(device, inFlightFences[slot], true, FENCE_TIMEOUT_NANOS);
+        activeOperation = "RECORDING";
+        checkInstance(waitRes, "vkWaitForFences(ensureRecording)");
 
         // Harvest GPU timestamp result from the completed previous use of this slot (zero stall!)
         if (timestampQueryPool != VK10.VK_NULL_HANDLE && timestampSlotWritten[slot]) {
@@ -578,14 +674,17 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             timestampSlotWritten[slot] = false;
         }
 
-        VK10.vkResetFences(device, inFlightFences[slot]);
-        VK10.vkResetCommandPool(device, commandPools[slot], 0);
+        // Refresh VMA stats periodically on VK thread (every 5 s, lock-free snapshot for watchdog)
+        refreshVmaStatsIfDueOnThread();
+
+        checkInstance(VK10.vkResetFences(device, inFlightFences[slot]), "vkResetFences");
+        checkInstance(VK10.vkResetCommandPool(device, commandPools[slot], 0), "vkResetCommandPool");
         VkCommandBuffer cmd = commandBuffers[slot];
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkCommandBufferBeginInfo bi = VkCommandBufferBeginInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
                     .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-            check(VK10.vkBeginCommandBuffer(cmd, bi), "vkBeginCommandBuffer");
+            checkInstance(VK10.vkBeginCommandBuffer(cmd, bi), "vkBeginCommandBuffer");
         }
         if (timestampQueryPool != VK10.VK_NULL_HANDLE) {
             VK10.vkCmdResetQueryPool(cmd, timestampQueryPool, slot * 2, 2);
@@ -602,6 +701,10 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
 
     /** Submits with optional swapchain wait/signal semaphores and advances the frame-in-flight slot. */
     public int submitCurrentFrame(long waitSemaphore, long signalSemaphore, boolean waitComplete) {
+        if (deviceLost) {
+            frameRecording = false;
+            throw asFatal("submitCurrentFrame");
+        }
         int slot = currentFrameSlot;
         if (!frameRecording) {
             return slot;
@@ -611,7 +714,7 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampQueryPool, slot * 2 + 1);
             timestampSlotWritten[slot] = true;
         }
-        check(VK10.vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
+        checkInstance(VK10.vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
         frameRecording = false;
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -626,24 +729,42 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             if (signalSemaphore != VK10.VK_NULL_HANDLE) {
                 si.pSignalSemaphores(stack.longs(signalSemaphore));
             }
-            check(VK10.vkQueueSubmit(graphicsQueue, si, inFlightFences[slot]), "vkQueueSubmit");
+            activeOperation = "QUEUE_SUBMIT";
+            checkInstance(VK10.vkQueueSubmit(graphicsQueue, si, inFlightFences[slot]), "vkQueueSubmit");
         }
         if (waitComplete) {
-            VK10.vkWaitForFences(device, inFlightFences[slot], true, Long.MAX_VALUE);
+            activeOperation = "WAIT_FENCE_COMPLETE(slot=" + slot + ")";
+            int waitRes = VK10.vkWaitForFences(device, inFlightFences[slot], true, FENCE_TIMEOUT_NANOS);
+            activeOperation = "IDLE";
+            checkInstance(waitRes, "vkWaitForFences(submitCurrentFrame)");
         }
         currentFrameSlot = (slot + 1) % framesInFlight;
         return slot;
     }
 
     public void waitSlotFence(int slot) {
+        if (deviceLost) {
+            throw asFatal("waitSlotFence");
+        }
         if (device != null && inFlightFences != null && slot >= 0 && slot < inFlightFences.length) {
-            VK10.vkWaitForFences(device, inFlightFences[slot], true, Long.MAX_VALUE);
+            activeOperation = "WAIT_SLOT_FENCE(" + slot + ")";
+            int res = VK10.vkWaitForFences(device, inFlightFences[slot], true, FENCE_TIMEOUT_NANOS);
+            activeOperation = "IDLE";
+            checkInstance(res, "vkWaitForFences(slot=" + slot + ")");
         }
     }
 
     public void waitDeviceIdle() {
-        if (device != null) {
-            VK10.vkDeviceWaitIdle(device);
+        if (device != null && !deviceLost) {
+            activeOperation = "DEVICE_WAIT_IDLE";
+            int res = VK10.vkDeviceWaitIdle(device);
+            activeOperation = "IDLE";
+            if (res != VK10.VK_SUCCESS) {
+                recordVulkanError(res, "vkDeviceWaitIdle");
+                if (isFatalResult(res)) {
+                    deviceLost = true;
+                }
+            }
         }
     }
 
@@ -663,6 +784,9 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
 
     public void submitAsync(Runnable task) {
         if (shutdown || device == null || task == null) return;
+        if (deviceLost) {
+            throw asFatal("submitAsync");
+        }
         if (isOnVkThread()) {
             task.run();
             return;
@@ -671,12 +795,22 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             runSync(task);
             return;
         }
-        asyncQueue.offerWithBackpressure(task, vkThread);
+        if (!asyncQueue.offerWithBackpressure(task, vkThread, FENCE_TIMEOUT_NANOS)) {
+            recordVulkanError(VK10.VK_TIMEOUT, "asyncQueue.offerWithBackpressure");
+            deviceLost = true;
+            throw new VulkanFatalException(VK10.VK_TIMEOUT, "asyncQueue(GPU bloqueada)");
+        }
+        if (vkParked) {
+            LockSupport.unpark(vkThread);
+        }
     }
 
     public void drainAsync() {
         if (shutdown || device == null || isOnVkThread()) return;
-        if (asyncQueue.isEmpty()) return;
+        if (deviceLost) {
+            throw asFatal("drainAsync");
+        }
+        if (asyncQueue.isEmpty() && !vkBusy) return;
         runSync(() -> { });
     }
 
@@ -686,10 +820,20 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             task.run();
             return;
         }
+        if (deviceLost) {
+            throw asFatal("runSync");
+        }
+        long timeoutMs = SwingUtilities.isEventDispatchThread() ? EDT_SYNC_TIMEOUT_MS : SYNC_TIMEOUT_MS;
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
         synchronized (syncLock) {
             while (pendingTask != null && !shutdown) {
+                long remMs = (deadline - System.nanoTime()) / 1_000_000L;
+                if (remMs <= 0L) {
+                    recordVulkanError(VK10.VK_TIMEOUT, "runSync(waitPrevTask)");
+                    throw new VulkanFatalException(VK10.VK_TIMEOUT, "runSync(fila ocupada)");
+                }
                 try {
-                    syncLock.wait(2);
+                    syncLock.wait(Math.min(5L, remMs));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
@@ -701,8 +845,15 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             pendingTask = task;
             LockSupport.unpark(vkThread);
             while (!taskDone && !shutdown && vkThread.isAlive()) {
+                long remMs = (deadline - System.nanoTime()) / 1_000_000L;
+                if (remMs <= 0L) {
+                    recordVulkanError(VK10.VK_TIMEOUT, "runSync(timeout " + timeoutMs + "ms, op=" + activeOperation + ")");
+                    deviceLost = true;
+                    throw new VulkanFatalException(VK10.VK_TIMEOUT,
+                            "runSync(timeout " + timeoutMs + "ms em " + activeOperation + ")");
+                }
                 try {
-                    syncLock.wait(5);
+                    syncLock.wait(Math.min(5L, remMs));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
@@ -711,6 +862,7 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             Throwable err = pendingError;
             if (err != null) {
                 if (err instanceof RuntimeException re) throw re;
+                if (err instanceof Error e) throw e;
                 throw new RuntimeException(err);
             }
         }
@@ -782,10 +934,130 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
     public boolean isSwapchainExtensionEnabled() { return swapchainExtensionEnabled; }
     public boolean isValidationActive() { return validationActive; }
     public boolean isClosed() { return shutdown; }
+    public boolean isDeviceLost() { return deviceLost; }
+    public GraphicsBackend.GpuError lastVulkanError() { return lastVulkanError; }
+    public static GraphicsBackend.GpuError globalLastVulkanError() { return globalLastVulkanError; }
+    public GraphicsBackend.VmaMemoryStats vmaMemoryStats() { return cachedVmaStats; }
+
+    public String queueLockStateSummary() {
+        return String.format(Locale.ROOT,
+                "VK thread=%s(%s), asyncQ=%d/%d(drop=%d), syncPending=%s, op=%s, deviceLost=%s%s",
+                vkThread.getName(), vkThread.getState(),
+                asyncQueue.approxSize(), asyncQueue.capacity(), asyncQueue.droppedOnTimeoutCount(),
+                pendingTask != null, activeOperation, deviceLost,
+                lastVulkanError != null ? (", lastErr=" + lastVulkanError.formattedSummary()) : "");
+    }
+
+    /** Refreshes VMA heap budget statistics on the Vulkan thread every 5 seconds. */
+    public void refreshVmaStatsIfDueOnThread() {
+        long now = System.nanoTime();
+        if (now - lastVmaRefreshNs >= VMA_REFRESH_INTERVAL_NS) {
+            refreshVmaStatsOnThread();
+        }
+    }
+
+    /** Queries VMA memory heap usage & allocation counts on the Vulkan thread (safe, cached for watchdog). */
+    public void refreshVmaStatsOnThread() {
+        lastVmaRefreshNs = System.nanoTime();
+        if (vmaAllocator == 0L || physicalDevice == null || deviceLost) return;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPhysicalDeviceMemoryProperties mp = VkPhysicalDeviceMemoryProperties.malloc(stack);
+            VK10.vkGetPhysicalDeviceMemoryProperties(physicalDevice, mp);
+            int heaps = Math.max(1, Math.min(VK10.VK_MAX_MEMORY_HEAPS, mp.memoryHeapCount()));
+            memoryHeapCount = heaps;
+            VmaBudget.Buffer budgets = VmaBudget.calloc(VK10.VK_MAX_MEMORY_HEAPS, stack);
+            Vma.vmaGetHeapBudgets(vmaAllocator, budgets);
+            int blocks = 0;
+            int allocs = 0;
+            long blockBytes = 0L;
+            long allocBytes = 0L;
+            long usage = 0L;
+            long budget = 0L;
+            for (int i = 0; i < heaps; i++) {
+                VmaBudget b = budgets.get(i);
+                VmaStatistics st = b.statistics();
+                blocks += st.blockCount();
+                allocs += st.allocationCount();
+                blockBytes += st.blockBytes();
+                allocBytes += st.allocationBytes();
+                usage += b.usage();
+                budget += b.budget();
+            }
+            cachedVmaStats = new GraphicsBackend.VmaMemoryStats(
+                    true, blocks, allocs, blockBytes, allocBytes, usage, budget);
+        } catch (Throwable ignored) { }
+    }
+
+    public void recordVulkanError(int vkResult, String op) {
+        GraphicsBackend.GpuError err = new GraphicsBackend.GpuError(
+                vkResult,
+                vkResultName(vkResult),
+                op != null ? op : "unknown",
+                ERR_TIME.format(LocalTime.now()),
+                vkResult == VK10.VK_ERROR_DEVICE_LOST || vkResult == VK10.VK_TIMEOUT,
+                vkResult == VK10.VK_ERROR_OUT_OF_HOST_MEMORY || vkResult == VK10.VK_ERROR_OUT_OF_DEVICE_MEMORY);
+        this.lastVulkanError = err;
+        globalLastVulkanError = err;
+    }
+
+    public void checkInstance(int vkResult, String op) {
+        if (vkResult == VK10.VK_SUCCESS) return;
+        recordVulkanError(vkResult, op);
+        if (isFatalResult(vkResult)) {
+            deviceLost = true;
+            VulkanFatalException vfe = new VulkanFatalException(vkResult, op);
+            fatalGpuError = vfe;
+            throw vfe;
+        }
+        throw new IllegalStateException("Vulkan " + op + " falhou: " + vkResultName(vkResult) + " (VkResult=" + vkResult + ")");
+    }
+
+    private VulkanFatalException asFatal(String op) {
+        if (fatalGpuError instanceof VulkanFatalException vfe) {
+            return vfe;
+        }
+        int code = lastVulkanError != null ? lastVulkanError.code() : VK10.VK_ERROR_DEVICE_LOST;
+        return new VulkanFatalException(code, op);
+    }
+
+    public static boolean isFatalResult(int vkResult) {
+        return vkResult == VK10.VK_ERROR_DEVICE_LOST
+                || vkResult == VK10.VK_ERROR_OUT_OF_HOST_MEMORY
+                || vkResult == VK10.VK_ERROR_OUT_OF_DEVICE_MEMORY
+                || vkResult == VK10.VK_TIMEOUT;
+    }
+
+    public static String vkResultName(int vkResult) {
+        return switch (vkResult) {
+            case VK10.VK_SUCCESS -> "VK_SUCCESS";
+            case VK10.VK_NOT_READY -> "VK_NOT_READY";
+            case VK10.VK_TIMEOUT -> "VK_TIMEOUT";
+            case VK10.VK_ERROR_OUT_OF_HOST_MEMORY -> "VK_ERROR_OUT_OF_HOST_MEMORY";
+            case VK10.VK_ERROR_OUT_OF_DEVICE_MEMORY -> "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+            case VK10.VK_ERROR_INITIALIZATION_FAILED -> "VK_ERROR_INITIALIZATION_FAILED";
+            case VK10.VK_ERROR_DEVICE_LOST -> "VK_ERROR_DEVICE_LOST";
+            case VK10.VK_ERROR_MEMORY_MAP_FAILED -> "VK_ERROR_MEMORY_MAP_FAILED";
+            case KHRSwapchain.VK_ERROR_OUT_OF_DATE_KHR -> "VK_ERROR_OUT_OF_DATE_KHR";
+            case KHRSwapchain.VK_SUBOPTIMAL_KHR -> "VK_SUBOPTIMAL_KHR";
+            case KHRSurface.VK_ERROR_SURFACE_LOST_KHR -> "VK_ERROR_SURFACE_LOST_KHR";
+            default -> "VK_RESULT_" + vkResult;
+        };
+    }
 
     public static void check(int vkResult, String op) {
         if (vkResult != VK10.VK_SUCCESS) {
-            throw new IllegalStateException("Vulkan " + op + " falhou (VkResult=" + vkResult + ")");
+            GraphicsBackend.GpuError err = new GraphicsBackend.GpuError(
+                    vkResult,
+                    vkResultName(vkResult),
+                    op != null ? op : "unknown",
+                    ERR_TIME.format(LocalTime.now()),
+                    vkResult == VK10.VK_ERROR_DEVICE_LOST || vkResult == VK10.VK_TIMEOUT,
+                    vkResult == VK10.VK_ERROR_OUT_OF_HOST_MEMORY || vkResult == VK10.VK_ERROR_OUT_OF_DEVICE_MEMORY);
+            globalLastVulkanError = err;
+            if (isFatalResult(vkResult)) {
+                throw new VulkanFatalException(vkResult, op);
+            }
+            throw new IllegalStateException("Vulkan " + op + " falhou: " + vkResultName(vkResult) + " (VkResult=" + vkResult + ")");
         }
     }
 

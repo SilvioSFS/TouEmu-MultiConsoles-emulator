@@ -271,6 +271,25 @@ public final class FlipperShaderGen {
 
     private FlipperShaderGen() { }
 
+    /** Zero-allocation 64-bit hash of active Flipper TEV stage + fog state (matches {@link #stateKey}). */
+    public static long stateHash(int numStages, int[] bpRegs, int texPresentMask) {
+        int fogType = (bpRegs[0xEE] >>> 21) & 7;
+        long h = 0xcbf29ce484222325L ^ ((long) numStages << 16) ^ ((long) texPresentMask << 4) ^ fogType;
+        h *= 0x100000001b3L;
+        for (int s = 0; s < numStages; s++) {
+            int ce = bpRegs[0xC0 + s * 2];
+            int ae = bpRegs[0xC1 + s * 2];
+            int tref = bpRegs[0x28 + (s >>> 1)];
+            int trefHalf = ((s & 1) == 0 ? (tref & 0xFFF) : ((tref >>> 12) & 0xFFF)) & 0x3C7;
+            int ksel = bpRegs[0xF6 + (s >>> 1)];
+            int ks = (s & 1) == 0 ? ((ksel >>> 4) & 0x3FF) : ((ksel >>> 14) & 0x3FF);
+            h = (h ^ Integer.toUnsignedLong(ce)) * 0x100000001b3L;
+            h = (h ^ Integer.toUnsignedLong(ae)) * 0x100000001b3L;
+            h = (h ^ ((long) trefHalf << 16) ^ ks) * 0x100000001b3L;
+        }
+        return h == 0L ? 1L : h;
+    }
+
     /** Computes a deterministic key identifying the active Flipper TEV stage + fog configuration. */
     public static String stateKey(int numStages, int[] bpRegs, int texPresentMask) {
         int fogType = (bpRegs[0xEE] >>> 21) & 7;

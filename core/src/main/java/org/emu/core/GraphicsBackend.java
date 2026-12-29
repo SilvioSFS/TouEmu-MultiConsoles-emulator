@@ -71,8 +71,79 @@ public interface GraphicsBackend extends AutoCloseable {
         return false;
     }
 
+    /** VMA memory heap usage & allocation counters (Vulkan backend; unavailable on OpenGL/Software). */
+    record VmaMemoryStats(
+            boolean available,
+            int blockCount,
+            int allocationCount,
+            long blockBytes,
+            long allocationBytes,
+            long heapUsageBytes,
+            long heapBudgetBytes) {
+        public static final VmaMemoryStats UNAVAILABLE = new VmaMemoryStats(false, 0, 0, 0L, 0L, 0L, 0L);
+
+        public String formattedSummary() {
+            if (!available) return "indisponível (não-Vulkan)";
+            return String.format(java.util.Locale.ROOT,
+                    "alocs=%d, blocos=%d, alocado=%.1f MiB / blocos=%.1f MiB, heap=%.1f / %.1f MiB",
+                    allocationCount, blockCount,
+                    allocationBytes / (1024.0 * 1024.0),
+                    blockBytes / (1024.0 * 1024.0),
+                    heapUsageBytes / (1024.0 * 1024.0),
+                    heapBudgetBytes / (1024.0 * 1024.0));
+        }
+    }
+
+    /** Current resident sizes of GPU texture, shader, and pipeline caches. */
+    record CacheStats(int textureCount, int shaderCount, int pipelineCount, String detail) {
+        public static final CacheStats EMPTY = new CacheStats(0, 0, 0, "");
+
+        public String formattedSummary() {
+            return String.format(java.util.Locale.ROOT,
+                    "texturas=%d, shaders=%d, pipelines=%d%s",
+                    textureCount, shaderCount, pipelineCount,
+                    (detail != null && !detail.isBlank()) ? (" (" + detail + ")") : "");
+        }
+    }
+
+    /** Last GPU/Vulkan error recorded by the backend (null when no error has occurred). */
+    record GpuError(
+            int code,
+            String name,
+            String operation,
+            String timestamp,
+            boolean deviceLost,
+            boolean outOfMemory) {
+        public String formattedSummary() {
+            return String.format(java.util.Locale.ROOT, "%s (code=%d) em %s @ %s%s%s",
+                    name, code, operation, timestamp,
+                    deviceLost ? " [DEVICE_LOST]" : "",
+                    outOfMemory ? " [OOM]" : "");
+        }
+    }
+
     default TimingSource timingSource() {
         return null;
+    }
+
+    default VmaMemoryStats vmaMemoryStats() {
+        return VmaMemoryStats.UNAVAILABLE;
+    }
+
+    default CacheStats cacheStats() {
+        return CacheStats.EMPTY;
+    }
+
+    default GpuError lastGpuError() {
+        return null;
+    }
+
+    default String queueLockStateSummary() {
+        return "api=" + api() + " (ok)";
+    }
+
+    default boolean hasFatalGpuError() {
+        return false;
     }
 
     void reset();

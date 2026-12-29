@@ -47,6 +47,24 @@ public final class GameCubeDvd implements AutoCloseable {
     private int recentReadCount;
     private int pendingTransferSlices;
 
+    // DVD Audio Streaming (DI 0xE1/0xE2/0xE3/0xE4 + GC DTK 32-byte ADPCM blocks)
+    private static final int[] DTK_COEF1 = { 0, 60, 115, 98 };
+    private static final int[] DTK_COEF2 = { 0, 0, -52, -55 };
+    private boolean audioStreamActive;
+    private boolean audioBufferEnabled;
+    private int audioBufferSize = 10; // default 10 sectors (32 KiB)
+    private long audioStreamStartOffset;
+    private long audioStreamCurOffset;
+    private long audioStreamLength;
+    private final byte[] audioStreamChunk = new byte[4096];
+    private int audioStreamChunkPos;
+    private int audioStreamChunkLen;
+    private final short[] dtkBlockL = new short[28];
+    private final short[] dtkBlockR = new short[28];
+    private int dtkSampleIndex = 28;
+    private int dtkHistL1, dtkHistL2;
+    private int dtkHistR1, dtkHistR2;
+
     // CISO / GCZ metadata cached on demand
     private byte[] cisoMap;
     private int[] cisoPhysBlocks;
@@ -78,7 +96,25 @@ public final class GameCubeDvd implements AutoCloseable {
         recentReadCursor = 0;
         recentReadCount = 0;
         pendingTransferSlices = 0;
+        audioStreamActive = false;
+        audioBufferEnabled = false;
+        audioBufferSize = 10;
+        audioStreamStartOffset = 0;
+        audioStreamCurOffset = 0;
+        audioStreamLength = 0;
+        audioStreamChunkPos = 0;
+        audioStreamChunkLen = 0;
+        dtkSampleIndex = 28;
+        dtkHistL1 = dtkHistL2 = 0;
+        dtkHistR1 = dtkHistR2 = 0;
     }
+
+    public boolean isAudioStreaming() { return audioStreamActive; }
+    public boolean isAudioBufferEnabled() { return audioBufferEnabled; }
+    public int audioBufferSize() { return audioBufferSize; }
+    public long audioStreamStartOffset() { return audioStreamStartOffset; }
+    public long audioStreamCurrentOffset() { return audioStreamCurOffset; }
+    public long audioStreamLength() { return audioStreamLength; }
 
     public int dmaReadCount() { return dmaReadCount; }
     public long totalBytesRead() { return totalBytesRead; }
@@ -247,11 +283,12 @@ public final class GameCubeDvd implements AutoCloseable {
         boolean dma = (dicr & 2) != 0;
         int readLen = 0;
         switch (cmd) {
-            case 0xA8 -> { // Read Disc (DMA) — memory-mapped + zero-alloc scratch + non-blocking prefetch
-                long discOff = Integer.toUnsignedLong(dicmdbuf1) << 2;
-                int len = Math.min(dilength, dicmdbuf2);
+            case 0xA8 -> { // Read Disc (DMA) or Read Disc ID (0xA8000040)
+                boolean readDiscId = (dicmdbuf0 & 0xFF) == 0x40;
+                long discOff = readDiscId ? 0L : (Integer.toUnsignedLong(dicmdbuf1) << 2);
+                int len = readDiscId ? Math.min(dilength, 0x20) : Math.min(dilength, dicmdbuf2);
                 int dstAddr = 0x8000_0000 | dimar;
-                lastCommand = "0xA8 ReadDMA";
+                lastCommand = readDiscId ? "0xA8 ReadDiscID" : "0xA8 ReadDMA";
                 lastReadOffset = discOff;
                 lastReadLength = len;
                 if (dma && len > 0) {
@@ -300,6 +337,51 @@ public final class GameCubeDvd implements AutoCloseable {
                 lastCommand = "0xE0 RequestError";
                 diimmbuf = 0; // Request Error -> No Error
             }
+            case 0xE1 -> { // AudioStream (YAGCD §5.8.2: subcmd 0x00=Play/Start, 0x01=Stop)
+                int sub = (dicmdbuf0 >>> 16) & 0xFF;
+                if (sub == 0x00) {
+                    long startOff = Integer.toUnsignedLong(dicmdbuf1) << 2;
+                    long len = Integer.toUnsignedLong(dicmdbuf2);
+                    if (startOff == 0L && len == 0L) {
+                        stopAudioStream();
+                        lastCommand = "0xE1 AudioStream(Stop)";
+                        recordDvdOp("AUDIO_STREAM STOP");
+                    } else {
+                        startAudioStream(startOff, len);
+                        lastCommand = "0xE1 AudioStream(Play)";
+                        recordDvdOp(String.format(Locale.ROOT,
+                                "AUDIO_STREAM PLAY off=0x%08X len=%d B", startOff, len));
+                    }
+                } else {
+                    stopAudioStream();
+                    lastCommand = "0xE1 AudioStream(Stop)";
+                    recordDvdOp("AUDIO_STREAM STOP");
+                }
+            }
+            case 0xE2 -> { // RequestAudioStatus (YAGCD §5.8.2: 0=status, 1=start>>2, 2=cur>>2, 3=len)
+                int sub = (dicmdbuf0 >>> 16) & 0xFF;
+                lastCommand = "0xE2 RequestAudioStatus";
+                diimmbuf = switch (sub) {
+                    case 0 -> audioStreamActive ? 1 : 0;
+                    case 1 -> (int) (audioStreamStartOffset >>> 2);
+                    case 2 -> (int) (audioStreamCurOffset >>> 2);
+                    case 3 -> (int) audioStreamLength;
+                    default -> 0;
+                };
+            }
+            case 0xE3 -> { // StopMotor
+                lastCommand = "0xE3 StopMotor";
+                stopAudioStream();
+                recordDvdOp("STOP_MOTOR");
+            }
+            case 0xE4 -> { // AudioBufferConfig
+                lastCommand = "0xE4 AudioBufferConfig";
+                audioBufferEnabled = ((dicmdbuf0 >>> 16) & 0xFF) != 0;
+                int sz = dicmdbuf0 & 0x0F;
+                audioBufferSize = sz == 0 ? 10 : sz;
+                recordDvdOp(String.format(Locale.ROOT, "AUDIO_BUF_CFG en=%s sz=%d",
+                        audioBufferEnabled, audioBufferSize));
+            }
             default -> {
                 lastCommand = String.format(Locale.ROOT, "0x%02X (desconhecido)", cmd);
                 recordDvdOp(String.format(Locale.ROOT, "CMD 0x%02X buf1=0x%08X buf2=0x%08X",
@@ -340,20 +422,139 @@ public final class GameCubeDvd implements AutoCloseable {
         mem.setPiInterrupt(GameCubeMemory.PI_IRQ_DI, isInterruptActive());
     }
 
+    private void startAudioStream(long startOffset, long length) {
+        audioStreamStartOffset = startOffset & ~31L;
+        audioStreamCurOffset = audioStreamStartOffset;
+        audioStreamLength = length & ~31L;
+        audioStreamActive = audioStreamLength >= 32L;
+        audioStreamChunkPos = 0;
+        audioStreamChunkLen = 0;
+        dtkSampleIndex = 28;
+        dtkHistL1 = dtkHistL2 = 0;
+        dtkHistR1 = dtkHistR2 = 0;
+        if (audioStreamActive) {
+            try {
+                if (disc.format() == GameCubeDisc.Format.ISO_GCM
+                        || disc.format() == GameCubeDisc.Format.NKIT_ISO) {
+                    ensureReader().hintPrefetch(audioStreamStartOffset);
+                }
+            } catch (IOException ignored) { }
+        }
+    }
+
+    private void stopAudioStream() {
+        audioStreamActive = false;
+        audioStreamChunkPos = 0;
+        audioStreamChunkLen = 0;
+        dtkSampleIndex = 28;
+    }
+
+    /**
+     * Decodes one stereo PCM16 frame from an active GameCube DVD DTK ADPCM audio stream
+     * (32-byte frames -> 28 stereo samples per public YAGCD §5.8.5), with zero per-sample allocation.
+     */
+    public boolean readNextAudioStreamSample(short[] outStereoLR) {
+        if (!audioStreamActive || outStereoLR == null || outStereoLR.length < 2) return false;
+        if (dtkSampleIndex >= 28) {
+            if (!decodeNextDtkBlock()) {
+                return false;
+            }
+        }
+        outStereoLR[0] = dtkBlockL[dtkSampleIndex];
+        outStereoLR[1] = dtkBlockR[dtkSampleIndex];
+        dtkSampleIndex++;
+        return true;
+    }
+
+    private boolean decodeNextDtkBlock() {
+        long end = audioStreamStartOffset + audioStreamLength;
+        if (audioStreamCurOffset + 32L > end) {
+            stopAudioStream();
+            return false;
+        }
+        if (audioStreamChunkPos + 32 > audioStreamChunkLen) {
+            int want = (int) Math.min(audioStreamChunk.length, end - audioStreamCurOffset);
+            want &= ~31;
+            if (want < 32) {
+                stopAudioStream();
+                return false;
+            }
+            try {
+                int got = readDiscIntoBuffer(audioStreamCurOffset, audioStreamChunk, want);
+                if (got < 32) {
+                    stopAudioStream();
+                    return false;
+                }
+                audioStreamChunkPos = 0;
+                audioStreamChunkLen = got & ~31;
+            } catch (IOException e) {
+                stopAudioStream();
+                return false;
+            }
+        }
+        int base = audioStreamChunkPos;
+        int hdrL = audioStreamChunk[base] & 0xFF;
+        int hdrR = audioStreamChunk[base + 1] & 0xFF;
+        int shiftL = Math.max(0, 12 - (hdrL & 0x0F));
+        int shiftR = Math.max(0, 12 - (hdrR & 0x0F));
+        int cL1 = DTK_COEF1[(hdrL >>> 4) & 3];
+        int cL2 = DTK_COEF2[(hdrL >>> 4) & 3];
+        int cR1 = DTK_COEF1[(hdrR >>> 4) & 3];
+        int cR2 = DTK_COEF2[(hdrR >>> 4) & 3];
+        int hL1 = dtkHistL1, hL2 = dtkHistL2;
+        int hR1 = dtkHistR1, hR2 = dtkHistR2;
+        for (int i = 0; i < 28; i++) {
+            int b = audioStreamChunk[base + 4 + i] & 0xFF;
+            int nibL = (b & 0x0F);
+            if (nibL >= 8) nibL -= 16;
+            int nibR = (b >>> 4) & 0x0F;
+            if (nibR >= 8) nibR -= 16;
+            int predL = (cL1 * hL1 + cL2 * hL2 + 32) >> 6;
+            int predR = (cR1 * hR1 + cR2 * hR2 + 32) >> 6;
+            int sL = clamp16((nibL << shiftL) + predL);
+            int sR = clamp16((nibR << shiftR) + predR);
+            dtkBlockL[i] = (short) sL;
+            dtkBlockR[i] = (short) sR;
+            hL2 = hL1; hL1 = sL;
+            hR2 = hR1; hR1 = sR;
+        }
+        dtkHistL1 = hL1; dtkHistL2 = hL2;
+        dtkHistR1 = hR1; dtkHistR2 = hR2;
+        audioStreamChunkPos += 32;
+        audioStreamCurOffset += 32L;
+        dtkSampleIndex = 0;
+        return true;
+    }
+
+    private static int clamp16(int v) {
+        return v < -32768 ? -32768 : (v > 32767 ? 32767 : v);
+    }
+
+    private int readDiscIntoBuffer(long discOffset, byte[] dst, int length) throws IOException {
+        if (length <= 0) return 0;
+        if (disc.format() == GameCubeDisc.Format.ISO_GCM
+                || disc.format() == GameCubeDisc.Format.NKIT_ISO
+                || disc.format() == GameCubeDisc.Format.DOL) {
+            int got = ensureReader().readInto(discOffset, dst, 0, length);
+            if (got < 0) got = 0;
+            if (got < length) {
+                Arrays.fill(dst, got, length, (byte) 0);
+            }
+            return length;
+        }
+        byte[] chunk = readDiscBytes(discOffset, length);
+        int n = Math.min(length, chunk.length);
+        System.arraycopy(chunk, 0, dst, 0, n);
+        if (n < length) Arrays.fill(dst, n, length, (byte) 0);
+        return length;
+    }
+
     private int readDiscIntoScratch(long discOffset, int length) throws IOException {
         if (length <= 0) return 0;
         if (dmaScratch.length < length) {
             dmaScratch = new byte[Math.max(length, dmaScratch.length * 2)];
         }
-        if (disc.format() == GameCubeDisc.Format.ISO_GCM
-                || disc.format() == GameCubeDisc.Format.NKIT_ISO
-                || disc.format() == GameCubeDisc.Format.DOL) {
-            return ensureReader().readInto(discOffset, dmaScratch, 0, length);
-        }
-        byte[] chunk = readDiscBytes(discOffset, length);
-        int n = Math.min(length, chunk.length);
-        System.arraycopy(chunk, 0, dmaScratch, 0, n);
-        return n;
+        return readDiscIntoBuffer(discOffset, dmaScratch, length);
     }
 
     public byte[] readDiscBytes(long discOffset, int length) throws IOException {

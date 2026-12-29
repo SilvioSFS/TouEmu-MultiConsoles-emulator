@@ -243,9 +243,9 @@ public final class GameCubeDsp {
         int count = Math.min(len, Math.min(GameCubeMemory.MEM1_SIZE - mm, ARAM_SIZE - ar));
         if (count > 0) {
             if (aramToMem) {
-                for (int i = 0; i < count; i++) mem.write8(0x8000_0000 | (mm + i), ram[ar + i]);
+                mem.writeBytes(0x8000_0000 | mm, ram, ar, count);
             } else {
-                for (int i = 0; i < count; i++) ram[ar + i] = (byte) mem.read8(0x8000_0000 | (mm + i));
+                System.arraycopy(mem.mem1Raw(), mm, ram, ar, count);
             }
             arDmaTransfers++;
         }

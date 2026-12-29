@@ -61,6 +61,8 @@ public final class GameCubeAudio extends ExperimentalAudio {
 
     private final GameCubeMemory mem;
     private final GameCubeDsp dsp;
+    private GameCubeDvd dvd;
+    private final short[] dvdStreamSample = new short[2];
 
     // Active AI DMA playback cursor
     private boolean dmaActive;
@@ -79,6 +81,7 @@ public final class GameCubeAudio extends ExperimentalAudio {
     private int aiControl;
     private int aiVolume = 0xFFFF; // Low byte = left (0..255), high byte = right (0..255)
     private int aiSampleCounter;
+    private int aiInterruptTiming;
     private final double[] histL = new double[4];
     private final double[] histR = new double[4];
     private double dcPrevInL, dcPrevOutL;
@@ -97,6 +100,10 @@ public final class GameCubeAudio extends ExperimentalAudio {
         }
     }
 
+    public void attachDvd(GameCubeDvd dvd) {
+        this.dvd = dvd;
+    }
+
     public void resetAudio() {
         clear();
         dmaActive = false;
@@ -108,6 +115,7 @@ public final class GameCubeAudio extends ExperimentalAudio {
         aiControl = 0;
         aiVolume = 0xFFFF;
         aiSampleCounter = 0;
+        aiInterruptTiming = 0;
         Arrays.fill(histL, 0.0);
         Arrays.fill(histR, 0.0);
         dcPrevInL = dcPrevOutL = 0.0;
@@ -126,28 +134,54 @@ public final class GameCubeAudio extends ExperimentalAudio {
     }
 
     public int aiSampleCounter() {
-        if ((aiControl & 1) != 0 && !dmaActive) {
-            aiSampleCounter++;
+        if ((aiControl & 1) != 0 && !dmaActive && (dvd == null || !dvd.isAudioStreaming())) {
+            incrementAiSampleCounter();
         }
         return aiSampleCounter;
     }
+    public int aiInterruptTiming() { return aiInterruptTiming; }
     public int aiSampleRate() { return aiSampleRate; }
     public int aiControl() { return aiControl; }
     public int aiVolume() { return aiVolume; }
     public int remainingDmaBlocks() { return Math.max(0, dmaBytesRemaining >>> 5); }
 
     public void writeAiControl(int value) {
-        aiControl = value;
+        // YAGCD §5.6.1 AICR: bit 3 (AIINT) is W1C, bit 5 (SCRESET) is write-1-to-reset (self-clearing),
+        // bit 2 (AIINTMSK) gates PI_IRQ_AI, bit 6 selects DSP sample rate (0=48kHz, 1=32kHz).
+        boolean clearInt = (value & 0x08) != 0;
+        boolean resetCnt = (value & 0x20) != 0;
+        int prevInt = clearInt ? 0 : (aiControl & 0x08);
+        aiControl = (value & ~0x28) | prevInt;
         aiSampleRate = (value & 0x40) != 0 ? 32_000 : 48_000;
-        if ((value & 0x20) != 0) aiSampleCounter = 0;
+        if (resetCnt) {
+            aiSampleCounter = 0;
+        }
+        updateAiPiIrq();
     }
 
     public void writeAiVolume(int value) {
         aiVolume = value & 0xFFFF;
     }
 
+    public void writeAiInterruptTiming(int value) {
+        aiInterruptTiming = value;
+    }
+
     public void resetSampleCounter() {
         aiSampleCounter = 0;
+    }
+
+    private void incrementAiSampleCounter() {
+        aiSampleCounter++;
+        if (aiSampleCounter == aiInterruptTiming) {
+            aiControl |= 0x08; // Latch AIINT
+            updateAiPiIrq();
+        }
+    }
+
+    private void updateAiPiIrq() {
+        boolean active = (aiControl & 0x08) != 0 && (aiControl & 0x04) != 0;
+        mem.setPiInterrupt(GameCubeMemory.PI_IRQ_AI, active);
     }
 
     /** Updates the latched next AI DMA start address (0xCC005030/0xCC005032). */
@@ -320,13 +354,15 @@ public final class GameCubeAudio extends ExperimentalAudio {
     private void stepNativeSample() {
         double mixL = 0.0;
         double mixR = 0.0;
+        boolean countedSample = false;
         if (dmaActive && dmaBytesRemaining >= 4) {
             int addr = 0x8000_0000 | dmaCurrentAddr;
             mixL += (short) mem.read16(addr);
             mixR += (short) mem.read16(addr + 2);
             dmaCurrentAddr = (dmaCurrentAddr + 4) & 0x01FF_FFFC;
             dmaBytesRemaining -= 4;
-            aiSampleCounter++;
+            incrementAiSampleCounter();
+            countedSample = true;
             if (dmaBytesRemaining < 4) {
                 dmaCompletedTransfers++;
                 if (dmaActive && dmaBlockCount > 0) {
@@ -338,8 +374,15 @@ public final class GameCubeAudio extends ExperimentalAudio {
                 }
                 dsp.signalAiDmaInterrupt(mem);
             }
-        } else if ((aiControl & 1) != 0) {
-            aiSampleCounter++;
+        }
+        if ((aiControl & 1) != 0) {
+            if (dvd != null && dvd.isAudioStreaming() && dvd.readNextAudioStreamSample(dvdStreamSample)) {
+                mixL += dvdStreamSample[0];
+                mixR += dvdStreamSample[1];
+            }
+            if (!countedSample) {
+                incrementAiSampleCounter();
+            }
         }
 
         // Mix active HLE DSP voices (up to 64 voices with linear pitch interpolation)
