@@ -6,7 +6,7 @@
 
 ## 1. Arquitetura Implementada no Marco 4 (GameCube e Nintendo 3DS)
 
-1. **Interface comum `GraphicsBackend` ([GraphicsBackend.java](../core/src/main/java/org/example/touemu/core/GraphicsBackend.java)):**
+1. **Interface comum `GraphicsBackend` ([GraphicsBackend.java](../core/src/main/java/org/emu/core/GraphicsBackend.java)):**
    - Reside em `core/` (Java 17 puro, zero imports `org.lwjgl.*`, 100% compatível com Android).
    - Unifica OpenGL 3.3+ (`GameCubeGlBackend`, `N3dsGlBackend`, `N64GlBackend`, `NdsGlBackend`) e Vulkan 1.1+ (`GameCubeVulkanBackend`, `N3dsVulkanBackend`) com telemetria zero-alocação (`GraphicsBackend.TimingSource`) e relatório estruturado de seleção/fallback (`SelectionReport`).
    - Em **Preferências → Desempenho → Renderizador 3D**, o usuário escolhe entre:
@@ -14,7 +14,7 @@
      - **Vulkan 1.1+ nativo (fallback automático OpenGL):** solicita Vulkan e registra explicitamente o motivo caso caia para OpenGL;
      - **OpenGL 3.3+ (GPU):** força o backend OpenGL existente;
      - **Software (Precisão):** força os rasterizadores em CPU.
-2. **Motor Vulkan nativo (`ui/src/main/java/org/example/touemu/ui/vulkan/`):**
+2. **Motor Vulkan nativo (`ui/src/main/java/org/emu/ui/vulkan/`):**
    - **`VkContext`:** carrega o loader Vulkan do sistema (`libvulkan.so.1` no Linux / `vulkan-1.dll` no Windows) via LWJGL, seleciona a GPU discreta prioritária (ex.: `AMD Radeon RX 580 · Mesa RADV`), ativa `VK_LAYER_KHRONOS_validation` **somente** em modo de depuração (`-Dtouemu.vk.validation=true` ou `-Dtouemu.gl.debug=true`), inicializa **VMA (`VmaAllocator`)**, mantém **2–3 frames em voo** (`-Dtouemu.vk.framesInFlight=2|3`, padrão `2`) com pools/fences/timestamps GPU (`VK_QUERY_TYPE_TIMESTAMP`) independentes e executa em thread dedicada `TouEmu-VK-N` via fila SPSC lock-free `GlCommandQueue` + `LockSupport.parkNanos` (orçamento de 4 núcleos).
    - **`VkShaderCompiler`:** compila GLSL 450 → SPIR-V em memória via **LWJGL `shaderc`** (sem ferramentas externas no computador do usuário), com cache persistente em disco em `~/.emulador/shader-cache/vk-spv/` e pool de compilação em segundo plano limitado a **1 thread de baixa prioridade** em CPUs de 4 núcleos (máximo 2 em ≥6 núcleos).
    - **`VkPipelineCacheStore`:** mantém cache de pipelines em memória (`ConcurrentHashMap`) e em disco (`~/.emulador/shader-cache/vk-pipelines/<vendor>_<device>_<console>.vkcache`), preservando binários compilados pelo driver entre sessões.

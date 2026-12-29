@@ -3,7 +3,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <groupId>org.example</groupId>
+    <groupId>org.emu</groupId>
     <artifactId>TouEmu</artifactId>
     <version>0.1.0</version>
   </parent>
@@ -11,9 +11,9 @@
 
   <properties>
     <touemu.appVersion>${project.version}</touemu.appVersion>
-    <touemu.mainClass>org.example.touemu.ui.Main</touemu.mainClass>
+    <touemu.mainClass>org.emu.ui.Main</touemu.mainClass>
     <touemu.desktopJar>${project.build.finalName}-jar-with-dependencies.jar</touemu.desktopJar>
-    <touemu.art>${project.basedir}/src/main/resources/org/example/touemu/ui/art</touemu.art>
+    <touemu.art>${project.basedir}/src/main/resources/org/emu/ui/art</touemu.art>
     <jpackage.input>${project.build.directory}/jpackage-input</jpackage.input>
     <lwjgl.version>3.4.3</lwjgl.version>
   </properties>
@@ -121,174 +121,6 @@
       <artifactId>lwjgl-shaderc</artifactId>
       <version>${lwjgl.version}</version>
     </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-sdl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-opengl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-glfw</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-vma</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-shaderc</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-sdl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-opengl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-glfw</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-vma</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-shaderc</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-linux-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-sdl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-opengl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-glfw</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-vma</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-shaderc</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-sdl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-opengl</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-glfw</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-vma</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.lwjgl</groupId>
-      <artifactId>lwjgl-shaderc</artifactId>
-      <version>${lwjgl.version}</version>
-      <classifier>natives-windows-arm64</classifier>
-      <scope>runtime</scope>
-    </dependency>
   </dependencies>
 
   <build>
@@ -301,6 +133,11 @@
         <directory>src/main/resources</directory>
         <includes><include>touemu-version.properties</include></includes>
         <filtering>true</filtering>
+      </resource>
+      <resource>
+        <directory>${project.basedir}/..</directory>
+        <targetPath>META-INF</targetPath>
+        <includes><include>THIRD-PARTY-NOTICES.md</include></includes>
       </resource>
     </resources>
     <plugins>
@@ -336,6 +173,84 @@
   </build>
 
   <profiles>
+    <!-- Platform-specific LWJGL native profiles (bundle ONLY the target OS+arch natives into the JAR/installer) -->
+    <profile>
+      <id>lwjgl-linux-x64</id>
+      <activation><os><name>Linux</name><arch>amd64</arch></os></activation>
+      <dependencies>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-sdl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-opengl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-glfw</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-vma</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-shaderc</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+      </dependencies>
+    </profile>
+    <profile>
+      <id>lwjgl-linux-arm64</id>
+      <activation><os><name>Linux</name><arch>aarch64</arch></os></activation>
+      <dependencies>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-sdl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-opengl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-glfw</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-vma</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-shaderc</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+      </dependencies>
+    </profile>
+    <profile>
+      <id>lwjgl-windows-x64</id>
+      <activation><os><family>Windows</family><arch>amd64</arch></os></activation>
+      <dependencies>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-sdl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-opengl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-glfw</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-vma</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-shaderc</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+      </dependencies>
+    </profile>
+    <profile>
+      <id>lwjgl-windows-arm64</id>
+      <activation><os><family>Windows</family><arch>aarch64</arch></os></activation>
+      <dependencies>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-sdl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-opengl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-glfw</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-vma</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-shaderc</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+      </dependencies>
+    </profile>
+    <profile>
+      <id>lwjgl-all</id>
+      <dependencies>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-sdl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-opengl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-glfw</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-vma</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-shaderc</artifactId><version>${lwjgl.version}</version><classifier>natives-linux</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-sdl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-opengl</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-glfw</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-vma</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-shaderc</artifactId><version>${lwjgl.version}</version><classifier>natives-linux-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-sdl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-opengl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-glfw</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-vma</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-shaderc</artifactId><version>${lwjgl.version}</version><classifier>natives-windows</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-sdl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-opengl</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-glfw</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-vma</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+        <dependency><groupId>org.lwjgl</groupId><artifactId>lwjgl-shaderc</artifactId><version>${lwjgl.version}</version><classifier>natives-windows-arm64</classifier><scope>runtime</scope></dependency>
+      </dependencies>
+    </profile>
     <profile>
       <id>jpackage-linux</id>
       <activation><os><name>Linux</name></os></activation>
@@ -343,7 +258,7 @@
         <jpackage.platform>linux</jpackage.platform>
         <jpackage.executable>jpackage</jpackage.executable>
         <jpackage.iconExtension>png</jpackage.iconExtension>
-        <touemu.gpuJvmFlag>-Dsun.java2d.opengl=true</touemu.gpuJvmFlag>
+        <touemu.gpuJvmFlag>-Dsun.java2d.xrender=true</touemu.gpuJvmFlag>
       </properties>
     </profile>
     <profile>
@@ -375,6 +290,10 @@
                       <directory>${project.build.directory}</directory>
                       <includes><include>${touemu.desktopJar}</include></includes>
                     </resource>
+                    <resource>
+                      <directory>${project.basedir}/..</directory>
+                      <includes><include>THIRD-PARTY-NOTICES.md</include></includes>
+                    </resource>
                   </resources>
                 </configuration>
               </execution>
@@ -404,7 +323,7 @@
                     <argument>--add-modules</argument><argument>java.desktop,java.management,jdk.unsupported</argument>
                     <argument>--java-options</argument><argument>--enable-native-access=ALL-UNNAMED</argument>
                     <argument>--java-options</argument><argument>-Xms256m</argument>
-                    <argument>--java-options</argument><argument>-Xmx2g</argument>
+                    <argument>--java-options</argument><argument>-Xmx3g</argument>
                     <argument>--java-options</argument><argument>-XX:+UseG1GC</argument>
                     <argument>--java-options</argument><argument>-XX:MaxGCPauseMillis=10</argument>
                     <argument>--java-options</argument><argument>-XX:ParallelGCThreads=2</argument>

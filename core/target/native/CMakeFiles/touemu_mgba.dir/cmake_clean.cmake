@@ -1,6 +1,6 @@
 file(REMOVE_RECURSE
-  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/org/example/touemu/core/native/libtouemu_mgba.pdb"
-  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/org/example/touemu/core/native/libtouemu_mgba.so"
+  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/org/emu/core/native/libtouemu_mgba.pdb"
+  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/org/emu/core/native/libtouemu_mgba.so"
   "CMakeFiles/touemu_mgba.dir/mgba_bridge.c.o"
   "CMakeFiles/touemu_mgba.dir/mgba_bridge.c.o.d"
   "CMakeFiles/touemu_mgba.dir/mgba_link.c.o"

@@ -200,7 +200,7 @@ Esta política vale para **toda nova integração de console** e para **toda gra
 
 ### Nintendo 3DS (N3DS)
 
-- **Situação no TouEmu:** núcleo **experimental** no módulo Maven `3ds/` (`org.example.touemu.n3ds`), com Marcos 1–6 concluídos e **primeiros quadros reais via Vertex Shader PICA200 verificados em *Pokémon X*** (ainda sem jogabilidade comercial completa).
+- **Situação no TouEmu:** núcleo **experimental** no módulo Maven `3ds/` (`org.emu.n3ds`), com Marcos 1–6 concluídos e **primeiros quadros reais via Vertex Shader PICA200 verificados em *Pokémon X*** (ainda sem jogabilidade comercial completa).
 - **Documentação consultada:**
   - [3dbrew wiki](https://www.3dbrew.org/wiki/Main_Page): arquitetura CTR (ARM11 MPCore + ARM9), formatos [NCSD (`.3ds`/`.cci`)](https://www.3dbrew.org/wiki/NCSD), [NCCH (`.cxi`/`.cfa`)](https://www.3dbrew.org/wiki/NCCH), [CIA](https://www.3dbrew.org/wiki/CIA), [3DSX](https://www.3dbrew.org/wiki/3DSX_Format), [CRO0 (`ldr:ro`)](https://www.3dbrew.org/wiki/CRO0), [RomFS](https://www.3dbrew.org/wiki/RomFS), [AES Engine e KeyScrambler CTR](https://www.3dbrew.org/wiki/AES_Registers) (`ROL128((ROL128(KeyX, 2) ^ KeyY) + C, 87)`), serviços de sistema HLE (`srv:`, `apt:u`, `gsp::Gpu` + fila de interrupções/framebuffers compartilhados, `hid:USER`, `fs:USER`, `dsp::DSP`, `ldr:ro`, `cfg:u`), [GPU PICA200](https://www.3dbrew.org/wiki/GPU/Internal_Registers) e [PICA200 Shader Instruction Set (DVLE)](https://www.3dbrew.org/wiki/Shader_Instruction_Set).
   - [ARM Architecture Reference Manual (ARMv6K / VFPv2)](https://developer.arm.com/).
@@ -215,7 +215,7 @@ Esta política vale para **toda nova integração de console** e para **toda gra
 
 ### Nintendo GameCube (GAMECUBE)
 
-- **Situação no TouEmu:** núcleo **experimental** no módulo Maven `gamecube/` (`org.example.touemu.gamecube`), com Marcos 1–6 concluídos e **primeiro vídeo 3D real em 640×480 verificado em *Luigi's Mansion*** (ainda sem jogabilidade comercial completa).
+- **Situação no TouEmu:** núcleo **experimental** no módulo Maven `gamecube/` (`org.emu.gamecube`), com Marcos 1–6 concluídos e **primeiro vídeo 3D real em 640×480 verificado em *Luigi's Mansion*** (ainda sem jogabilidade comercial completa).
 - **Documentação consultada:**
   - [Yet Another GameCube Documentation (YAGCD)](https://www.gc-forever.com/yagcd/): mapa de memória (MEM1 24 MiB, ARAM 16 MiB, Locked L1 Cache 16 KiB, registros CP/PE/VI/PI/MI/DSP/DI/SI/EXI/AI), Write Gather Pipe (`0xCC008000`), formato de disco (`boot.bin`, `bi2.bin`, `apploader`, `FST`, `.dol`), `IPL.bin` (2 MiB), GPU Flipper (GX FIFO, VCD/VAT, Display Lists, TEV, texturas em blocos incluindo `CMPR`/DXT1, EFB→XFB YUY2), DSP IROM/AI DMA e protocolo Joybus/SI + Memory Card.
   - [IBM PowerPC 750CL / Gekko User's Manual](https://wiibrew.org/wiki/Hardware/Broadway) (ISA PowerPC 32 bits + FPU IEEE 754 + Paired Singles `psq_l`/`psq_st`/`ps_*`).
@@ -383,7 +383,7 @@ Esta política vale para **toda nova integração de console** e para **toda gra
 
 ## Perfil automático de hardware, perfis leves Android e base nativa Vulkan 1.1+ (Otimização 3D · Marco 6 — implementação limpa MIT)
 
-- **Escopo:** ponte JNI nativa C11 limpa `core/src/main/native/touemu_vk.c` + integração CMake/Maven/Gradle (`core/src/main/native/CMakeLists.txt`, `core/pom.xml`, `android/app/build.gradle`) + `NativeVulkan`, `HardwareProfile` (`ProfilePreset`, `ConsoleTuning`, `I3_RX580_DISCRETE_GPU`, perfis desktop genéricos e `ANDROID_LITE`/`ANDROID_BALANCED`) e `GpuRendererConfig` (`Backend.VULKAN`) em `core/`; integração automática em `OpenGlBackendFactory`, `Benchmark` e flags otimizadas nos launchers `jpackage` (`ui/pom.xml`); perfis leves na primeira execução em `android/app/src/main/java/org/example/touemu/android/AndroidSettings.java`.
+- **Escopo:** ponte JNI nativa C11 limpa `core/src/main/native/touemu_vk.c` + integração CMake/Maven/Gradle (`core/src/main/native/CMakeLists.txt`, `core/pom.xml`, `android/app/build.gradle`) + `NativeVulkan`, `HardwareProfile` (`ProfilePreset`, `ConsoleTuning`, `I3_RX580_DISCRETE_GPU`, perfis desktop genéricos e `ANDROID_LITE`/`ANDROID_BALANCED`) e `GpuRendererConfig` (`Backend.VULKAN`) em `core/`; integração automática em `OpenGlBackendFactory`, `Benchmark` e flags otimizadas nos launchers `jpackage` (`ui/pom.xml`); perfis leves na primeira execução em `android/app/src/main/java/org/emu/android/AndroidSettings.java`.
 - **Documentação técnica pública consultada:**
   - [Khronos Vulkan 1.3 / 1.4 C ABI Specification](https://registry.khronos.org/vulkan/) (`vkGetInstanceProcAddr`, `vkCreateInstance`, `vkEnumeratePhysicalDevices`, `vkGetPhysicalDeviceProperties`, `vkGetPhysicalDeviceMemoryProperties`, `vkGetPhysicalDeviceQueueFamilyProperties`, `vkEnumerateDeviceExtensionProperties`, `VK_KHR_dynamic_rendering`, `VK_EXT_graphics_pipeline_library`, `VK_EXT_descriptor_indexing`).
   - [Mesa RADV (AMD Polaris10 / RX 580)](https://docs.mesa3d.org/drivers/radv.html) e [Android NDK Vulkan Guide](https://developer.android.com/ndk/guides/graphics/getting-started) (carregamento dinâmico de `libvulkan.so.1` via `dlopen`/`dlsym` no Linux/Android e `vulkan-1.dll` via `LoadLibraryA`/`GetProcAddress` no Windows, evitando dependência rígida em tempo de compilação).
@@ -490,6 +490,63 @@ Esta política vale para **toda nova integração de console** e para **toda gra
   - **JAudio `DSPINT` diferido por slice (`GameCubeDsp.tickSlice`):** evita tempestade síncrona de IRQ durante o boot IROM e entrega `DSPINT` no próximo slice do escalonador assim que o AI DMA está ativo e `DSPINTMSK` habilitado — destravando o fade-out de BGM em *Luigi's Mansion* pós-`FILE 1` e abrindo a **cutscene 3D completa da Floresta** (`~1.220 draw calls/quadro`).
   - **Batching determinístico na thread de emulação + renderpass persistente + `VkImage` in-place:** funde desenhos consecutivos com estado idêntico antes da cópia de registradores/hash de textura (`253.092` merges na cutscene 3D de *Luigi's Mansion*, `767` merges e apenas `175` aberturas de renderpass em *Pokémon X*), corrige `scW`/`scH` (`x1 - x0`, `y1 - y0`) no scissor Vulkan do GameCube e elimina alocações `String` (`"uTex" + m`) no OpenGL.
   - **Validação diferencial Interpretador vs. JIT Tier 2 (`Marco5Gc3dsPerfTest`):** verifica igualdade bit-a-bit de todos os registradores, flags (`CR`/`CPSR`), memória e invalidação SMC entre interpretador e `GekkoJit` / `Arm11Jit` compilados, além de igualdade pixel-a-pixel entre saída agrupada e não agrupada na RX 580.
+
+---
+
+## Exceção do Decrementador PowerPC 750CL / Gekko (`DEC 0x900`) — Ciclo Precisão & Relógio · Marco 1 (implementação limpa MIT)
+
+- **Escopo:** semântica disparada por borda da exceção do decrementador (`0x8000_0900`) em `GekkoCpu`, `GekkoJit` e `GameCubeConsole` (`gamecube/`), validada por `Marco1GekkoDecrementerTest` (`ui/`).
+- **Documentação técnica pública consultada:**
+  - *IBM PowerPC 750CL / 750CXe RISC Microprocessor User's Manual* — §4.5.10 (*Decrementer Exception 0x00900*) e Tabela 4-2 (*Exception Priorities*: External Interrupt `0x00500` tem prioridade superior à Decrementer Exception `0x00900`).
+- **Emuladores usados como inspiração (apenas ideias/especificações públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (semântica de latch pendente da exceção do decrementador em blocos JIT e preservação da borda `0 → 1` do bit de sinal sob `idle skipping`).
+- **Técnicas adotadas:**
+  - Flag dedicada `decPending` (salva em save states) marcada na transição `0 → 1` do bit 31 (MSB) de `DEC` ou em `mtspr DEC` com valor negativo, preservada enquanto `MSR[EE] = 0` (inclusive sob escrita positiva em `DEC`) e limpa ao tomar `0x8000_0900`.
+  - Separação de `mtspr DEC/TBL/TBU` fora de blocos JIT em `GekkoJit.decodeBlock` e recorte de `idle skip` até `dec == 0` quando `dec >= 0 && EE == 1`, mantendo JIT ativo e sem tempestade de exceções enquanto `dec < 0 && !decPending`.
+
+---
+
+## Modelo de Relógio Fiel ao Hardware e Otimizações de JIT (Ciclo Precisão & Relógio · Marco 2 — implementação limpa MIT)
+
+- **Escopo:** contrato de relógio `ConsoleClock` (`core/`), derivação contínua `Timebase/DEC = ciclos / 12` em `GekkoCpu`/`GameCubeConsole` (`gamecube/`), derivação contínua de `SystemTick` em `Arm11Cpu`/`N3dsConsole`/`N3dsKernelHle` (`3ds/`), política de áudio abaixo de 90% (`SlowSpeedAudioPolicy`, `AudioMenu`, `EmulationLoop`, `EmulatorWindow` em `ui/`), amostragem de baixo custo do Modo Desenvolvedor e compilação nativa de auto-laços + ampliação de cobertura em `GekkoJit` e `Arm11Jit`.
+- **Documentação técnica pública consultada:**
+  - *IBM PowerPC 750CL / Gekko User's Manual* e [YAGCD](https://www.gc-forever.com/yagcd/) (frequência de CPU `486 MHz`, barramento `162 MHz`, `Timebase` / `Decrementer` em `bus / 4 = CPU / 12 = 40,5 MHz`, cadência NTSC `60000/1001 Hz` e PAL `50 Hz`).
+  - [3dbrew — Hardware Timers & `svcGetSystemTick`](https://www.3dbrew.org/wiki/SVC) (clock ARM11 MPCore de `268,123480 MHz` = `4.468.724,666...` ticks por quadro a 60 Hz).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (derivação de `Timebase`/`DEC` a partir dos ciclos reais da CPU sem redução artificial de orçamento, preservação de coerência VI/DSP/DVD/CPU, cache de blocos JIT maior e eliminação de checagens SMC em blocos somente-leitura).
+  - **Citra / Azahar** (derivação do `SystemTick` pelo relógio real de `268,123480 MHz` e compartilhamento de cache de código traduzido entre núcleos/threads ARM11).
+- **Técnicas adotadas:**
+  - **Precisão acima de fluidez (`ConsoleClock`):** orçamento fixo nos ciclos reais do hardware com `CPI` configurável (padrão `1,0`) como única abstração, exibindo a velocidade percentual real na barra de status e silenciando o áudio automaticamente abaixo de 90% (com opção para desacelerar ou manter como está).
+  - **Compilação nativa de auto-laços em bytecode JVM (`GekkoJit` e `Arm11Jit`):** blocos terminados em salto condicional de volta ao próprio início geram um laço JVM nativo dentro de `Block.run(cpu, gpr, mem, budget)`, respeitando o orçamento seguro (`DEC`, `idle skip`, `SMC`) e validado diferencialmente bit-a-bit contra o interpretador (`Marco2ClockAndJitTest`).
+
+---
+
+## Interrupções GSP por Thread, Fila GX e Eventos HID do 3DS (Ciclo Precisão & Relógio · Marco 3 — implementação limpa MIT)
+
+- **Escopo:** filas de interrupção e comandos do GSP por thread (`0..3`), IDs de interrupção 3dbrew (`0..6`), controle de overflow/perdidas, sincronização atômica `LDREX`/`STREX`, eventos/anel do HID e telemetria `GspQueueStatus` em `Pica200Gpu`, `N3dsKernelHle`, `N3dsInput`, `N3dsMemory`, `Arm11Cpu`, `N3dsConsole`, `DeveloperDiagnostics` e `DeveloperDiagnosticsDialog`, validados por `Marco3N3dsGspHidTest`.
+- **Documentação técnica pública consultada:**
+  - [3dbrew — GSP Shared Memory](https://www.3dbrew.org/wiki/GSP_Shared_Memory) (fila de interrupções em `base + clientID × 0x40`, cabeçalho `index`/`count`/`error_code`/`flags`/`missed_pdc0`/`missed_pdc1`, 52 entradas `0x0C..0x3F`, IDs `0=PSC0, 1=PSC1, 2=PDC0, 3=PDC1, 4=PPF, 5=P3D, 6=DMA`, limites `0x20` para PDC e `0x34` para demais IRQs, `FrameBufferInfo` em `+0x200 + clientID × 0x80` e fila de comandos GX em `+0x800 + clientID × 0x200` com `0x00..0x05`).
+  - [3dbrew — GSP Services (`gsp::Gpu`)](https://www.3dbrew.org/wiki/GSP_Services) (`WriteHWRegs`, `WriteHWRegsWithMask`, `WriteHWRegRepeat`, `ReadHWRegs`, `SetBufferSwap`, `FlushDataCache`, `TriggerCmdReqQueue`, `SetLcdForceBlack`, `RegisterInterruptRelayQueue`, `UnregisterInterruptRelayQueue`, `AcquireRight`/`ReleaseRight`).
+  - [3dbrew — HID Shared Memory & `HID:GetIPCHandles`](https://www.3dbrew.org/wiki/HID_Shared_Memory) (escrita do payload antes da publicação do índice `0..7`, timestamps `index0Tick`/`prevIndex0Tick` no wrap do índice 0 e eventos `ONESHOT` `pad0`/`pad1`).
+- **Emuladores usados como inspiração (apenas ideias/especificações públicas, zero cópia ou tradução de código):**
+  - **Citra / Azahar** (roteamento de `PDC0`/`PDC1` para todas as threads registradas vs. IRQs de GPU para a thread com direitos, controle de overflow `0x20`/`0x34` sem descarte silencioso e processamento FIFO de comandos GX com limpeza do cabeçalho).
+- **Técnicas adotadas:**
+  - Emissão FIFO por callback `IntConsumer` sem alocação em `Pica200Gpu.processGspCommandQueue`, preservando ordem e duplicatas de interrupções na mesma fila GX.
+  - Reconciliação sombra (`syncGspQueueConsumption`) para contar com precisão cada tipo de IRQ realmente consumido pelo código ARM11 via `LDREX`/`STREX` sem adicionar custo ao caminho quente de memória.
+
+---
+
+## Núcleo Horizon OS, `ArbitrateAddress` e Escalonador Preemptivo do 3DS (Ciclo Precisão & Relógio · Marco 4 — implementação limpa MIT)
+
+- **Escopo:** máquina de estados real de threads em `Arm11Cpu`, implementação completa de `ArbitrateAddress (SVC 0x22)` (`0..4`), primitivas bloqueantes (`WaitSynchronization1/N`, `ReplyAndReceive`, `EVENT` OneShot/Sticky/Pulse, `TIMER`, `MUTEX`, `SEMAPHORE`, `THREAD` join, `SleepThread`) e escalonador preemptivo por prioridade e afinidade de núcleo (Core 0 + Core 1) em `N3dsKernelHle` e `N3dsConsole`, validados por `Marco4N3dsKernelSchedulerTest`.
+- **Documentação técnica pública consultada:**
+  - [3dbrew — SVC (`ArbitrateAddress 0x22`, `WaitSynchronization1 0x24`, `WaitSynchronizationN 0x25`, `ReplyAndReceive 0x4F`, `Create/Set/Cancel/ClearTimer 0x1A..0x1D`, `Create/ReleaseMutex 0x13/0x14`, `Create/ReleaseSemaphore 0x15/0x16`, `SleepThread 0x0A`, `Get/SetThreadPriority 0x0B/0x0C`, `Get/SetThreadAffinityMask 0x0D/0x0E`, `Get/SetThreadIdealProcessor 0x0F/0x10`, `GetProcessorID 0x11`)](https://www.3dbrew.org/wiki/SVC).
+  - [3dbrew — Synchronization Primitives & Address Arbiter](https://www.3dbrew.org/wiki/Address_Arbiter), [3dbrew — DSP Memory Region & `dsp::DSP` Pipe 2](https://www.3dbrew.org/wiki/DSP_Memory_Region) (regiões duplas `0x1FF40000`/`0x1FF60000` com bit 16 em `ConvertProcessAddressFromDspDram`, contadores de quadro par/ímpar, inteiros *middle-endian* `u32_dsp`, 24× `Input Config` 192 B, 24× `Input Status` 12 B, `BufferQueue` 4 slots e `u16 size` em `ReadPipe`/`ReadPipeIfPossible`), [3dbrew — Y2RU Services](https://www.3dbrew.org/wiki/Y2RU_Services) (`s16`/`u16 transfer_unit` e `transfer_gap`), [3dbrew — PICA200 Fixed/Immediate Attribute Submission (`0x232..0x235`)](https://www.3dbrew.org/wiki/GPU/Internal_Registers) e documentação pública da arquitetura de `LightLock`, `CondVar` e `LightSemaphore` em `libctru` (apenas padrões públicos de algoritmo, zero cópia de código).
+- **Emuladores usados como inspiração (apenas ideias/especificações públicas, zero cópia ou tradução de código):**
+  - **Citra / Azahar** (filas de espera ordenadas por prioridade `(prio, ordem)`, decremento atômico pré-comparação em `DECREMENT_AND_WAIT_IF_LESS_THAN` com invalidação de monitores exclusivos, prazos de timers/timeouts integrados ao relógio de `268,123480 MHz`, liberação automática de mutexes em `ExitThread` e avanço imediato do relógio quando todas as threads estão bloqueadas).
+- **Técnicas adotadas:**
+  - **Bloqueio verdadeiro sem polling:** threads bloqueadas transitam para `WAITING_SYNC`, `WAITING_ARBITER` ou `SLEEPING` e consomem `0` ciclos até sinalização explícita ou vencimento em `processKernelDeadlines()`.
+  - **Escalonador preemptivo com afinidade (`runFrameScheduler`):** seleciona a cada fatia a thread pronta de maior prioridade (menor valor `0..63`, com *round-robin* entre prioridades iguais) compatível com `affinityMask` em Core 0 e Core 1, com preempção imediata (`maybePreemptFor`) e avanço O(1) de `SystemTick` em períodos ociosos.
 
 ---
 

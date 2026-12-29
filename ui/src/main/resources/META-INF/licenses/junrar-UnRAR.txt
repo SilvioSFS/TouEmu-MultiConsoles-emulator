@@ -1,0 +1,12 @@
+Java Unrar (junrar 8.1.2) — UnRAR License Notice
+https://github.com/junrar/junrar
+
+Copyright (c) 2007 innoSysTec (R) GmbH, Germany. All rights reserved.
+Original author: Edmund Wagner.
+
+The UnRAR license applies to all junrar source and binary distributions:
+1. The source code and binaries may be used and redistributed for RAR
+   decompression only.
+2. You are NOT allowed to use this source or binary distribution to re-create
+   the RAR compression algorithm.
+3. The software is provided "as is", without warranty of any kind.

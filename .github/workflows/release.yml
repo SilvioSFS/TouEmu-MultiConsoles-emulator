@@ -136,17 +136,76 @@ jobs:
         env:
           EXTENSION: ${{ matrix.extension }}
           PACKAGE: ${{ matrix.package }}
+          PLATFORM: ${{ matrix.platform }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           jar tf ui/target/jpackage-input/*-jar-with-dependencies.jar | tr -d '\r' > "$RUNNER_TEMP/touemu-classes.txt"
-          for item in nds/NdsConsole n64/N64Console n3ds/N3dsConsole gamecube/GameCubeConsole ui/vulkan/VkContext; do
-            if ! grep -Fxq "org/example/touemu/$item.class" "$RUNNER_TEMP/touemu-classes.txt"; then
+          for item in nds/NdsConsole n64/N64Console n3ds/N3dsConsole gamecube/GameCubeConsole ui/vulkan/VkContext ui/SmokeTestRunner; do
+            if ! grep -Fxq "org/emu/$item.class" "$RUNNER_TEMP/touemu-classes.txt"; then
               echo "::error::Módulo ausente no JAR do instalador: $item"
               exit 1
             fi
           done
+          for notice in \
+            META-INF/THIRD-PARTY-NOTICES.md \
+            META-INF/licenses/mGBA.txt \
+            META-INF/licenses/blip_buf.txt \
+            META-INF/licenses/inih.txt \
+            META-INF/licenses/binjnes.txt \
+            META-INF/licenses/LWJGL.txt \
+            META-INF/licenses/GLFW.txt \
+            META-INF/licenses/SDL3.txt \
+            META-INF/licenses/VMA.txt \
+            META-INF/licenses/shaderc.txt \
+            META-INF/licenses/junrar-UnRAR.txt; do
+            if ! grep -Fxq "$notice" "$RUNNER_TEMP/touemu-classes.txt"; then
+              echo "::error::Aviso de licença ausente no JAR do instalador: $notice"
+              exit 1
+            fi
+          done
+          if [[ "$PLATFORM" == "Linux" ]]; then
+            for lib in \
+              org/emu/core/native/libtouemu_mgba.so \
+              org/emu/core/native/libtouemu_nes.so \
+              org/emu/core/native/libtouemu_vk.so \
+              linux/x64/org/lwjgl/liblwjgl.so \
+              linux/x64/org/lwjgl/shaderc/libshaderc.so \
+              linux/x64/org/lwjgl/sdl/libSDL3.so \
+              linux/x64/org/lwjgl/glfw/libglfw.so \
+              linux/x64/org/lwjgl/opengl/liblwjgl_opengl.so \
+              linux/x64/org/lwjgl/vma/liblwjgl_vma.so; do
+              if ! grep -Fxq "$lib" "$RUNNER_TEMP/touemu-classes.txt"; then
+                echo "::error::Biblioteca nativa Linux ausente no JAR: $lib"
+                exit 1
+              fi
+            done
+            if grep -Eq '^(windows/|linux/arm64/)' "$RUNNER_TEMP/touemu-classes.txt"; then
+              echo "::error::Nativos LWJGL de outra plataforma vazaram para o JAR Linux."
+              exit 1
+            fi
+          else
+            for lib in \
+              org/emu/core/native/touemu_mgba.dll \
+              org/emu/core/native/touemu_nes.dll \
+              org/emu/core/native/touemu_vk.dll \
+              windows/x64/org/lwjgl/lwjgl.dll \
+              windows/x64/org/lwjgl/shaderc/shaderc.dll \
+              windows/x64/org/lwjgl/sdl/SDL3.dll \
+              windows/x64/org/lwjgl/glfw/glfw.dll \
+              windows/x64/org/lwjgl/opengl/lwjgl_opengl.dll \
+              windows/x64/org/lwjgl/vma/lwjgl_vma.dll; do
+              if ! grep -Fxq "$lib" "$RUNNER_TEMP/touemu-classes.txt"; then
+                echo "::error::Biblioteca nativa Windows ausente no JAR: $lib"
+                exit 1
+              fi
+            done
+            if grep -Eq '^(linux/|windows/arm64/)' "$RUNNER_TEMP/touemu-classes.txt"; then
+              echo "::error::Nativos LWJGL de outra plataforma vazaram para o JAR Windows."
+              exit 1
+            fi
+          fi
           if grep -Eiq '(^|/)BIOS/|boot9\.bin|boot11\.bin|aes_keys\.txt|IPL\.bin|shared_font\.bin|dsp_rom\.bin|dsp_coef\.bin|vulkansdk|VulkanSDK|\.spv$|\.vkcache$' "$RUNNER_TEMP/touemu-classes.txt"; then
             echo "::error::Arquivo proprietário de BIOS, chave ou SDK Vulkan encontrado no JAR do instalador."
             exit 1
@@ -158,6 +217,59 @@ jobs:
           fi
           mkdir -p dist
           cp -- "${packages[0]}" "dist/TouEmu-$VERSION-$PACKAGE"
+
+      - name: Teste de fumaça do instalador Linux (.deb)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          deb="dist/TouEmu-$VERSION-$PACKAGE"
+          smoke_dir="$RUNNER_TEMP/deb-smoke"
+          rm -rf "$smoke_dir"
+          mkdir -p "$smoke_dir"
+          dpkg-deb -f "$deb" Depends | grep -q 'libvulkan1'
+          dpkg-deb -x "$deb" "$smoke_dir"
+          test -x "$smoke_dir/opt/touemu/bin/TouEmu"
+          test -s "$smoke_dir/opt/touemu/lib/app/THIRD-PARTY-NOTICES.md"
+          "$smoke_dir/opt/touemu/bin/TouEmu" --smoke-test --out "$smoke_dir/smoke.txt"
+          grep -Fxq "SMOKE_TEST_OK" "$smoke_dir/smoke.txt"
+
+      - name: Teste de fumaça do instalador Windows (.exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Resolve-Path "dist\TouEmu-$env:VERSION-$env:PACKAGE").Path
+          $instProc = Start-Process -FilePath $installer -ArgumentList '/qn', '/norestart' -Wait -PassThru
+          if ($instProc.ExitCode -ne 0) {
+            throw "Instalação silenciosa do instalador Windows falhou com código $($instProc.ExitCode)."
+          }
+          $appExe = Join-Path $env:ProgramFiles 'TouEmu\TouEmu.exe'
+          $notices = Join-Path $env:ProgramFiles 'TouEmu\app\THIRD-PARTY-NOTICES.md'
+          if (-not (Test-Path $appExe -PathType Leaf)) {
+            throw "Executável instalado ausente: $appExe"
+          }
+          if (-not (Test-Path $notices -PathType Leaf)) {
+            throw "THIRD-PARTY-NOTICES.md ausente na instalação Windows: $notices"
+          }
+          $smokeOut = Join-Path $env:RUNNER_TEMP 'win-smoke.txt'
+          Remove-Item -Force -ErrorAction SilentlyContinue $smokeOut
+          $smokeProc = Start-Process -FilePath $appExe -ArgumentList '--smoke-test', '--out', $smokeOut -Wait -PassThru
+          if (Test-Path $smokeOut) {
+            Get-Content $smokeOut
+          }
+          if ($smokeProc.ExitCode -ne 0) {
+            throw "Smoke test do instalador Windows falhou com código $($smokeProc.ExitCode)."
+          }
+          if (-not (Select-String -Path $smokeOut -Pattern '^SMOKE_TEST_OK$' -Quiet)) {
+            throw 'SMOKE_TEST_OK ausente na saída do instalador Windows.'
+          }
 
       - name: Enviar artefato
         uses: actions/upload-artifact@v7.0.2
@@ -246,6 +358,31 @@ jobs:
               )] | select(length == 1) | .[0].outputFile
             ' "$metadata")
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$output/$filename"
+            apk_entries="$RUNNER_TEMP/apk-$abi-entries.txt"
+            unzip -Z1 "$output/$filename" > "$apk_entries"
+            if [[ "$abi" == "universal" ]]; then
+              expected_abis=(arm64-v8a armeabi-v7a x86_64)
+            else
+              expected_abis=("$abi")
+            fi
+            for target_abi in "${expected_abis[@]}"; do
+              for lib in libtouemu_mgba.so libtouemu_nes.so libtouemu_vk.so; do
+                if ! grep -Fxq "lib/$target_abi/$lib" "$apk_entries"; then
+                  echo "::error::Biblioteca nativa ausente no APK ($abi): lib/$target_abi/$lib"
+                  exit 1
+                fi
+              done
+            done
+            for asset in TouEmu.txt mGBA.txt blip_buf.txt inih.txt binjnes.txt THIRD-PARTY-NOTICES.md; do
+              if ! grep -Fxq "assets/licenses/$asset" "$apk_entries"; then
+                echo "::error::Aviso de licença ausente no APK ($abi): assets/licenses/$asset"
+                exit 1
+              fi
+            done
+            if grep -Eiq '(^|/)org/lwjgl/|BIOS/|boot9\.bin|boot11\.bin|aes_keys\.txt|IPL\.bin|shared_font\.bin|dsp_rom\.bin|dsp_coef\.bin|VulkanSDK' "$apk_entries"; then
+              echo "::error::Dependência desktop ou arquivo proprietário encontrado no APK ($abi)."
+              exit 1
+            fi
             cp -- "$output/$filename" "dist/TouEmu-$VERSION-android-$abi.apk"
           done
 

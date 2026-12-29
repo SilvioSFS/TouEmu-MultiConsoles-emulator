@@ -22,7 +22,7 @@ As extensões alternativas aceitam os mesmos dados de cartucho da tabela. Por ex
 
 ### Cabeçalhos de DS e N64
 
-No DS, o [RomLoader](../core/src/main/java/org/example/touemu/core/RomLoader.java) compara o CRC dos bytes `0x000` a `0x15D` com o valor em `0x15E`. Os descritores em `0x20` e `0x30` indicam a localização e o tamanho das seções ARM9 e ARM7. Um erro de CRC ou de seção fora da ROM ocorre antes da execução. Após validar o cabeçalho, a [inicialização direta](BIOS.md#inicialização-direta-do-ds) identifica imagens já decifradas e usa a BIOS ARM7 local para áreas seguras cifradas. O campo `0x6C` contém o CRC16 da área segura original. As seções ainda precisam de destinos de memória implementados.
+No DS, o [RomLoader](../core/src/main/java/org/emu/core/RomLoader.java) compara o CRC dos bytes `0x000` a `0x15D` com o valor em `0x15E`. Os descritores em `0x20` e `0x30` indicam a localização e o tamanho das seções ARM9 e ARM7. Um erro de CRC ou de seção fora da ROM ocorre antes da execução. Após validar o cabeçalho, a [inicialização direta](BIOS.md#inicialização-direta-do-ds) identifica imagens já decifradas e usa a BIOS ARM7 local para áreas seguras cifradas. O campo `0x6C` contém o CRC16 da área segura original. As seções ainda precisam de destinos de memória implementados.
 
 No N64, os quatro primeiros bytes do cartucho determinam a conversão, independentemente da extensão de N64 usada.
 
@@ -61,7 +61,7 @@ Na janela principal, DS e N64 carregam o arquivo ao abrir a ROM e gravam altera�
 
 A prévia carrega o arquivo ao abrir o cartucho principal e grava alterações ao fechar. Para fazê-lo manualmente, use **Sessão → Salvar dados do cartucho** ou **Carregar dados do cartucho**. O segundo DS conserva os dados só durante a sessão. No Android, o aplicativo usa o [armazenamento privado](ANDROID.md#nintendo-ds-e-nintendo-64-no-celular).
 
-O [leitor de saves](../core/src/main/java/org/example/touemu/core/ExperimentalConsole.java) rejeita tamanhos desconhecidos. Um arquivo de SRAM isolado não contém os blocos dos Controller Paks.
+O [leitor de saves](../core/src/main/java/org/emu/core/ExperimentalConsole.java) rejeita tamanhos desconhecidos. Um arquivo de SRAM isolado não contém os blocos dos Controller Paks.
 
 No N64, escolha **Preferências → Memória de novos cartuchos do N64** antes de abrir um jogo sem save. A seleção vale para novos arquivos até ser alterada. O padrão é SRAM e preserva o formato anterior de 160 KiB. Os demais totais são 131.584 bytes para EEPROM 4 Kbit, 133.120 para EEPROM 16 Kbit e 262.144 para FlashRAM. Um save válido define o tipo pelo tamanho em bytes e prevalece sobre o menu. Para testar outra capacidade, feche o jogo e guarde uma cópia do arquivo anterior fora da pasta de saves.
 
@@ -69,7 +69,7 @@ No N64, escolha **Preferências → Memória de novos cartuchos do N64** antes d
 
 **Emulação → Estados salvos…** usa `~/.emulador/games/<sha256-da-rom>/` e guarda os cinco slots em `slot1.state` a `slot5.state`. `auto.state` é o slot dedicado ao estado automático. Os arquivos incluem uma miniatura de 120 × 80, data, versão do TouEmu, plataforma e o estado do núcleo (em DS, N64, GameCube `TGCS` e 3DS `T3DS`, serializado com páginas esparsas de 4 KiB e CRC32). O TouEmu confere esses dados e a integridade do estado antes de restaurá-lo. Já **F5/F7** salva ou carrega o estado rápido em memória. Estados ficam indisponíveis durante o cabo link e o netplay.
 
-**Preferências → Estado automático** grava a cada 30 segundos durante a partida, na troca de jogo e ao fechar a janela. Ao abrir a mesma ROM, o TouEmu tenta restaurar o slot automático. Em GBA, GB/GBC e NES, a gravação independente do save de bateria `.sav` segue pendente. [Caminhos previstos para saves de bateria](../core/src/main/java/org/example/touemu/core/SaveStorage.java)
+**Preferências → Estado automático** grava a cada 30 segundos durante a partida, na troca de jogo e ao fechar a janela. Ao abrir a mesma ROM, o TouEmu tenta restaurar o slot automático. Em GBA, GB/GBC e NES, a gravação independente do save de bateria `.sav` segue pendente. [Caminhos previstos para saves de bateria](../core/src/main/java/org/emu/core/SaveStorage.java)
 
 ## Códigos de trapaça
 
@@ -85,7 +85,7 @@ No desktop, abra **Sessão → Trapaças…** nas prévias experimentais ou **Em
 | **GameCube** | Gecko / Action Replay parcial | `XXXXXXXX XXXXXXXX` com prefixo `00` (8 bits), `02` (16 bits) ou `04` (32 bits) em MEM1 (`0x80000000..0x817FFFFF`) |
 | **3DS** | Gateway / Action Replay parcial | `XXXXXXXX XXXXXXXX` com prefixo `0` (32 bits), `1` (16 bits) ou `2` (8 bits) em endereços mapeados |
 
-O [interpretador de códigos](../ui/src/main/java/org/example/touemu/ui/ExperimentalCheats.java) aplica escritas incondicionais ao cartucho principal antes de cada quadro do DS e do N64 na janela principal. Na prévia, faz isso antes de cada lote de instruções. O endereço deve estar alinhado à largura da escrita e caber na RAM principal do DS (`0x02000000` a `0x023FFFFF`) ou nos 4 MiB de RDRAM do N64. Comandos condicionais e sequências avançadas ficam de fora.
+O [interpretador de códigos](../ui/src/main/java/org/emu/ui/ExperimentalCheats.java) aplica escritas incondicionais ao cartucho principal antes de cada quadro do DS e do N64 na janela principal. Na prévia, faz isso antes de cada lote de instruções. O endereço deve estar alinhado à largura da escrita e caber na RAM principal do DS (`0x02000000` a `0x023FFFFF`) ou nos 4 MiB de RDRAM do N64. Comandos condicionais e sequências avançadas ficam de fora.
 
 Cada `X` representa um dígito hexadecimal. Para aplicar um código, use a revisão da ROM à qual ele se destina. [Decodificação do Game Genie](https://tuxnes.sourceforge.net/gamegenie.html) · [Código-fonte do mGBA 0.10.5](https://github.com/mgba-emu/mgba/tree/0.10.5/src)
 

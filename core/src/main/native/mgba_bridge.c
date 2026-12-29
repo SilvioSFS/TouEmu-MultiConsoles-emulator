@@ -89,7 +89,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     return JNI_VERSION_1_6;
 }
 
-JNIEXPORT jint JNICALL Java_org_example_touemu_core_MgbaConsole_configureCheats(
+JNIEXPORT jint JNICALL Java_org_emu_core_MgbaConsole_configureCheats(
         JNIEnv* env, jclass type, jlong handle, jobjectArray codes) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mCheatDevice* device = session->core->cheatDevice(session->core);
@@ -146,7 +146,7 @@ static void destroySession(struct Session* session) {
     free(session);
 }
 
-JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_openCore(
+JNIEXPORT jlong JNICALL Java_org_emu_core_MgbaConsole_openCore(
         JNIEnv* env, jclass type, jboolean gba, jbyteArray bytes) {
     struct Session* session = calloc(1, sizeof(*session));
     if (!session) {
@@ -188,7 +188,7 @@ JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_openCore(
     return (jlong) (intptr_t) session;
 }
 
-JNIEXPORT jboolean JNICALL Java_org_example_touemu_core_MgbaConsole_loadBios(
+JNIEXPORT jboolean JNICALL Java_org_emu_core_MgbaConsole_loadBios(
         JNIEnv* env, jclass type, jlong handle, jbyteArray bytes) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mCore* core = session->core;
@@ -214,7 +214,7 @@ JNIEXPORT jboolean JNICALL Java_org_example_touemu_core_MgbaConsole_loadBios(
     return JNI_TRUE;
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_resetCore(
+JNIEXPORT void JNICALL Java_org_emu_core_MgbaConsole_resetCore(
         JNIEnv* env, jclass type, jlong handle) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mCore* core = session->core;
@@ -233,14 +233,14 @@ JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_resetCore(
     memset(session->pixels, 0, sizeof(session->pixels));
 }
 
-JNIEXPORT jdouble JNICALL Java_org_example_touemu_core_MgbaConsole_coreFrameRate(
+JNIEXPORT jdouble JNICALL Java_org_emu_core_MgbaConsole_coreFrameRate(
         JNIEnv* env, jclass type, jlong handle) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mCore* core = session->core;
     return (double) core->frequency(core) / core->frameCycles(core);
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_runCoreFrame(
+JNIEXPORT void JNICALL Java_org_emu_core_MgbaConsole_runCoreFrame(
         JNIEnv* env, jclass type, jlong handle, jint keys, jintArray pixels) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mCore* core = session->core;
@@ -249,14 +249,14 @@ JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_runCoreFrame(
     copyVideo(env, session, pixels);
 }
 
-JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_openLink(
+JNIEXPORT jlong JNICALL Java_org_emu_core_MgbaConsole_openLink(
         JNIEnv* env, jclass type, jlong firstHandle, jlong secondHandle) {
     struct Session* first = (struct Session*) (intptr_t) firstHandle;
     struct Session* second = (struct Session*) (intptr_t) secondHandle;
     return (jlong) (intptr_t) touEmuLinkOpen(first->core, second->core);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_example_touemu_core_MgbaConsole_runLinkedFrame(
+JNIEXPORT jboolean JNICALL Java_org_emu_core_MgbaConsole_runLinkedFrame(
         JNIEnv* env, jclass type, jlong link, jlong firstHandle, jlong secondHandle,
         jint firstKeys, jint secondKeys, jintArray firstPixels, jintArray secondPixels) {
     if (!touEmuLinkRunFrame((struct TouEmuLink*) (intptr_t) link, firstKeys, secondKeys)) {
@@ -267,19 +267,19 @@ JNIEXPORT jboolean JNICALL Java_org_example_touemu_core_MgbaConsole_runLinkedFra
     return JNI_TRUE;
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_closeLink(
+JNIEXPORT void JNICALL Java_org_emu_core_MgbaConsole_closeLink(
         JNIEnv* env, jclass type, jlong link) {
     touEmuLinkClose((struct TouEmuLink*) (intptr_t) link);
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_fixCoreClock(
+JNIEXPORT void JNICALL Java_org_emu_core_MgbaConsole_fixCoreClock(
         JNIEnv* env, jclass type, jlong handle) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     session->core->rtc.override = RTC_FIXED;
     session->core->rtc.value = INT64_C(946728000000); // 2000-01-01T12:00Z.
 }
 
-JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_coreCalendar(
+JNIEXPORT jlong JNICALL Java_org_emu_core_MgbaConsole_coreCalendar(
         JNIEnv* env, jclass type, jlong handle) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mRTCSource* rtc = &session->core->rtc.d;
@@ -312,7 +312,7 @@ static uint64_t hashSession(uint64_t hash, struct Session* session, void* state)
     return touEmuChecksumBytes(hash, session->pixels, session->width * session->height * sizeof(color_t));
 }
 
-JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_linkedFingerprint(
+JNIEXPORT jlong JNICALL Java_org_emu_core_MgbaConsole_linkedFingerprint(
         JNIEnv* env, jclass type, jlong link, jlong firstHandle, jlong secondHandle) {
     struct Session* first = (struct Session*) (intptr_t) firstHandle;
     struct Session* second = (struct Session*) (intptr_t) secondHandle;
@@ -330,7 +330,7 @@ JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_linkedFingerpri
     return (jlong) hash;
 }
 
-JNIEXPORT jbyteArray JNICALL Java_org_example_touemu_core_MgbaConsole_captureCoreState(
+JNIEXPORT jbyteArray JNICALL Java_org_emu_core_MgbaConsole_captureCoreState(
         JNIEnv* env, jclass type, jlong handle) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mCore* core = session->core;
@@ -369,7 +369,7 @@ JNIEXPORT jbyteArray JNICALL Java_org_example_touemu_core_MgbaConsole_captureCor
     return snapshot;
 }
 
-JNIEXPORT jboolean JNICALL Java_org_example_touemu_core_MgbaConsole_restoreCoreState(
+JNIEXPORT jboolean JNICALL Java_org_emu_core_MgbaConsole_restoreCoreState(
         JNIEnv* env, jclass type, jlong handle, jbyteArray snapshot, jintArray pixels) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mCore* core = session->core;
@@ -412,13 +412,13 @@ JNIEXPORT jboolean JNICALL Java_org_example_touemu_core_MgbaConsole_restoreCoreS
     return restored ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jboolean JNICALL Java_org_example_touemu_core_MgbaConsole_coreRumbleActive(
+JNIEXPORT jboolean JNICALL Java_org_emu_core_MgbaConsole_coreRumbleActive(
         JNIEnv* env, jclass type, jlong handle) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     return session->rumble.active ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_configureSampleRate(
+JNIEXPORT void JNICALL Java_org_emu_core_MgbaConsole_configureSampleRate(
         JNIEnv* env, jclass type, jlong handle, jint sampleRate) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mCore* core = session->core;
@@ -434,13 +434,13 @@ JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_configureSampleR
     }
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_enableTrack(
+JNIEXPORT void JNICALL Java_org_emu_core_MgbaConsole_enableTrack(
         JNIEnv* env, jclass type, jlong handle, jint id, jboolean enabled) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     session->core->enableAudioChannel(session->core, (size_t) id, enabled == JNI_TRUE);
 }
 
-JNIEXPORT jint JNICALL Java_org_example_touemu_core_MgbaConsole_drainCoreSamples(
+JNIEXPORT jint JNICALL Java_org_emu_core_MgbaConsole_drainCoreSamples(
         JNIEnv* env, jclass type, jlong handle, jshortArray destination) {
     struct Session* session = (struct Session*) (intptr_t) handle;
     struct mCore* core = session->core;
@@ -460,7 +460,7 @@ JNIEXPORT jint JNICALL Java_org_example_touemu_core_MgbaConsole_drainCoreSamples
     return 2 * count;
 }
 
-JNIEXPORT jint JNICALL Java_org_example_touemu_core_MgbaConsole_readCoreMemory8(
+JNIEXPORT jint JNICALL Java_org_emu_core_MgbaConsole_readCoreMemory8(
         JNIEnv* env, jclass type, jlong handle, jint address) {
     (void) env;
     (void) type;
@@ -469,7 +469,7 @@ JNIEXPORT jint JNICALL Java_org_example_touemu_core_MgbaConsole_readCoreMemory8(
     return (jint) (core->rawRead8(core, (uint32_t) address, -1) & 0xFFu);
 }
 
-JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_readCoreRegister(
+JNIEXPORT jlong JNICALL Java_org_emu_core_MgbaConsole_readCoreRegister(
         JNIEnv* env, jclass type, jlong handle, jstring name) {
     (void) type;
     struct Session* session = (struct Session*) (intptr_t) handle;
@@ -487,7 +487,7 @@ JNIEXPORT jlong JNICALL Java_org_example_touemu_core_MgbaConsole_readCoreRegiste
     return ok ? (jlong) (uint64_t) value : -1;
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_core_MgbaConsole_closeCore(
+JNIEXPORT void JNICALL Java_org_emu_core_MgbaConsole_closeCore(
         JNIEnv* env, jclass type, jlong handle) {
     destroySession((struct Session*) (intptr_t) handle);
 }

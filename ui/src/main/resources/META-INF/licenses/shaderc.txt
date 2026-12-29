@@ -1,0 +1,14 @@
+Shaderc / SPIRV-Tools / glslang (packaged via org.lwjgl:lwjgl-shaderc)
+
+Copyright 2015-2026 The Shaderc Authors (Google LLC).
+Copyright 2014-2026 The Khronos Group Inc.
+
+Shaderc and SPIRV-Tools are licensed under the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0).
+
+glslang includes components under Apache License 2.0, BSD-3-Clause, and MIT
+licenses (https://github.com/KhronosGroup/glslang/blob/main/LICENSE.txt).
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the Apache License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES
+OR CONDITIONS OF ANY KIND, either express or implied.

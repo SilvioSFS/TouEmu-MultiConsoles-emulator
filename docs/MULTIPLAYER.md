@@ -46,7 +46,7 @@ Cada lado aguarda as entradas do quadro correspondente. O atraso adiciona quadro
 
 Somente o primeiro DS fornece o áudio, as capturas e o [save em disco](FORMATOS.md#saves-de-ds-e-n64). Ao desconectar o segundo, os dados de bateria dele são descartados.
 
-A simulação [DsWireless](../nds/src/main/java/org/example/touemu/nds/DsWireless.java) transfere quadros sem criptografia entre os buffers Wi-Fi dos dois ARM7 no mesmo processo. Os testes confirmaram a transferência e a sinalização de interrupção. Busca de partidas, pareamento, anúncios de rede, comandos de multiplayer dos jogos e temporização do rádio continuam pendentes. Abrir duas telas não confirma uma partida entre jogos comerciais.
+A simulação [DsWireless](../nds/src/main/java/org/emu/nds/DsWireless.java) transfere quadros sem criptografia entre os buffers Wi-Fi dos dois ARM7 no mesmo processo. Os testes confirmaram a transferência e a sinalização de interrupção. Busca de partidas, pareamento, anúncios de rede, comandos de multiplayer dos jogos e temporização do rádio continuam pendentes. Abrir duas telas não confirma uma partida entre jogos comerciais.
 
 ### N64 com até quatro jogadores
 

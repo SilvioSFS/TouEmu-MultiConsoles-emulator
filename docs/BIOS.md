@@ -67,23 +67,23 @@ Cada console usa uma única pasta por vez. Não há busca automática em Downloa
 
 Coloque os arquivos soltos ou o pacote `Nintendo DS Bios and Firmware.rar` diretamente na pasta ativa. O desktop dá preferência aos arquivos soltos válidos.
 
-O [leitor do DS](../nds/src/main/java/org/example/touemu/nds/DsFirmware.java) aceita extensões `.bin` e `.rom` sem distinguir maiúsculas e minúsculas. Ignora espaços, pontos, hífens, parênteses e sublinhados no nome. Na mesma pasta, prefere `bios7.bin`, `bios9.bin` e `firmware.bin`. Se uma cópia tiver tamanho incorreto, mostra o caminho, a contagem de bytes e o tamanho esperado e continua procurando. O relatório indica quais arquivos foram usados. Em telas menores, role o texto para ver todas as linhas.
+O [leitor do DS](../nds/src/main/java/org/emu/nds/DsFirmware.java) aceita extensões `.bin` e `.rom` sem distinguir maiúsculas e minúsculas. Ignora espaços, pontos, hífens, parênteses e sublinhados no nome. Na mesma pasta, prefere `bios7.bin`, `bios9.bin` e `firmware.bin`. Se uma cópia tiver tamanho incorreto, mostra o caminho, a contagem de bytes e o tamanho esperado e continua procurando. O relatório indica quais arquivos foram usados. Em telas menores, role o texto para ver todas as linhas.
 
-Para cada componente ainda ausente ou inválido, o [leitor do desktop](../ui/src/main/java/org/example/touemu/ui/DsBiosArchive.java) usa [Junrar](https://github.com/junrar/junrar) para ler apenas `biosnds7.rom`, `biosnds9.rom` e `firmware.bin` na raiz desse RAR. Os dados ficam em memória. Se o pacote tiver senha, volumes ou subpastas, extraia manualmente os três arquivos na pasta ativa. Mantenha os arquivos pessoais fora do Git.
+Para cada componente ainda ausente ou inválido, o [leitor do desktop](../ui/src/main/java/org/emu/ui/DsBiosArchive.java) usa [Junrar](https://github.com/junrar/junrar) para ler apenas `biosnds7.rom`, `biosnds9.rom` e `firmware.bin` na raiz desse RAR. Os dados ficam em memória. Se o pacote tiver senha, volumes ou subpastas, extraia manualmente os três arquivos na pasta ativa. Mantenha os arquivos pessoais fora do Git.
 
 ### Inicialização direta do DS
 
 **Arquivo aceito** confirma a leitura e o tamanho esperado. Na janela principal, consulte **Arquivo → BIOS → Verificar BIOS do DS…**. A inicialização direta copia as seções do cartucho, sem abrir o menu do firmware. Com os arquivos disponíveis, os núcleos usam as BIOS para interrupções e chamadas de sistema. O ARM7 também lê o firmware via SPI e usa a calibração de toque. A BIOS ARM7 fornece os dados necessários para decifrar cartuchos protegidos.
 
 - **Sem criptografia** — Imagens sem área segura, áreas vazias e imagens já decifradas podem iniciar sem os três arquivos. O TouEmu reconhece o marcador de área já verificada e evita uma segunda decifração.
-- **Com criptografia** — Para a [área segura do DS](https://mgba-emu.github.io/gbatek/#dscartridgesecurearea), o núcleo confere o CRC16 declarado antes da decifração. A [implementação KEY1](../nds/src/main/java/org/example/touemu/nds/DsSecureArea.java) combina dados da BIOS ARM7 local com o identificador do cartucho, decifra os primeiros 2 KiB e valida a identificação interna antes de carregar as seções ARM9 e ARM7. A preparação ocorre em uma cópia privada em memória. A ROM, o ZIP e o identificador dos saves continuam inalterados.
+- **Com criptografia** — Para a [área segura do DS](https://mgba-emu.github.io/gbatek/#dscartridgesecurearea), o núcleo confere o CRC16 declarado antes da decifração. A [implementação KEY1](../nds/src/main/java/org/emu/nds/DsSecureArea.java) combina dados da BIOS ARM7 local com o identificador do cartucho, decifra os primeiros 2 KiB e valida a identificação interna antes de carregar as seções ARM9 e ARM7. A preparação ocorre em uma cópia privada em memória. A ROM, o ZIP e o identificador dos saves continuam inalterados.
 - **Falha ao abrir** — Se faltar a BIOS ARM7 necessária, selecione a pasta correta. Se a verificação de integridade falhar, confira o cartucho. Se a identificação interna falhar, confira também o conteúdo da BIOS ARM7. A ausência de CRC em imagens caseiras permite o carregamento de código comum sem uma identificação válida de área cifrada.
 
 A preparação da área segura não cobre o modo DSi nem garante que o jogo seja executável. Sem os arquivos, a emulação parcial de serviços e a calibração padrão permitem testar alguns homebrews. Outros programas podem parar. [Validação do DS](ESTADO-DO-PROJETO.md#marco-2--nintendo-ds-na-janela-principal)
 
 ### Inicialização do N64
 
-O [N64](../n64/src/main/java/org/example/touemu/n64/N64Console.java) usa boot HLE como padrão, mesmo sem `pif.rom`. A PIF ROM é inspecionada e ainda não é executada. Para [variantes reconhecidas do IPL3](https://fileformats.org/code/firmware/n64/cic/), o núcleo simula a transferência inicial de 1 MiB para a RAM e inicia o programa. Para as demais, executa o código de inicialização do próprio cartucho na memória do RSP. Os arquivos do acessório **Mr. Backup Z64** têm outro formato e não servem como `pif.rom`.
+O [N64](../n64/src/main/java/org/emu/n64/N64Console.java) usa boot HLE como padrão, mesmo sem `pif.rom`. A PIF ROM é inspecionada e ainda não é executada. Para [variantes reconhecidas do IPL3](https://fileformats.org/code/firmware/n64/cic/), o núcleo simula a transferência inicial de 1 MiB para a RAM e inicia o programa. Para as demais, executa o código de inicialização do próprio cartucho na memória do RSP. Os arquivos do acessório **Mr. Backup Z64** têm outro formato e não servem como `pif.rom`.
 
 [Referência do DS](https://mgba-emu.github.io/gbatek/) · [Mapa de memória do N64](https://n64.readthedocs.io/) · [Manual do Mr. Backup Z64](https://www.manualslib.com/manual/889946/Harrison-Electronics-Mr-Backup-Z64.html)
 
@@ -127,4 +127,4 @@ bios.gbc=bios/gbc_bios.bin
 
 Erros de configuração ou de leitura, como permissão negada, podem interromper o carregamento e aparecer em diálogo. Se o caminho salvo se tornou obsoleto ao mover o arquivo, selecione a nova localização pelo menu.
 
-[Resolução dos caminhos em BiosSettings](../ui/src/main/java/org/example/touemu/ui/BiosSettings.java) · [Validação em BootRom](../core/src/main/java/org/example/touemu/core/BootRom.java) · [Mensagens da janela](../ui/src/main/java/org/example/touemu/ui/EmulatorWindow.java).
+[Resolução dos caminhos em BiosSettings](../ui/src/main/java/org/emu/ui/BiosSettings.java) · [Validação em BootRom](../core/src/main/java/org/emu/core/BootRom.java) · [Mensagens da janela](../ui/src/main/java/org/emu/ui/EmulatorWindow.java).

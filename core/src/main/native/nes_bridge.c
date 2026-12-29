@@ -15,7 +15,7 @@ struct NesSession {
     float dcLevel;
 };
 
-JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_configureCheats(
+JNIEXPORT void JNICALL Java_org_emu_nes_NesConsole_configureCheats(
         JNIEnv* env, jclass type, jlong handle, jintArray data) {
     struct NesSession* session = (struct NesSession*)(intptr_t) handle;
     Emulator* core = session->core;
@@ -71,7 +71,7 @@ static void copyVideo(JNIEnv* env, struct NesSession* session, jintArray pixels)
     (*env)->SetIntArrayRegion(env, pixels, 0, SCREEN_WIDTH * SCREEN_HEIGHT, session->argb);
 }
 
-JNIEXPORT jlong JNICALL Java_org_example_touemu_nes_NesConsole_openCore(
+JNIEXPORT jlong JNICALL Java_org_emu_nes_NesConsole_openCore(
         JNIEnv* env, jclass type, jbyteArray rom, jint sampleRate) {
     jsize size = (*env)->GetArrayLength(env, rom);
     struct NesSession* session = calloc(1, sizeof(*session));
@@ -103,13 +103,13 @@ JNIEXPORT jlong JNICALL Java_org_example_touemu_nes_NesConsole_openCore(
     return (jlong)(intptr_t) session;
 }
 
-JNIEXPORT jdouble JNICALL Java_org_example_touemu_nes_NesConsole_coreFrameRate(
+JNIEXPORT jdouble JNICALL Java_org_emu_nes_NesConsole_coreFrameRate(
         JNIEnv* env, jclass type, jlong handle) {
     struct NesSession* session = (struct NesSession*)(intptr_t) handle;
     return (double) session->core->master_ticks_per_second / session->core->master_ticks_per_frame;
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_runCoreFrame(
+JNIEXPORT void JNICALL Java_org_emu_nes_NesConsole_runCoreFrame(
         JNIEnv* env, jclass type, jlong handle, jint keys, jint secondKeys, jintArray pixels) {
     struct NesSession* session = (struct NesSession*)(intptr_t) handle;
     Emulator* core = session->core;
@@ -140,7 +140,7 @@ JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_runCoreFrame(
     }
 }
 
-JNIEXPORT jbyteArray JNICALL Java_org_example_touemu_nes_NesConsole_captureCoreState(
+JNIEXPORT jbyteArray JNICALL Java_org_emu_nes_NesConsole_captureCoreState(
         JNIEnv* env, jclass type, jlong handle) {
     struct NesSession* session = (struct NesSession*)(intptr_t) handle;
     FileData state;
@@ -158,7 +158,7 @@ JNIEXPORT jbyteArray JNICALL Java_org_example_touemu_nes_NesConsole_captureCoreS
     return snapshot;
 }
 
-JNIEXPORT jboolean JNICALL Java_org_example_touemu_nes_NesConsole_restoreCoreState(
+JNIEXPORT jboolean JNICALL Java_org_emu_nes_NesConsole_restoreCoreState(
         JNIEnv* env, jclass type, jlong handle, jbyteArray snapshot, jintArray pixels) {
     struct NesSession* session = (struct NesSession*)(intptr_t) handle;
     Emulator* core = session->core;
@@ -191,7 +191,7 @@ JNIEXPORT jboolean JNICALL Java_org_example_touemu_nes_NesConsole_restoreCoreSta
     return JNI_TRUE;
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_resetCore(
+JNIEXPORT void JNICALL Java_org_emu_nes_NesConsole_resetCore(
         JNIEnv* env, jclass type, jlong handle) {
     struct NesSession* session = (struct NesSession*)(intptr_t) handle;
     emulator_set_reset(session->core, true);
@@ -200,7 +200,7 @@ JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_resetCore(
     session->pcmOffset = 0;
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_configureSampleRate(
+JNIEXPORT void JNICALL Java_org_emu_nes_NesConsole_configureSampleRate(
         JNIEnv* env, jclass type, jlong handle, jint sampleRate) {
     struct NesSession* session = (struct NesSession*)(intptr_t) handle;
     emulator_get_audio_buffer(session->core)->frequency = sampleRate;
@@ -208,7 +208,7 @@ JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_configureSampleRat
     session->pcmOffset = 0;
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_enableTrack(
+JNIEXPORT void JNICALL Java_org_emu_nes_NesConsole_enableTrack(
         JNIEnv* env, jclass type, jlong handle, jint id, jboolean enabled) {
     struct NesSession* session = (struct NesSession*)(intptr_t) handle;
     Emulator* core = session->core;
@@ -221,7 +221,7 @@ JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_enableTrack(
     core->s.a.update |= bit;
 }
 
-JNIEXPORT jint JNICALL Java_org_example_touemu_nes_NesConsole_drainCoreSamples(
+JNIEXPORT jint JNICALL Java_org_emu_nes_NesConsole_drainCoreSamples(
         JNIEnv* env, jclass type, jlong handle, jshortArray destination) {
     struct NesSession* session = (struct NesSession*)(intptr_t) handle;
     unsigned capacity = (unsigned) (*env)->GetArrayLength(env, destination);
@@ -234,7 +234,7 @@ JNIEXPORT jint JNICALL Java_org_example_touemu_nes_NesConsole_drainCoreSamples(
     return (jint) count;
 }
 
-JNIEXPORT jint JNICALL Java_org_example_touemu_nes_NesConsole_peekCoreByte(
+JNIEXPORT jint JNICALL Java_org_emu_nes_NesConsole_peekCoreByte(
         JNIEnv* env, jclass type, jlong handle, jint address) {
     (void) env;
     (void) type;
@@ -250,7 +250,7 @@ JNIEXPORT jint JNICALL Java_org_example_touemu_nes_NesConsole_peekCoreByte(
     return 0;
 }
 
-JNIEXPORT void JNICALL Java_org_example_touemu_nes_NesConsole_closeCore(
+JNIEXPORT void JNICALL Java_org_emu_nes_NesConsole_closeCore(
         JNIEnv* env, jclass type, jlong handle) {
     destroySession((struct NesSession*)(intptr_t) handle);
 }

@@ -23,7 +23,7 @@ def signing = ['KEYSTORE_PATH', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'
 def signedRelease = signing.values().every { it }
 
 android {
-    namespace 'org.example.touemu.android'
+    namespace 'org.emu.android'
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -33,7 +33,7 @@ android {
     ndkVersion '28.2.13676358'
 
     defaultConfig {
-        applicationId 'org.example.touemu'
+        applicationId 'org.emu'
         minSdk 33
         targetSdk 37
         versionName touemuVersion

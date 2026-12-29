@@ -56,11 +56,17 @@ if(UNIX AND NOT ANDROID AND NOT APPLE)
 endif()
 
 if(NOT ANDROID)
-    set(native_resources "${JAVA_OUTPUT}/org/example/touemu/core/native")
+    set(native_resources "${JAVA_OUTPUT}/org/emu/core/native")
     set_target_properties(touemu_mgba touemu_nes touemu_vk PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "$<1:${native_resources}>"
         RUNTIME_OUTPUT_DIRECTORY "$<1:${native_resources}>")
+    if(WIN32)
+        # Ensure Windows DLL names always match System.mapLibraryName() (touemu_*.dll) on both MSVC and MinGW.
+        set_target_properties(touemu_mgba touemu_nes touemu_vk PROPERTIES PREFIX "")
+    endif()
     configure_file("${mgba_SOURCE_DIR}/LICENSE" "${JAVA_OUTPUT}/META-INF/licenses/mGBA.txt" COPYONLY)
+    configure_file("${mgba_SOURCE_DIR}/res/licenses/blip_buf.txt" "${JAVA_OUTPUT}/META-INF/licenses/blip_buf.txt" COPYONLY)
+    configure_file("${mgba_SOURCE_DIR}/res/licenses/inih.txt" "${JAVA_OUTPUT}/META-INF/licenses/inih.txt" COPYONLY)
     configure_file("${binjnes_directory}/LICENSE" "${JAVA_OUTPUT}/META-INF/licenses/binjnes.txt" COPYONLY)
 else()
     target_link_libraries(touemu_nes PRIVATE m)

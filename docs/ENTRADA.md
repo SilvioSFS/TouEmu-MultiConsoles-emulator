@@ -20,7 +20,7 @@ O SDL3 inclui um banco de mapeamentos para controles Xbox, PlayStation, Nintendo
 
 ## Controles de DS e N64
 
-Antes de abrir o jogo, vá a **Controles → Configurar e testar…** na janela principal. Em **Console**, escolha **NDS** ou **N64**. Confira o jogador e o perfil. Estes são os [padrões do jogador 1](../ui/src/main/java/org/example/touemu/ui/InputBindings.java) sem personalizações.
+Antes de abrir o jogo, vá a **Controles → Configurar e testar…** na janela principal. Em **Console**, escolha **NDS** ou **N64**. Confira o jogador e o perfil. Estes são os [padrões do jogador 1](../ui/src/main/java/org/emu/ui/InputBindings.java) sem personalizações.
 
 | Ação | Teclado ou mouse | Gamepad padronizado |
 | --- | --- | --- |
@@ -75,4 +75,4 @@ Em GBA, GB/GBC e NES, o estado rápido guarda um ponto em RAM para o cartucho at
 
 Os perfis são gravados em `~/.emulador/controles.properties`. O TouEmu usa o identificador do modelo do SDL e inclui o número de série quando disponível. Controles iguais sem número de série compartilham o perfil. A configuração geral anterior continua sendo a base do jogador 1. O perfil de um controle tem precedência sobre o padrão daquela plataforma, e o perfil específico de console e controle tem precedência sobre o perfil do mesmo controle em **Todos**.
 
-[Persistência](../ui/src/main/java/org/example/touemu/ui/ControlSettings.java) · [Captura e teste](../ui/src/main/java/org/example/touemu/ui/InputDialog.java) · [Detecção SDL3](../ui/src/main/java/org/example/touemu/ui/GamepadBackend.java).
+[Persistência](../ui/src/main/java/org/emu/ui/ControlSettings.java) · [Captura e teste](../ui/src/main/java/org/emu/ui/InputDialog.java) · [Detecção SDL3](../ui/src/main/java/org/emu/ui/GamepadBackend.java).

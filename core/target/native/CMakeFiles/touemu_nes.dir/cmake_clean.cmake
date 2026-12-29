@@ -1,6 +1,6 @@
 file(REMOVE_RECURSE
-  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/org/example/touemu/core/native/libtouemu_nes.pdb"
-  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/org/example/touemu/core/native/libtouemu_nes.so"
+  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/org/emu/core/native/libtouemu_nes.pdb"
+  "/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/core/target/classes/org/emu/core/native/libtouemu_nes.so"
   "CMakeFiles/touemu_nes.dir/binjnes-source/src/cartdb.c.o"
   "CMakeFiles/touemu_nes.dir/binjnes-source/src/cartdb.c.o.d"
   "CMakeFiles/touemu_nes.dir/binjnes-source/src/common.c.o"

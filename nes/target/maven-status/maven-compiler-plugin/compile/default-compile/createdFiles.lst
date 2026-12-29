@@ -1,2 +1,2 @@
-org/example/touemu/nes/GameGenie.class
-org/example/touemu/nes/NesConsole.class
+org/emu/nes/GameGenie.class
+org/emu/nes/NesConsole.class

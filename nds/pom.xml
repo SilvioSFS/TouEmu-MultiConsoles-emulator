@@ -4,7 +4,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.example</groupId>
+        <groupId>org.emu</groupId>
         <artifactId>TouEmu</artifactId>
         <version>0.1.0</version>
     </parent>

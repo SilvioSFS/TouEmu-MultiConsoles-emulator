@@ -18,14 +18,14 @@ tem quatro modos (DualShock 4, receptor/XInput, Switch Pro e Android).
 
 | Arquivo | Papel |
 | --- | --- |
-| [GamepadBackend.java](../ui/src/main/java/org/example/touemu/ui/GamepadBackend.java) | Abre os dispositivos pelo SDL, lê botões, eixos e hats e expõe o `Gamepad` para a interface |
-| [InputController.java](../ui/src/main/java/org/example/touemu/ui/InputController.java) | Consulta o backend em um `Timer` do Swing, resolve perfis e envia os botões a cada porta `Input` |
-| [ControlSettings.java](../ui/src/main/java/org/example/touemu/ui/ControlSettings.java) | Lê e grava `~/.emulador/controles.properties` (perfis por console, jogador e dispositivo) |
-| [InputBindings.java](../ui/src/main/java/org/example/touemu/ui/InputBindings.java) | Mapeia ações (`ControlAction`) para teclas e controles de gamepad, com padrões e zona morta por analógico |
-| [PadControl.java](../ui/src/main/java/org/example/touemu/ui/PadControl.java) | Representa botão, eixo (positivo/negativo) ou direção de hat |
-| [InputDialog.java](../ui/src/main/java/org/example/touemu/ui/InputDialog.java) | Diálogo **Controles → Configurar e testar…**: remapeamento, zona morta e teste de vibração |
-| [ExperimentalControls.java](../ui/src/main/java/org/example/touemu/ui/ExperimentalControls.java) | Entrada das prévias de DS e N64, com portas por jogador |
-| [MainActivity.java](../android/app/src/main/java/org/example/touemu/android/MainActivity.java) | Entrada do Android: `dispatchKeyEvent` e `onGenericMotionEvent` |
+| [GamepadBackend.java](../ui/src/main/java/org/emu/ui/GamepadBackend.java) | Abre os dispositivos pelo SDL, lê botões, eixos e hats e expõe o `Gamepad` para a interface |
+| [InputController.java](../ui/src/main/java/org/emu/ui/InputController.java) | Consulta o backend em um `Timer` do Swing, resolve perfis e envia os botões a cada porta `Input` |
+| [ControlSettings.java](../ui/src/main/java/org/emu/ui/ControlSettings.java) | Lê e grava `~/.emulador/controles.properties` (perfis por console, jogador e dispositivo) |
+| [InputBindings.java](../ui/src/main/java/org/emu/ui/InputBindings.java) | Mapeia ações (`ControlAction`) para teclas e controles de gamepad, com padrões e zona morta por analógico |
+| [PadControl.java](../ui/src/main/java/org/emu/ui/PadControl.java) | Representa botão, eixo (positivo/negativo) ou direção de hat |
+| [InputDialog.java](../ui/src/main/java/org/emu/ui/InputDialog.java) | Diálogo **Controles → Configurar e testar…**: remapeamento, zona morta e teste de vibração |
+| [ExperimentalControls.java](../ui/src/main/java/org/emu/ui/ExperimentalControls.java) | Entrada das prévias de DS e N64, com portas por jogador |
+| [MainActivity.java](../android/app/src/main/java/org/emu/android/MainActivity.java) | Entrada do Android: `dispatchKeyEvent` e `onGenericMotionEvent` |
 
 ### Detecção e abertura
 
@@ -110,11 +110,11 @@ em hardware aparece como **não verificado** na [tabela de compatibilidade](#4-t
    o SDL informa `STANDARD`/`UNKNOWN`, exposto como `family()`. A interface mostra o tipo detectado
    ao lado do nome.
 4. **Tela de diagnóstico.** Novo item **Controles → Diagnóstico do controle…**
-   ([GamepadDiagnostics.java](../ui/src/main/java/org/example/touemu/ui/GamepadDiagnostics.java)):
+   ([GamepadDiagnostics.java](../ui/src/main/java/org/emu/ui/GamepadDiagnostics.java)):
    nome, tipo detectado, conexão, GUID, chave do perfil, mapeamento (padrão/bruto), vibração,
    bateria, botões, direcional e eixos em tempo real, com **Copiar relatório**.
 5. **Assistente de mapeamento.** Novo item **Controles → Mapear controle…**
-   ([MappingWizard.java](../ui/src/main/java/org/example/touemu/ui/MappingWizard.java)): conduz
+   ([MappingWizard.java](../ui/src/main/java/org/emu/ui/MappingWizard.java)): conduz
    etapa por etapa e grava um perfil por dispositivo. Um controle **genérico sem mapeamento
    conhecido** abre o assistente sozinho (uma vez por dispositivo).
 6. **Latência.** O `poll()` roda em uma **thread própria** de polling (`TouEmu controles`, 4 ms),
@@ -130,7 +130,7 @@ em hardware aparece como **não verificado** na [tabela de compatibilidade](#4-t
    passado ao SDL com `SDL_AddGamepadMapping`, permitindo corrigir o mapeamento de um modelo
    específico sem alterar o código. Veja a [seção 6](#6-sobrescrita-de-mapeamento-por-guid).
 10. **Android.** A lógica de eixos e gatilhos foi isolada em
-    [AndroidGamepadMapper.java](../android/app/src/main/java/org/example/touemu/android/AndroidGamepadMapper.java)
+    [AndroidGamepadMapper.java](../android/app/src/main/java/org/emu/android/AndroidGamepadMapper.java)
     (testável em JVM). Em `MainActivity`, `AXIS_LTRIGGER`/`AXIS_BRAKE` e
     `AXIS_RTRIGGER`/`AXIS_GAS` são normalizados usando o intervalo do `InputDevice` (cobrindo
     gatilhos em repouso em `-1` ou `0`): no N64 o gatilho esquerdo aciona `Z` (alinhado a

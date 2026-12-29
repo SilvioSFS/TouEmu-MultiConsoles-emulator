@@ -4,8 +4,8 @@ No desktop, abra **Preferências → Temas por console…**. Escolha **GBA**, **
 
 As prévias experimentais têm dois temas incluídos no JAR, com logos e ícones próprios.
 
-- [DS · Polar](../ui/src/main/resources/org/example/touemu/ui/themes/nds.json) usa uma moldura clara de portátil com uma dobradiça entre as telas. A separação acompanha os layouts vertical e horizontal, desaparece em tela única e fica fora da área de toque. O segundo DS local usa o mesmo tema.
-- [N64 · Grafite](../ui/src/main/resources/org/example/touemu/ui/themes/n64.json) usa cinza e quatro portas decorativas em verde, azul, vermelho e amarelo. As cores das portas seguem `frame_accent`, `accent`, `button_edge` e `warning`, respectivamente.
+- [DS · Polar](../ui/src/main/resources/org/emu/ui/themes/nds.json) usa uma moldura clara de portátil com uma dobradiça entre as telas. A separação acompanha os layouts vertical e horizontal, desaparece em tela única e fica fora da área de toque. O segundo DS local usa o mesmo tema.
+- [N64 · Grafite](../ui/src/main/resources/org/emu/ui/themes/n64.json) usa cinza e quatro portas decorativas em verde, azul, vermelho e amarelo. As cores das portas seguem `frame_accent`, `accent`, `button_edge` e `warning`, respectivamente.
 
 O formato da moldura acompanha o console. A captura do jogo mantém a imagem original sem a moldura. Se já houver outro jogo aberto, fechar a prévia restaura os menus desse jogo.
 

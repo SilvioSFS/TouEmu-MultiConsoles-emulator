@@ -8,6 +8,117 @@ opções de modo desempenho, limites no Android e fontes técnicas consultadas.
 > usando apenas especificações públicas e técnicas arquiteturais descritas publicamente. Nenhum
 > código foi copiado ou traduzido de projetos terceiros.
 
+## Ciclo Precisão & Relógio GC/3DS — Marco 2: Relógio fiel ao hardware (`486 MHz` / `268,12 MHz`), MIPS reais e otimizações de JIT
+
+Medido em **27 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB com `RADV POLARIS10` / Vulkan 1.4.318, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`), com **Modo Desenvolvedor DESLIGADO** e **CPI = 1,0** (único parâmetro configurável frente ao hardware real, via `-Dtouemu.cpi.gc` e `-Dtouemu.cpi.3ds`; **nenhuma opção reduz ciclos por quadro**).
+
+### Modelo de relógio e fórmula da porcentagem de velocidade
+
+- **Nintendo GameCube (`ConsoleClock.gameCube`):**
+  - Clock real da CPU Gekko: **`486.000.000 Hz` (`486 MHz`)**; `Timebase` e `Decrementer` derivados diretamente dos ciclos executados na razão exata **`ciclos / 12` (`40,5 MHz`)** (verificada nos benchmarks: `486.486.000 / 40.540.500 = 12,0000`).
+  - Orçamento real por quadro: **`8.108.100 ciclos/quadro`** em NTSC (`60000/1001 ≈ 59,94006 Hz` → `675.675` ticks de TB/quadro) e **`9.720.000 ciclos/quadro`** em PAL (`50,0 Hz` → `810.000` ticks de TB/quadro), divididos em 15 fatias coerentes com VI, DSP, DVD e áudio.
+  - Alvo de 100% com `CPI = 1,0`: **`486,00 MIPS` efetivos**.
+- **Nintendo 3DS (`ConsoleClock.n3ds`):**
+  - Clock real da CPU ARM11 MPCore: **`268.123.480 Hz` (`268,12 MHz`)**; `SystemTick` derivado continuamente dos ciclos executados (acumulador fracionário de `4.468.724,666...` ciclos/quadro → exatamente `268.123.480` ticks em 60 quadros).
+  - Alvo de 100% com `CPI = 1,0`: **`268,12 MIPS` efetivos**.
+- **Conta da porcentagem de velocidade exibida na barra de status:**
+
+$$\text{Velocidade (\%)} = \frac{\text{MIPS efetivos}}{\text{Clock real (MHz)} / \text{CPI}} \times 100 = \frac{\text{Tempo emulado}}{\text{Tempo de parede}} \times 100$$
+
+> **Nota sobre comparação com marcos anteriores:** os benchmarks anteriores do GameCube (`~74–84 FPS`) usavam um teto artificial de `500.000` instruções/quadro (`~30 MHz`, 16,2× abaixo do Gekko real). A partir do Marco 2, o orçamento é **100% fiel ao hardware real** (`8,108M` ciclos/quadro no GameCube e `4,469M` ciclos/quadro no 3DS), priorizando precisão absoluta sobre fluidez artificial.
+
+### Desempenho real medido (Antes vs. Depois das otimizações de JIT — DevMode OFF, Vulkan RX 580)
+
+| Console / Cenário (ROM externa ao Git) | Fase JIT | Tempo parede (`emu`) | FPS real | **Velocidade (%)** | **MIPS efetivos** (conta) | MIPS ativos (sem idle) | Blocos JIT | Fallbacks interp. | Taxa de ligação |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| **GameCube** · *Luigi's Mansion* (`q 30..90`, `60 q`, `486 MHz`) | Antes (Marco 2 base) | `5,916 s` (`1,001 s`) | `10,14` | **`16,92%`** | `82,23` (`82,23 / 486,00`) | `52,60` (`36,0% idle`) | `512` (teto) | `9.029.870` | `57,0%` |
+| **GameCube** · *Luigi's Mansion* (`q 30..90`, `60 q`, `486 MHz`) | **Depois (JIT Marco 2)** | **`4,340 s`** (`1,001 s`) | **`13,82`** | **`23,06%` (+36,3%)** | **`112,08`** (`112,08 / 486,00`) | **`71,69`** (`36,0% idle`) | `2.048` | **`2.473.514` (-72,6%)** | **`78,2%` (+21,2 pp)** |
+| **3DS** · *Pokémon X* boot ativo (`q 0..20`, `20 q`, `268,12 MHz`) | Antes (Marco 2 base) | `1,867 s` (`0,333 s`) | `10,71` | **`17,85%`** | `47,87` (`47,87 / 268,12`) | `10,07` (Core 0) | `398` | `1.028.997` | `91,9%` |
+| **3DS** · *Pokémon X* boot ativo (`q 0..20`, `20 q`, `268,12 MHz`) | **Depois (JIT Marco 2)** | **`1,341 s`** (`0,333 s`) | **`14,92`** | **`24,87%` (+39,3%)** | **`66,67`** (`66,67 / 268,12`) | **`14,03`** (Core 0) | `1.680` | **`143.887` (-86,0%)** | `91,8%` |
+| **3DS** · *Pokémon X* estável (`q 20..60`, `40 q`, `268,12 MHz`) | Antes (Marco 2 base) | `1,317 s` (`0,667 s`) | `30,37` | **`50,62%`** | `135,73` (`135,73 / 268,12`) | `1,35` (Core 0) | `512` (teto) | `1.177.042` | `91,8%` |
+| **3DS** · *Pokémon X* estável (`q 20..60`, `40 q`, `268,12 MHz`) | **Depois (JIT Marco 2)** | **`0,839 s`** (`0,667 s`) | **`47,67`** | **`79,44%` (+56,9%)** | **`213,01`** (`213,01 / 268,12`) | `2,12` (Core 0) | `2.048` | **`195.281` (-83,4%)** | `91,9%` |
+
+### Otimizações de JIT aplicadas e custo do Modo Desenvolvedor
+
+- **Otimizações de `GekkoJit` e `Arm11Jit` (validadas diferencialmente bit-a-bit contra os interpretadores em `Marco2ClockAndJitTest`):**
+  1. **Ampliação de capacidade e blocos maiores:** cache de `32.768` entradas, blocos de até `128` instruções, `COMPILE_THRESHOLD = 48`, teto de `2.048` classes compiladas e `MIN_JIT_BLOCK_INSNS = 2`; `Arm11Jit` compartilhado entre Core 0, Core 1 e todas as worker threads (evitando recompilar os mesmos blocos em cada thread).
+  2. **Compilação nativa de auto-laços (self-loops) em bytecode JVM:** blocos com salto condicional de volta ao próprio início executam todas as iterações dentro de um único método compilado `Block.run(cpu, gpr, mem, budget)` até sair do laço ou esgotar o orçamento seguro (respeitando `DEC`, `idle skip` e `SMC`), eliminando a saída de método a cada iteração.
+  3. **Cobertura ampliada de instruções em bytecode:** `bc`, `blr`, `mfspr/mtspr LR/CTR`, `slw`/`srw`/`sraw`/`srawi`/`rlwimi`, `lbzx`/`lhzx`/`lhax`/`stbx`/`sthx` no `GekkoJit` (além de pular checagem SMC intra-bloco em blocos somente-leitura e manter `hasDecHandler` cacheado em `GameCubeMemory`); `B`/`BL` condicional, `BX Rm`, ALU com shift imediato (`LSL`/`LSR`/`ASR`/`ROR`), `CMN`, `TST`, `MUL`/`MLA`, `LDR`/`STR`/`LDRB`/`STRB` com pré/pós-indexação, writeback e registrador de deslocamento no `Arm11Jit`.
+- **Custo do Modo Desenvolvedor (medido em *Luigi's Mansion*, `q 30..90`):**
+  - **Desligado:** `4,340 s` (`13,82 FPS`, `23,06%`, `112,08 MIPS` efetivos) — caminho quente livre de histograma e rastreamento por instrução.
+  - **Ligado (amostragem 1-a-cada-64 blocos + cauda de 32 instr. no fim do quadro):** `4,227 s` (`14,19 FPS`, `23,68%`, `115,08 MIPS` efetivos) — diferença dentro da variância normal (~2,6%), confirmando custo desprezível tanto desligado quanto ligado.
+- **Gargalo restante documentado com honestidade:** com o clock fiel de `486 MHz` no GameCube (`CPI = 1,0`), o `i3-8100` atinge **`23,06%` (`112,08 MIPS`)** em *Luigi's Mansion* porque `2.048` blocos já atingem o teto de classes compiladas e instruções de ponto flutuante (`lfs`/`psq_l`/FPU) e encadeamento entre blocos distintos ainda retornam ao dispatcher Java; no 3DS em regime estável (*Pokémon X*), já alcança **`79,44%` (`213,01 MIPS` / `47,67 FPS`)**.
+
+### Atualização — Marco 3 (3DS: interrupções GSP 3dbrew, `TriggerCmdReqQueue` FIFO e despertar direcionado de eventos)
+
+Medido em **28 de dezembro de 2026** no mesmo hardware (`i3-8100`, `RX 580` Vulkan 1.4.318, DevMode OFF, `CPI = 1,0`, relógio real `268,123480 MHz`):
+
+| Cenário 3DS (*Pokémon X*, ROM externa ao Git) | Marco 2 → Marco 3 (Tempo parede / `emu`) | FPS real | **Velocidade (%)** | **MIPS efetivos** | Trabalho gráfico (`draws` / `xfers`) |
+| --- | --- | ---: | ---: | ---: | --- |
+| Boot ativo (`q 0..20`, `20 q`) | `1,341 s` → `1,844 s` (`0,333 s`) | `14,92` → `10,84` | `24,87%` → `18,07%` | `66,67` → `48,46` | `114 / 12` → **`324 / 28` (+184% draws, +133% xfers)** |
+| Regime estável (`q 20..60`, `40 q`) | `0,839 s` → **`0,581 s`** (`0,667 s`) | `47,67` → **`68,87`** | `79,44%` → **`114,78%` (+44,5%)** | `213,01` → **`307,75`** | `1.440 / 52` → **`3.844 / 108` (+167% draws, +108% xfers)** |
+
+- **Por que o regime estável superou `100%` (e o boot ficou mais pesado em draws):** ao corrigir os IDs permutados (`PPF=4`, `P3D=5`, `DMA=6`), remover o sono artificial ao acordar do evento GSP e eliminar despertares espúrios em `WaitSynchronizationN`, *Pokémon X* passou a concluir **100%** das interrupções `PSC0`/`PSC1`/`PPF`/`P3D` sem girar esperando sinais trocados — iniciando a renderização completa das duas telas já nos primeiros 20 quadros e atingindo **`114,78%`** em regime estável com mais que o dobro de chamadas de desenho.
+
+### Atualização — Marco 4 (3DS: `ArbitrateAddress` 0..4, bloqueio real sem polling e escalonador preemptivo por prioridade/afinidade)
+
+Medido em **28 de dezembro de 2026** no mesmo hardware (`Intel Core i3-8100`, `RX 580` Vulkan 1.4.318, **DevMode OFF**, `CPI = 1,0`, relógio exato `268,123480 MHz`, zero underclocking):
+
+| Cenário 3DS (*Pokémon X*, ROM externa ao Git) | Marco 3 → Marco 4 (Tempo parede / `emu`) | FPS real | **Velocidade (%)** | **MIPS efetivos** (conta) | Instruções ativas (`dInsns`) | Trabalho gráfico (`draws` / `xfers`) |
+| --- | --- | ---: | ---: | --- | ---: | --- |
+| Boot ativo (`q 0..20`, `20 q`) | `1,844 s` → **`1,423 s`** (`0,333 s`) | `10,84` → **`14,05`** | `18,07%` → **`23,42%` (+29,6%)** | `48,46` → **`62,79`** (`62,79 / 268,12`) | `19.929.189` (`link 92,0%`) | `324 / 28` → **`422 / 30` (+30% draws)** |
+| Regime estável (`q 20..80`, `60 q` = `1,000 s`) | `0,581 s` (`40 q`) → **`0,815 s`** (`60 q`) | `68,87` → **`73,64`** | `114,78%` → **`122,73%` (+6,9%)** | `307,75` → **`329,06`** (`329,06 / 268,12`) | **`4.272.637`** (`link 91,6%`) | **`5.702 / 150`** (`dSysTick=268.123.480` exatos) |
+
+- **Eliminação completa do polling de núcleo:** em 120 quadros de *Pokémon X* (DevMode ON: `3,84 s` / `31,25 FPS`), `Worker #2` (`srv:notif`) executou apenas **`150`** instruções e `Worker #3` (`apt:notif`/`apt:resume`) apenas **`517`** instruções; quando todas as threads estão legitimamente bloqueadas em `ArbitrateAddress`/`WaitSync1`/`WaitSyncN`, o escalonador avança `SystemTick` em O(1) até o próximo prazo ou VBlank sem desperdiçar um único ciclo de CPU do host, entregando **`122,73%`** de velocidade real com `268.123.480` ticks/s exatos.
+
+### Atualização — Marco 5 (Empacotamento LWJGL por plataforma, `-Dsun.java2d.opengl=true` vs. XRender e G1GC vs. ZGC geracional)
+
+Medido em **28 de dezembro de 2026** no mesmo hardware (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan 1.4.318, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`), com **DevMode OFF**, **Vulkan 2×** e relógios exatos de hardware (`486 MHz` no GameCube; `268,123480 MHz` no 3DS; `CPI = 1,0`).
+
+#### 1. Comparação G1GC vs. ZGC geracional (com JFR `jdk.GCPhasePause`, `-Xmx2g` e `-Xmx3g`)
+
+| Console / Cenário (ROM externa ao Git) | Configuração GC / Heap | FPS real | **Velocidade (%)** | **1% mais lento** (`p99/máx`) | Pausas JFR (`qtd` / total / **máx**) | Heap em uso | **RSS pico (SO)** |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **GameCube** · *Luigi's Mansion* (`20 + 50 q`) | `G1GC -Xmx2g` | `10,46` | `17,45%` | `4,09 FPS` (`244,47 ms`) | `6` / `54,07 ms` / `23,16 ms` | `132 MiB` | `350,8 MiB` |
+| **GameCube** · *Luigi's Mansion* (`20 + 50 q`) | **`G1GC -Xmx3g` (adotado)** | **`10,61`** | **`17,70%`** | **`6,56 FPS` (`152,39 ms`)** | `5` / `30,22 ms` / **`9,61 ms` (-58,5%)** | `133 MiB` | `363,2 MiB` |
+| **GameCube** · *Luigi's Mansion* (`20 + 50 q`) | `ZGC geracional -Xmx2g` | `9,43` | `15,73%` (`-9,8%`) | `5,39 FPS` (`185,61 ms`) | `5` / `0,048 ms` / `0,012 ms` | `160 MiB` | `396,2 MiB` |
+| **GameCube** · *Luigi's Mansion* (`20 + 50 q`) | `ZGC geracional -Xmx3g` | `10,48` | `17,48%` | `5,96 FPS` (`167,67 ms`) | `0` / `0,000 ms` / `0,000 ms` | `204 MiB` | `406,8 MiB` |
+| **3DS** · *Pokémon X* (`20 + 80 q`) | `G1GC -Xmx2g` | **`84,29`** | **`140,48%`** | `33,12 FPS` (`30,19 ms`) | `9` / `73,08 ms` / `16,45 ms` | `189 MiB` | `414,3 MiB` |
+| **3DS** · *Pokémon X* (`20 + 80 q`) | **`G1GC -Xmx3g` (adotado)** | `79,93` | `133,21%` | `33,42 FPS` (`29,92 ms`) | `10`\* / `77,38 ms` / `13,72 ms` | `223 MiB` | `409,8 MiB` |
+| **3DS** · *Pokémon X* (`20 + 80 q`) | `ZGC geracional -Xmx2g` | `83,66` | `139,43%` | **`35,73 FPS` (`27,98 ms`)** | `5` / `0,066 ms` / `0,022 ms` | `298 MiB` | `470,9 MiB` |
+| **3DS** · *Pokémon X* (`20 + 80 q`) | `ZGC geracional -Xmx3g` | `76,42` | `127,36%` | `21,36 FPS` (`46,81 ms`) | `5` / `0,048 ms` / `0,014 ms` | `265 MiB` | `507,0 MiB` |
+
+\* No 3DS com `G1GC -Xmx3g`, todas as `10` pausas ocorreram durante os 20 quadros de aquecimento; durante a janela medida de 80 quadros houve **`0` pausas de GC**.
+
+- **Decisão fundamentada nos launchers (`ui/pom.xml`):**
+  1. **Manter G1GC (`-XX:+UseG1GC -XX:MaxGCPauseMillis=10 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1`) e elevar o teto de heap para `-Xmx3g`:** em 4 núcleos (`i3-8100`), o ZGC geracional entrega pausas sub-milissegundo (`≤ 0,022 ms`), porém suas barreiras de carga consomem mais CPU (queda de `-9,8%` em `-Xmx2g` no GameCube e `-4,4%` em `-Xmx3g` no 3DS) e `+45` a `+100 MiB` a mais de RSS, enquanto elevar o G1GC de `2 GiB` para **`3 GiB`** cortou a maior pausa do GameCube em **`-58,5%`** (`23,16 ms → 9,61 ms`), subiu o `1% mais lento` de `4,09` para **`6,56 FPS`** e entregou a maior velocidade no GameCube (`17,70%`).
+  2. **Compatibilidade entre JDK 21 (CI) e JDK 24+/27:** no OpenJDK 21 (runtime Temurin embarcado pelo `jpackage`), o ZGC geracional exige `-XX:+UseZGC -XX:+ZGenerational`, flag que foi removida e causa falha de inicialização no OpenJDK 24+/27 (`Unrecognized VM option 'ZGenerational'`). O G1GC com `-Xmx3g` funciona sem alterações em JDK 17, 21, 24 e 27.
+
+#### 2. Avaliação da remoção de `-Dsun.java2d.opengl=true` (Linux)
+
+| Configuração Java2D (Linux headless, `OpenJDK 27.0.1.0.3`, RX 580) | Blit `640×480 → 1280×960` (`ms/q`, 180 q) | Inicialização Vulkan (`VkContext`) | Inicialização OpenGL (`GlContext`) |
+| --- | ---: | ---: | ---: |
+| Com `-Dsun.java2d.opengl=true` (anterior) | `2,325 ms/q` | `443,6 ms` | `130,8 ms` |
+| **Sem `-Dsun.java2d.opengl=true` (atual; launcher usa `-Dsun.java2d.xrender=true`)** | **`2,309 ms/q`** | `476,9 ms` | **`125,8 ms`** |
+
+- **Decisão:** `-Dsun.java2d.opengl=true` foi removido de `Main.java` e substituído por **`-Dsun.java2d.xrender=true`** no perfil `jpackage-linux` (`ui/pom.xml`). A medição confirma desempenho idêntico no blit 2D sem o risco conhecido de contenção GLX/Mesa/Wayland contra os contextos EGL/Vulkan do LWJGL. *Nota honesta:* a renderização visual da janela Swing sob XRender em monitor X11/Wayland ao vivo fica marcada como **não verificada** neste ambiente sem `DISPLAY`.
+
+#### 3. Redução de tamanho por perfis LWJGL específicos da plataforma (`ui/pom.xml`)
+
+| Artefato Linux x86-64 | Antes (LWJGL 4 plataformas no mesmo JAR) | Depois (perfil `lwjgl-linux-x64`) | Redução |
+| --- | ---: | ---: | ---: |
+| Fat JAR (`ui-0.1.0-jar-with-dependencies.jar`) | `35.388.824 B` (`33,75 MiB`) | **`21.669.686 B` (`20,67 MiB`)** | **`-38,8%` (`-13,08 MiB`)** |
+| Instalador `.deb` (`touemu_0.1.0-1_amd64.deb`) | `~53 MiB` | **`42.015.330 B` (`40,07 MiB`)** | **`-24%`** |
+| Nativos LWJGL de outras plataformas no JAR | 18 artefatos (`windows`, `linux-arm64`, `windows-arm64`) | **`0`** | **`-100%`** |
+
+### Fechamento — Marco 6 (Resumo consolidado do ciclo Precisão & Relógio GC/3DS e gargalos restantes para jogabilidade)
+
+| Eixo | Linha de base do ciclo (relógio real `CPI = 1,0`) | Estado no Marco 6 (`org.emu`, Vulkan RX 580, DevMode OFF) | Gap honesto até jogabilidade real (`100%`) |
+| --- | --- | --- | --- |
+| **GameCube** (*Luigi's Mansion*, `486 MHz` reais) | Tela preta (`DEC` `1/6,27M`); após corrigir `DEC`: `16,92%` (`82,23 effMIPS`) | **`17,7–23,1%`** (`112,08 effMIPS`, `G1 -Xmx3g` pausa máx `9,61 ms`, razão `TB = 12,0000` exata) | **Não jogável:** faltam **`~4,3×`** de ganho em CPU Gekko para atingir `100%` (`486 MIPS`) no `i3-8100` (compilar FPU/paired-singles no `GekkoJit`, encadeamento direto entre blocos distintos, remover teto de `2.048` classes) + `EFB→Tex` sem readback síncrono e DSP AX/JAudio completo. |
+| **3DS** (*Pokémon X*, `268,12 MHz` reais) | `PSC0/PSC1/PPF/P3D` `0` atendidas + polling em `ArbitrateAddress`; boot `17,85%`, estável `50,62%` | Boot **`23,42%`** (`62,79 effMIPS`), menus estáveis **`122,7–140,5%`** (`329+ effMIPS`, `0` polling, `0` IRQs GSP perdidas); **cenas 3D comerciais `~7 FPS` e tela preta** (validação do usuário) | **Não jogável:** faltam execução de bytecode de **Geometry Shader (`GSH`, `0x280..0x2AF`)** no PICA200 (causa da tela preta em cenas 3D) e aceleração do `Arm11Jit` (VFPv2/encadeamento) + renderização PICA200 nas cenas 3D comerciais para sustentar `100%` (`30–60 FPS`). |
+| **Empacotamento & JVM** | JAR `33,75 MiB` (4 SOs LWJGL), `.deb` `~53 MiB`, `-Xmx2g`, `-Dsun.java2d.opengl=true` | JAR **`20,67 MiB` (`-38,8%`)**, `.deb` **`40,07 MiB` (`-24%`)**, `G1 -Xmx3g`, `-Dsun.java2d.xrender=true`, `THIRD-PARTY-NOTICES.md` + smoke tests CI em `.deb`/`.exe`/`.apk` | Execução do `.exe` Windows, build NDK de `.apk` Android e sessão visual XRender ao vivo aguardam validação no CI / hardware do usuário. |
+
 ## 0. Linha de base oficial — Marco 1 (todos os 7 consoles)
 
 Medida em **21 de dezembro de 2026** com o benchmark CLI atualizado (`TouEmu --benchmark`), que registra FPS médio, 1% mais lento, tempo por componente (CPU, vídeo, áudio), underruns de áudio simulados em 1×, latência de entrada, heap/GC, checksum visual e hash da CPU.
@@ -382,7 +493,7 @@ Medido em **27 de dezembro de 2026** na mesma RX 580 + i3-8100 (`-Xms256m -Xmx2g
 
 ## 1. Benchmark sem interface (`--benchmark`)
 
-O executável desktop aceita o modo sem interface em [Benchmark.java](../ui/src/main/java/org/example/touemu/ui/Benchmark.java):
+O executável desktop aceita o modo sem interface em [Benchmark.java](../ui/src/main/java/org/emu/ui/Benchmark.java):
 
 ```bash
 java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar \
@@ -594,7 +705,7 @@ Fechamento consolidado em **27 de dezembro de 2026** no hardware de referência 
 
 ## 5. Modo desempenho, opções de JVM e Android
 
-- **Apresentação com buffer duplo sem bloqueio ([EmulationLoop.java](../ui/src/main/java/org/example/touemu/ui/EmulationLoop.java), [DisplayPanel.java](../ui/src/main/java/org/example/touemu/ui/DisplayPanel.java)):**
+- **Apresentação com buffer duplo sem bloqueio ([EmulationLoop.java](../ui/src/main/java/org/emu/ui/EmulationLoop.java), [DisplayPanel.java](../ui/src/main/java/org/emu/ui/DisplayPanel.java)):**
   - A thread de emulação copia o quadro para o buffer inativo de um par `int[2][]` e publica o
     snapshot em `volatile` + `AtomicBoolean`, eliminando o `synchronized` em `present()` que
     bloqueava o Swing EDT e a thread de emulação mutuamente.
@@ -611,7 +722,7 @@ Fechamento consolidado em **27 de dezembro de 2026** no hardware de referência 
 - **Launchers (`jpackage` em [ui/pom.xml](../ui/pom.xml)):** adicionadas as flags
   `-XX:+UseG1GC`, `-XX:MaxGCPauseMillis=10` e `-XX:+TieredCompilation` para pausas curtas de GC e
   aquecimento rápido do JIT.
-- **Android ([GameSession.java](../android/app/src/main/java/org/example/touemu/android/GameSession.java)):**
+- **Android ([GameSession.java](../android/app/src/main/java/org/emu/android/GameSession.java)):**
   - Perfil mais leve por padrão: o N64 inicia em `320 × 240` (`Resolution.NATIVE`) e os núcleos
     experimentais (DS e N64) aplicam pulo adaptativo de exibição (no máximo 1 quadro de vídeo
     pulado quando a emulação atrasa além do prazo do quadro, mantendo CPU e áudio completos).

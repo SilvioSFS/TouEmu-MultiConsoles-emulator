@@ -1,6 +1,6 @@
 # Compatibilidade por console
 
-Atualizado em 27 de dezembro de 2026 (Ciclo GC/3DS + Vulkan — Marco 6: Fechamento).
+Atualizado em 28 de dezembro de 2026 (Ciclo Precisão & Relógio GC/3DS — Marco 6: Fechamento).
 
 ## Critérios de status
 
@@ -14,7 +14,7 @@ Atualizado em 27 de dezembro de 2026 (Ciclo GC/3DS + Vulkan — Marco 6: Fechame
 
 ---
 
-## Resumo por console (Marco 6 — Fechamento)
+## Resumo por console (Ciclo Precisão & Relógio GC/3DS — Marco 6)
 
 | Console | Estado atual honesto | Núcleo e renderizador | Suítes públicas de precisão e testes |
 | --- | --- | --- | --- |
@@ -23,8 +23,8 @@ Atualizado em 27 de dezembro de 2026 (Ciclo GC/3DS + Vulkan — Marco 6: Fechame
 | **GBA** | **funciona** | `mGBA 0.10.5` (C/JNI) | `jsmolka/gba-tests` 4/10 PASS, 6/10 FAIL, 3/3 PPU BOOT_OK; `armwrestler-gba-fixed` BOOT_OK |
 | **Nintendo DS** | **parcial** (experimental) | Java próprio (`nds/` + `ArmJit`) · OpenGL 3.3+/4.4 + Software | `rockwrestler.nds` BOOT_OK (`47.454` px); piscadas 3D em tela dupla corrigidas; 15 testes `DsHardwareTest` PASS |
 | **Nintendo 64** | **parcial** (experimental) | Java próprio (`n64/` + `MipsJit`) · OpenGL 3.3+/4.4 + Software | `Dillonb/n64-tests` 26/26 PASS (incluindo `sra`/`srav`); artefatos e tremedeira corrigidos; 23 testes N64 PASS |
-| **Nintendo GameCube** | **parcial** (experimental) | Java próprio (`gamecube/` + `GekkoJit`) · **Vulkan 1.1+ nativo** / OpenGL 3.3+ / Software | `gctester_v0.4.dol` BOOT_OK; todos os 11 formatos de textura + TLUT + Memory Card YAGCD Slots A/B + JAudio `DSPINT` diferido + testes diferenciais JIT PASS |
-| **Nintendo 3DS** | **parcial** (experimental) | Java próprio (`3ds/` + `Arm11Jit`) · **Vulkan 1.1+ nativo** / OpenGL 3.3+ / Software | `3DSident.3dsx` BOOT_OK; NCCH/RomFS AES-128-CTR + `.3dsx` + SaveData metadados + `y2r:u` + `shared_font.bin` + testes diferenciais JIT PASS |
+| **Nintendo GameCube** | **parcial / não jogável** (em desenvolvimento) | Java próprio (`gamecube/` + `GekkoJit`, relógio real `486 MHz`, `DEC` por borda) · **Vulkan 1.1+ nativo** / OpenGL 3.3+ / Software | `gctester_v0.4.dol` BOOT_OK; 11 formatos de textura + TLUT + Memory Card YAGCD Slots A/B + testes `DEC`/relógio/JIT PASS; **longe de gameplay** (`17,7–23,1%` de velocidade real em 4 núcleos, progressão pós-menu e DSP/EFB em trabalho) |
+| **Nintendo 3DS** | **parcial / não jogável** (em desenvolvimento) | Java próprio (`3ds/` + `Arm11Jit`, relógio real `268,12 MHz`, núcleo preemptivo + `ArbitrateAddress 0..4` + GSP FIFO) · **Vulkan 1.1+ nativo** / OpenGL 3.3+ / Software | `3DSident.3dsx` BOOT_OK; `.3dsx` multi-thread `LightLock`/`CondVar`/`LightSemaphore` + `y2r:u` + DSP Pipe 2 + testes diferenciais JIT PASS; **longe de gameplay** (tela preta / `~7 FPS` em cenas 3D comerciais, aguardando Geometry Shader `GSH` e aceleração de JIT/GPU) |
 
 ---
 
@@ -63,15 +63,15 @@ Atualizado em 27 de dezembro de 2026 (Ciclo GC/3DS + Vulkan — Marco 6: Fechame
 
 ### Nintendo GameCube (GAMECUBE)
 
-| Jogo | Status | FPS médio / 1% mais lento (`2×`, RX 580) | Confirmação do usuário | Observações |
+| Jogo | Status | Velocidade real / FPS (`486 MHz`, `2×`, RX 580 Vulkan) | Confirmação do usuário | Observações |
 | --- | --- | --- | --- | --- |
-| *Luigi's Mansion (USA)* (`.nkit.iso`) | **parcial** (avançando em cena 3D) | **Cutscene 3D Floresta:** **`74,80 FPS`** / **`25,68 FPS`** (Vulkan `2×`, `0/120` picos) · **File Select 3D:** `29,18` (Vulkan) / `38,23 FPS` (OpenGL) | Validado pelo usuário no Marco 3 (artefatos eliminados, File Select limpo sem erro de save) e no Marco 5 (fluidez aprovada); exploração completa da mansão pendente | Passa título, File Select sem erro de Memory Card e executa a cutscene 3D da Floresta (`~1.220 draws/q`) acima de 30 FPS em Vulkan 1.4; `EFB→Tex` no File Select ainda usa readback síncrono. |
+| *Luigi's Mansion (USA)* (`.nkit.iso`) | **parcial / não jogável** | **`17,7–23,1%`** (`10,6–13,8 FPS`, `112,08 effMIPS`, `G1 -Xmx3g` pausa máx `9,61 ms`) | Usuário confirmou evolução estrutural (`DEC` corrigido, artefatos removidos, Memory Card sem corrupção), mas **ainda não jogável / longe de gameplay** | Com o relógio fiel de `486 MHz` (`8,108M` ciclos/q), o `i3-8100` ainda opera bem abaixo de `100%` (faltam FPU/paired-singles no `GekkoJit`, encadeamento direto entre blocos distintos e remoção do teto de `2.048` classes); `EFB→Tex` GPU sem readback e fluxo completo pós-menu até gameplay continuam pendentes. |
 
 ### Nintendo 3DS (N3DS)
 
-| Jogo | Status | FPS médio / 1% mais lento (`2×`, RX 580) | Confirmação do usuário | Observações |
+| Jogo | Status | Velocidade real / FPS (`268,12 MHz`, `2×`, RX 580 Vulkan) | Confirmação do usuário | Observações |
 | --- | --- | --- | --- | --- |
-| *Pokémon X (USA)* (`.3ds`) | **parcial** | **Tela de idioma + logo:** **`169,74 FPS`** / **`80,11 FPS`** (Vulkan `2×`, `0/120` picos) · **`203,30 FPS`** / **`123,46 FPS`** (OpenGL `2×`) | Validado pelo usuário até seleção de idioma com Pikachu + `shared_font.bin` e fluidez no Marco 5; avanço pós-título pendente | Duas telas completas (`400×240 + 320×240`), SaveData `CARD2` 1.024 KiB sem erro, `y2r:u` real com **0 contadores não suportados** e logo *Pokémon X*; após o logo de título, aguarda cena 3D do Prof. Sycamore (Core 0 `0x0011095C` / `dsp::DSP` canal 3) e Geometry Shader (`GSH`) completo para o FMV. |
+| *Pokémon X (USA)* (`.3ds`) | **parcial / não jogável** | Boot: **`23,4%`** (`14,05 FPS`) · Menus estáveis: **`122,7–140,5%`** (`73,6–84,3 FPS`) · Cena 3D comercial: **`~7 FPS` e tela preta** (relato do usuário) | Usuário confirmou evolução estrutural (seleção de idioma com Pikachu + `shared_font.bin`, sem travamento no kernel), mas **ainda não jogável** (tela preta a `~7 FPS` nas cenas 3D) | SaveData `CARD2` 1.024 KiB, `gsp::Gpu` com `0` IRQs perdidas, `ArbitrateAddress 0..4`, bloqueio real sem polling, `y2r:u` sem faixas verdes e `dsp::DSP` Pipe 2 alinhado já funcionam (avança em teste headless até logo *Pokémon X* e tela New Game); **bloqueador principal de gameplay:** falta execução de bytecode de **Geometry Shader (`GSH`, `0x280..0x2AF`)** no PICA200 para cenas 3D (`GEO_PRIM`), além de aceleração do `Arm11Jit` (VFPv2) e pipeline 3D para sair de `~7 FPS`. |
 
 ---
 

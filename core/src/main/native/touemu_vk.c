@@ -154,7 +154,7 @@ static int device_rank(uint32_t t) {
     }
 }
 
-JNIEXPORT jstring JNICALL Java_org_example_touemu_core_NativeVulkan_nativeProbe(JNIEnv *env, jclass clazz) {
+JNIEXPORT jstring JNICALL Java_org_emu_core_NativeVulkan_nativeProbe(JNIEnv *env, jclass clazz) {
     (void)clazz;
     vk_lib_t lib = vk_open_lib();
     if (!lib) {
