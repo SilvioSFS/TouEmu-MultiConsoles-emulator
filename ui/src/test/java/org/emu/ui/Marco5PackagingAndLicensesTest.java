@@ -97,6 +97,10 @@ final class Marco5PackagingAndLicensesTest {
         }) {
             assertTrue(workflow.contains(token), ".github/workflows/release.yml missing Priority F check: " + token);
         }
+        assertFalse(workflow.contains("| grep -Fq"),
+                "Workflow sob pipefail não deve usar pipe com grep -Fq (risco de SIGPIPE em llvm-nm/dpkg-deb)");
+        assertFalse(workflow.contains("dexdump\" -f"),
+                "dexdump sem -f garante a saída completa dos descritores de classe no smoke test Android");
 
         // 2. Android Gradle & ProGuard: release signing required, minify/shrink enabled, JNI keeps intact
         String gradle = Files.readString(root.resolve("android/app/build.gradle"), StandardCharsets.UTF_8);
