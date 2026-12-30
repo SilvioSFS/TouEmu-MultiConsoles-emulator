@@ -46,6 +46,9 @@
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/emu/ui/MarcoC1NdsFinalAndJitTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/emu/ui/MarcoC2N64FinalAndJitTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/emu/ui/MarcoD1CommonAndControlsTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/emu/ui/MarcoD2MultiplayerTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/emu/ui/MarcoE1VisualAndUxTest.java
+/home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/emu/ui/MarcoG1DocumentationAndAcceptanceTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/emu/ui/NetplayTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/emu/ui/NextGenAudioTest.java
 /home/silviofrancisco/IdeaProjects/TouEmu/TouEmu-MultiConsoles-emulator/ui/src/test/java/org/emu/ui/NextGenCpuMemoryTest.java

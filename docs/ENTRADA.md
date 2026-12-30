@@ -15,6 +15,11 @@ A tabela mostra os padrões do jogador 1 no desktop para GBA, GB/GBC e NES, conf
 | Pausar / retomar | P | Configurável | Configurável |
 | Abrir / fechar menu | F10 | Configurável | Configurável |
 | Tela cheia | F11 | Configurável | Configurável |
+| Inverter telas do DS | Ctrl+Shift+I | — | — |
+| Painel de desempenho (etapas/FPS) | F8 | — | — |
+| Marcar cena problemática / Modo Desenvolvedor | Ctrl+Shift+M / Ctrl+Shift+D | — | — |
+
+O menu **Tela → Dicas de controle** (ligado por padrão) exibe no rodapé um resumo contextual das teclas e controles do console aberto. Para Bluetooth, hot-plug, **GameSir Nova Lite (4 modos)**, 8BitDo, Xbox, PlayStation, Switch Pro, assistente **Mapear controle** e **Diagnóstico do controle**, consulte [CONTROLES-BLUETOOTH.md](CONTROLES-BLUETOOTH.md).
 
 O SDL3 inclui um banco de mapeamentos para controles Xbox, PlayStation, Nintendo Switch Pro e outros modelos. Ele fornece uma interface comum de gamepad, leitura genérica quando o modelo não tem mapeamento e vibração em dispositivos compatíveis. A camada SDL do LWJGL inclui bibliotecas nativas para as plataformas desktop já listadas no POM. Os índices dos 15 botões padronizados do arquivo antigo foram preservados. [API de gamepad do SDL3](https://github.com/libsdl-org/SDL/blob/main/include/SDL3/SDL_gamepad.h) · [LWJGL 3.4.3](https://github.com/LWJGL/lwjgl3/releases/tag/3.4.3)
 
@@ -55,7 +60,7 @@ Em **Controles → Configurar e testar…**, escolha **N3DS** ou **GAMECUBE** pa
 | GameCube · A/B/X/Y, Start, Z e L/R | Z/X/C/V, Enter, Shift e Q/E | Sul/leste/oeste/norte, Start, L2/R1 (Z) e gatilhos analógicos L/R (`0..255`, clique digital em `>= 220`) |
 | GameCube · analógico principal e C-stick | W/A/S/D e T/F/G/H | Analógico esquerdo e analógico direito |
 
-No Android, `AndroidGamepadRegistry` inclui os botões **X/Y** para DS/3DS/GameCube e **Z** para N64/GameCube tanto no mapeamento automático quanto no assistente passo a passo **Mapear controle**, e `GameSession` encaminha toque/Circle Pad ao 3DS e os 4 jogadores/analógicos ao GameCube.
+No Android, `AndroidGamepadMapper` e `AndroidGamepadRegistry` entregam botões **X/Y** (DS/3DS/GameCube), **Z** (N64/GameCube), **analógico esquerdo**, **C-stick (analógico direito)** e **gatilhos analógicos normalizados (`-1`/`0`)** de `MainActivity.onGenericMotionEvent` até `GameSession`, incluindo os 4 modos do GameSir Nova Lite e o relatório de diagnóstico copiável. [Detalhes de controles Bluetooth e Android](CONTROLES-BLUETOOTH.md)
 
 ## Configurar e testar
 

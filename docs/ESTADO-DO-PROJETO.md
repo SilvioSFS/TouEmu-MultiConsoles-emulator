@@ -1,6 +1,159 @@
 # Estado do projeto
 
-Atualizado em 29 de dezembro de 2026.
+Atualizado em 30 de dezembro de 2026.
+
+## Roadmap Mestre — Marco G1 (Prioridade G — Sincronização Completa dos 15 Documentos e Checklist Honesto de Aceitação Final; verificado no Linux; validações interativas de 10 minutos / Windows `.exe` / Android `.apk` / GitHub Actions ao vivo não verificados localmente)
+
+Com a Prioridade F validada pelo usuário, concluímos o **Marco G1**, encerrando a **Prioridade G** e completando todas as 7 prioridades (**A → B → C → D → E → F → G**) do [ROADMAP.md](ROADMAP.md):
+
+- **Sincronização completa dos 15 documentos obrigatórios + documentos auxiliares (`0` links quebrados):**
+  - [README.md](../README.md): atualizado para TouEmu `1.0.0`, refletindo o cálculo automático de versão `1.0.0+` pelo tamanho das alterações no GitHub Desktop, limite `.zip` de `128 MiB`, DS sem fio local na janela principal, GameCube 4 portas/Netplay, **Assistente de BIOS na primeira execução**, **Fonte maior**, **Dicas de controle**, **Mostrar FPS**, tamanho de janela lembrado, flags JVM medidas e link para o guia Vulkan no Linux Mint/Windows.
+  - [ARQUITETURA.md](ARQUITETURA.md): atualizado com os JITs A2/A3 nos 4 consoles Java (`GekkoJit`, `Arm11Jit`, `ArmJit`, `MipsJit`), `LinkedNdsConsole`, `FreezeWatchdog`/`RuntimeTelemetry`, `BiosAssistantDialog`, `ControlHints`, `EmulatedCpuClockConfig`, `SmokeTestRunner`, `--add-modules ... jdk.jfr` e perfil `jpackage-jdk25-ffm`.
+  - [FORMATOS.md](FORMATOS.md): atualizado com limite `.zip` de `128 MiB`, suporte a `.zip` no segundo DS local e cheats condicionais/terminadores (DS Action Replay, N64 GameShark, GameCube Gecko/AR e 3DS Gateway/AR).
+  - [ENTRADA.md](ENTRADA.md) e [CONTROLES-BLUETOOTH.md](CONTROLES-BLUETOOTH.md): atalhos `Ctrl+Shift+I`/`F8`/`Ctrl+Shift+M`/`Ctrl+Shift+D`, **Dicas de controle**, Android `MotionEvent` (C-stick e gatilhos analógicos) e link cruzado para Bluetooth / GameSir Nova Lite (4 modos).
+  - [ANDROID.md](ANDROID.md): atualizado para todos os **7 consoles** compartilhados em Java 17 + `libtouemu_vk.so`, `NativeVulkan.probe()` e **Avisos de terceiros** no diálogo **Sobre**, porta Netplay `27886`, limite `.zip` `128 MiB` e smoke tests CI (`apksigner`, `aapt2`, `llvm-nm`, `dexdump`).
+  - [FONTES-E-INSPIRACOES.md](FONTES-E-INSPIRACOES.md): seções de Nintendo 3DS, Nintendo GameCube e JIT atualizadas com o estado real pós-A2/A3/B1/B2/F1 (removendo descrições antigas de interpretador puro e do teto de `128`/`2.048` classes).
+  - [GITHUB-ACTIONS.md](GITHUB-ACTIONS.md): sincronizado com os smoke tests reforçados de Linux, Windows e Android do Marco F1.
+  - [BIOS.md](BIOS.md), [MULTIPLAYER.md](MULTIPLAYER.md), [INSTALADORES.md](INSTALADORES.md), [DESEMPENHO.md](DESEMPENHO.md), [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), [ESTADO-DO-PROJETO.md](ESTADO-DO-PROJETO.md) e [CHANGELOG.md](CHANGELOG.md): conferidos e corrigidos os 5 links internos relativos quebrados encontrados na auditoria.
+- **Critério honesto de aceitação final ("Boa Experiência" por jogo — [COMPATIBILIDADE.md](COMPATIBILIDADE.md)):**
+  - Adicionada matriz explícita para *Luigi's Mansion* (GameCube), *Pokémon X* (3DS), *Metroid Prime: Hunters* (DS), *New Super Mario Bros.* (DS) e *The Legend of Zelda: Ocarina of Time* (N64), registrando por jogo: marcos visuais, velocidade real medida no `i3-8100 + RX 580`, se a meta `≥ 90%` foi atingida, situação do teste contínuo de **`10` minutos com memória estável**, e **gargalos restantes medidos** (sem promover nenhum jogo a **`jogável`** sem confirmação explícita do usuário).
+
+### Tabela consolidada do Roadmap Mestre (Prioridades A–G)
+
+| Prioridade | Marco(s) | Status | Validação do usuário |
+| --- | --- | --- | --- |
+| **A — Estabilidade & Velocidade GC/3DS** | A1 (Vigia/Telemetria), A2 (JITs 4 KiB/LRU/async), A3 (Custo/quadro + HLE), A4 (Métricas + Relatório v2 + PNGs), A5 (Lógica GC/3DS), A6 (Modo desempenho opcional + CPI) | Concluída e verificada no Linux | Validada pelo usuário |
+| **B — Qualidade de Vídeo** | B1 (Auditoria GX 11 formatos + fim explosão VMA), B2 (Vulkan Validation 0 erros + equivalência GL + Qualidade gráfica) | Concluída e verificada no Linux | Validada pelo usuário |
+| **C — DS e N64 (Versão Final)** | C1 (`ArmJit` + hardware/UI DS), C2 (`MipsJit` + hardware/UI N64 + refinamento DS 3D/2D + LWJGL FFM) | Concluída e verificada no Linux | Validada pelo usuário |
+| **D — Funcionalidades Comuns** | D1 (Bluetooth / GameSir Nova Lite 4 modos / Android / paridade 7 consoles), Versionamento `1.0.0+`, D2 (Multiplayer local/online + DS sem fio local na janela principal) | Concluída e verificada no Linux | Validada pelo usuário |
+| **E — Visual e UX** | E1 (Temas JSON, 6 gerações + halo 3DS, Assistente de BIOS 1ª execução, Fonte maior, Dicas, janela lembrada, slogan) | Concluída e verificada no Linux | Validada pelo usuário |
+| **F — Empacotamento, Licenças & Release** | F1 (Smoke tests Linux/Windows/Android, nativas por plataforma, `THIRD-PARTY-NOTICES`, G1 vs. ZGC medidos em JDK 21/27, guia Vulkan Linux Mint/Windows) | Concluída e verificada no Linux | Validada pelo usuário |
+| **G — Documentação e Aceitação** | G1 (Auditoria e sincronização dos 15 documentos, `0` links quebrados, checklist honesto de aceitação e 10 min) | **Concluída e verificada no Linux** | **Aguardando validação final** |
+
+**Verificação e resultados medidos (Marco G1):**
+- **Verificado localmente:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`: **367/367 testes aprovados** (`0` falhas, `0` erros, `0` pulados), incluindo os **3 novos testes** em [MarcoG1DocumentationAndAcceptanceTest.java](../ui/src/test/java/org/emu/ui/MarcoG1DocumentationAndAcceptanceTest.java) validando a existência e conteúdo dos 15 documentos obrigatórios + auxiliares, **zero links relativos quebrados**, ausência de comandos obsoletos `0.1.0` em `README.md`/`docs/INSTALADORES.md` e aderência integral da matriz de aceitação honesta em `docs/COMPATIBILIDADE.md`.
+  - Instalador `.deb` `ui/target/installers/touemu_1.0.0-1_amd64.deb` aprovado ao vivo em `/opt/touemu/bin/TouEmu --smoke-test` → **`SMOKE_TEST_OK`** (e também em OpenJDK `21.0.13.1`), testes Python (**7/7**), validação YAML do workflow (`WORKFLOW_YAML_OK`), compilação pura Java 17 Android (`ANDROID_JAVA17_OK`) e higiene (`REPO_HYGIENE_OK`).
+- **Não verificado localmente (registro honesto):**
+  - Testes contínuos de **10 minutos** nos jogos comerciais (*Luigi's Mansion*, *Pokémon X*, *Metroid Prime: Hunters*, *New Super Mario Bros.*, *Ocarina of Time*) para eventual promoção a **`jogável`**, testes físicos do **GameSir Nova Lite** nos 4 modos, execução ao vivo da Release `v1.0.0` no GitHub Actions, instalador **Windows `.exe`** em Windows real e **APKs Android** em aparelho real.
+
+### Como testar o encerramento (Marco G1)
+1. Compile, rode todos os **367 testes** e gere o `.deb` `1.0.0`:
+   `JAVA_HOME=/home/silviofrancisco/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`
+2. Revise [README.md](../README.md), [COMPATIBILIDADE.md](COMPATIBILIDADE.md) (tabela de aceitação de 10 minutos e gargalos honestos), [INSTALADORES.md](INSTALADORES.md) e [DESEMPENHO.md](DESEMPENHO.md).
+3. Opcionalmente, execute uma sessão de **10 minutos** nos jogos de sua preferência (com Modo Desenvolvedor desligado) e compartilhe os resultados (FPS/%, estabilidade e observações) caso deseje atualizar o status em [COMPATIBILIDADE.md](COMPATIBILIDADE.md) ou priorizar os próximos passos técnicos (como JIT FPU/VFPv2, `GSH` do 3DS ou teste de *Luigi's Mansion* em `.iso` original).
+4. Ao publicar no GitHub Desktop (**Commit to main** + **Push origin**), o GitHub Actions criará automaticamente a Release **`v1.0.0`** com `.deb`, `.exe`, 4 `.apk` assinados e `SHA256SUMS.txt`.
+
+**Commit sugerido:** `docs(roadmap): sincroniza todos os 15 documentos para TouEmu 1.0.0, corrige links internos e adiciona matriz honesta de aceitação final (Marco G1)`
+
+## Roadmap Mestre — Marco F1 (Prioridade F — Empacotamento, Licenças, Nativas por Plataforma, Smoke Tests CI, Flags JVM G1 vs. ZGC Geracional e Guia Vulkan; verificado no Linux JDK 21 e JDK 27; execução ao vivo no GitHub Actions / Windows `.exe` / Android `.apk` não verificados localmente)
+
+Com a Prioridade E validada pelo usuário, concluímos o **Marco F1**, encerrando a **Prioridade F** do [ROADMAP.md](ROADMAP.md):
+
+- **Smoke test real nos instaladores e verificação ponta a ponta das pontes nativas ([SmokeTestRunner.java](../ui/src/main/java/org/emu/ui/SmokeTestRunner.java), [touemu_vk.c](../core/src/main/native/touemu_vk.c), [release.yml](../.github/workflows/release.yml), [AndroidDialogs.java](../android/app/src/main/java/org/emu/android/AndroidDialogs.java)):**
+  - `SmokeTestRunner` (`--smoke-test`) agora, além de carregar `touemu_mgba`, `touemu_nes`, `touemu_vk` (`applicationVersion` atualizada para `1.0.0`), `NativeVulkan.probe()`, LWJGL core e `shaderc`, também **executa 2 quadros reais em memória** de **GBA (`mGBA`, `240×160 @ 59,73 Hz`)**, **GBC (`mGBA`, `160×144 @ 59,73 Hz`)** e **NES (`binjnes`, `256×240 @ 60,10 Hz`)**, carrega **LWJGL VMA**, inspeciona o próprio JAR empacotado confirmando **zero bibliotecas nativas de outra plataforma** e zero arquivos de BIOS/chaves/Vulkan SDK (`PlatformNatives: OK (LINUX, coreNatives=3, foreign=0)`), e verifica **`12/12`** arquivos de licença/avisos (`META-INF/THIRD-PARTY-NOTICES.md` + `libffi.txt` + demais licenças).
+  - Workflow [.github/workflows/release.yml](../.github/workflows/release.yml) reforçado nos três alvos:
+    - **Linux `.deb`:** confere `Depends: libvulkan1`, `Description` com `"TouEmu, o emulador da nostalgia"`, `Version`, `THIRD-PARTY-NOTICES.md` e executa `/opt/touemu/bin/TouEmu --smoke-test` exigindo `Core GBA`, `Core GBC`, `Core NES`, `Native touemu_vk`, `PlatformNatives: OK` e `SMOKE_TEST_OK`.
+    - **Windows `.exe` (WiX 3):** instala silenciosamente e executa `TouEmu.exe --smoke-test` exigindo exatamente os mesmos marcadores (`Core GBA/GBC/NES`, `touemu_vk.dll`, `PlatformNatives: OK` e `SMOKE_TEST_OK`).
+    - **Android `.apk` (release assinado com `minifyEnabled true` e `shrinkResources true`, falhando se faltarem os secrets `KEYSTORE_*`/`KEY_*`):** agora valida `apksigner verify`, manifesto via **`aapt2 dump badging`** (`org.emu`, `versionName`, `sdkVersion:'33'`, `launchable-activity`), **isolamento estrito por ABI** nos APKs divididos (`arm64-v8a`, `armeabi-v7a`, `x86_64` levando apenas seus próprios `.so`), exportação real dos símbolos JNI (`Java_org_emu_core_MgbaConsole_openCore`/`runCoreFrame`, `Java_org_emu_nes_NesConsole_openCore`/`runCoreFrame`, `Java_org_emu_core_NativeVulkan_nativeProbe`) via NDK **`llvm-nm -D`** em todas as 3 ABIs, e preservação pelo R8 via **`dexdump`**.
+  - [AndroidDialogs.java](../android/app/src/main/java/org/emu/android/AndroidDialogs.java): o diálogo **Sobre** no Android agora lista todos os 7 consoles, executa `NativeVulkan.probe().summary()` (exercitando `libtouemu_vk.so` no Android), detalha MIT/MPL-2.0/LGPL-2.1/BSD-3 e oferece o botão **Avisos de terceiros** lendo `assets/licenses/THIRD-PARTY-NOTICES.md`.
+- **Revisão medida das opções da JVM dos launchers (`G1GC` vs. `ZGC Geracional`, `-Xmx` e JIT — [docs/DESEMPENHO.md](DESEMPENHO.md), [docs/INSTALADORES.md](INSTALADORES.md), [ui/pom.xml](../ui/pom.xml)):**
+  - Medição comparativa padronizada (60 q aquecimento + 400 q estacionários, `256 MiB` live set + `2,25 MiB/q` churn + `800` blocos Gekko/ARM11 JIT + Vulkan Flipper RX 580) em **OpenJDK `21.0.13.1`** e **OpenJDK `27.0.1.0.3`** no `i3-8100` (4C/4T):
+    - **`G1GC` `-Xmx3g` `MaxGCPauseMillis=10` `Par=2 Conc=1 CI=2` (padrão confirmado):** média `5,67 ms` (JDK 21) / `4,43 ms` (JDK 27), **`p99 = 11,29–11,36 ms`**, **pico `max = 14,38–14,43 ms`**, pausa STW máx `5–9 ms`, **RSS `732–793 MiB`**.
+    - **`ZGC Geracional` `-Xmx3g`:** pausa STW `0 ms`, mas pico de quadro **`21,51–22,61 ms`** (`+49%` a `+57%` por disputa nos 4 núcleos) e RSS **`1.134–1.144 MiB`** (`+351` a `+402 MiB`), além da flag `-XX:+ZGenerational` divergir entre JDK 21 e JDK 24+.
+    - `-Xmx2g` estourou a meta de pausa (`11 ms`) e `-Xmx4g` piorou média/pico (`24,29 ms`, STW `17 ms`); documentada a opção manual de ZGC geracional para máquinas com `≥ 8` núcleos e `≥ 16 GiB` de RAM.
+- **Avisos de terceiros e guia Vulkan Linux Mint / Windows ([THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), [docs/INSTALADORES.md](INSTALADORES.md)):**
+  - Confirmada a completude de `THIRD-PARTY-NOTICES.md` (mGBA `0.10.5` MPL-2.0, `blip_buf` LGPL-2.1, `inih` BSD-3, `binjnes` MIT, `touemu_vk` MIT, LWJGL `3.4.3`, GLFW, SDL3, VMA, shaderc, `libffi`, `liburing`, `junrar 8.1.2`, `jackson-core 2.21.6`, `slf4j 2.0.17`, `Pixelify Sans` OFL-1.1, Temurin GPLv2+CE) e sincronia byte-a-byte com `android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.md`.
+  - [docs/INSTALADORES.md](INSTALADORES.md) atualizado para `1.0.0`, com seção passo a passo **Como instalar e verificar o Vulkan (Linux Mint e Windows)** (`libvulkan1`, `mesa-vulkan-drivers`, `vulkan-tools`, `vulkaninfo --summary`, `vulkan-1.dll`, `TouEmu --smoke-test`), confirmando zero binários do Vulkan SDK no repositório.
+
+**Verificação e resultados medidos (Marco F1):**
+- **Verificado localmente:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`: **364/364 testes aprovados** (`0` falhas, `0` erros, `0` pulados), incluindo os **4 testes ampliados** de [Marco5PackagingAndLicensesTest.java](../ui/src/test/java/org/emu/ui/Marco5PackagingAndLicensesTest.java) validando execução real GBA/GBC/NES + `touemu_vk` + LWJGL VMA/shaderc + `12/12` licenças + sincronia `THIRD-PARTY-NOTICES.md` + regras do workflow, Android Gradle/ProGuard, `.gitignore` e guia Vulkan.
+  - Instalador `.deb` `ui/target/installers/touemu_1.0.0-1_amd64.deb` validado ponta a ponta simulando exatamente o job CI Linux (`Depends: libvulkan1`, slogan em `Description`, `Version: 1.0.0-1`, `THIRD-PARTY-NOTICES.md`, `/opt/touemu/bin/TouEmu --smoke-test` → `Core GBA/GBC/NES: OK`, `NativeVulkan.probe: Vulkan 1.4.318 RX 580`, `LWJGL VMA/shaderc: OK`, `PlatformNatives: OK (LINUX, coreNatives=3, foreign=0)`, `Licenses: 12/12`, `SMOKE_TEST_OK`, `DEB_CI_SMOKE_ALL_OK`), além de `--smoke-test` aprovado também em **OpenJDK `21.0.13.1`**.
+  - Benchmark JVM de 7 configurações em OpenJDK `21.0.13.1` e `27.0.1.0.3`, testes Python de versionamento (**7/7 aprovados**), validação sintática YAML de `.github/workflows/release.yml` (`WORKFLOW_YAML_OK`), compilação pura Java 17 Android (`ANDROID_JAVA17_OK`) e higiene do repositório (`REPO_HYGIENE_OK`).
+- **Não verificado localmente (registro honesto):**
+  - Execução ao vivo do workflow `.github/workflows/release.yml` nos runners GitHub Actions, compilação/instalação/smoke test do instalador **Windows `.exe`** em Windows real e compilação/assinatura/instalação dos **APKs Android** (`.apk`) em aparelho Android real.
+
+### Como testar o Marco F1
+1. Compile, rode os **364 testes** e gere o `.deb` `1.0.0`:
+   `JAVA_HOME=/home/silviofrancisco/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`
+2. Verifique o Vulkan do Linux Mint e o smoke test completo no `.deb` ou JAR:
+   - `vulkaninfo --summary`
+   - `java -jar ui/target/ui-1.0.0-jar-with-dependencies.jar --smoke-test`
+   - Confirme na saída: `Core GBA (mGBA): OK`, `Core GBC (mGBA): OK`, `Core NES (binjnes): OK`, `Native touemu_vk: OK`, `NativeVulkan.probe: Vulkan 1.4.318 ... RX 580`, `LWJGL VMA: OK`, `PlatformNatives: OK (LINUX, coreNatives=3, foreign=0)`, `Licenses: 12/12` e `SMOKE_TEST_OK`.
+3. Revise [docs/INSTALADORES.md](INSTALADORES.md) (guia Vulkan Linux Mint e Windows + opções JVM) e [docs/DESEMPENHO.md](DESEMPENHO.md) (tabela comparativa medida `G1GC` vs. `ZGC Geracional`).
+4. Após sua validação, seguiremos para a **Prioridade G (sincronização final de todos os 15 documentos em `docs/` + `README.md` e checklist honesto de aceitação final)**.
+
+**Commit sugerido:** `build(packaging,ci,docs): reforça smoke tests Linux/Windows/Android (GBA/GBC/NES/Vulkan/aapt2/llvm-nm/dexdump), mede G1 vs ZGC geracional e documenta Vulkan no Linux Mint e Windows (Marco F1)`
+
+## Roadmap Mestre — Marco E1 (Prioridade E — Visual, Evolução Visual, Assistente de BIOS na Primeira Execução e Experiência do Usuário; verificado no Linux; sessão Swing ao vivo no monitor / Windows `.exe` / Android `.apk` não verificados localmente)
+
+Com a Prioridade D validada pelo usuário, concluímos o **Marco E1**, encerrando a **Prioridade E** do [ROADMAP.md](ROADMAP.md):
+
+- **Temas por console em JSON e os 6 níveis de geração visual ([RetroTheme.java](../ui/src/main/java/org/emu/ui/RetroTheme.java), [DisplayPanel.java](../ui/src/main/java/org/emu/ui/DisplayPanel.java), [ThemeFiles.java](../ui/src/main/java/org/emu/ui/ThemeFiles.java), [ThemeDialog.java](../ui/src/main/java/org/emu/ui/ThemeDialog.java)):**
+  - Mantido o tema por console em JSON (editável, importável e exportável em **Preferências → Temas por console…**, com troca automática ao abrir o jogo) e todas as 6 gerações visuais interpoladas suavemente: **NES** (pixel puro), **GBC/GBA** (pixel com sombras e bisel leve), **N64** (poucos polígonos com sombreamento chapado), **GameCube** (volumes arredondados com brilho e degradês), **DS** (camadas de vidro) e **3DS** (profundidade real com paralaxe, **halo de desfoque fosco multi-anel** em `DisplayPanel.paintBezel`/`paintWelcome` e fonte vetorial).
+  - Adicionado suporte a `fontScale` (`0,85×..1,50×`, padrão `1,0×`) em `RetroTheme` (preservado e interpolado em `RetroTheme.interpolate(...)`) para o modo **Fonte maior** (`1,25×`), preservando alto contraste, leitura e as opções **Evolução visual** e **Reduzir movimento**.
+  - Atualizado o nome acessível da tela inicial em `DisplayPanel` e a lista de consoles na tela inicial do Android ([strings.xml](../android/app/src/main/res/values/strings.xml)) para incluir todos os 7 consoles (`GBA · GB/GBC · NES · DS · N64 · GameCube · 3DS`).
+- **Fluxo igual para todos os consoles e Assistente de BIOS na primeira execução ([BiosSettings.java](../ui/src/main/java/org/emu/ui/BiosSettings.java), [BiosAssistantDialog.java](../ui/src/main/java/org/emu/ui/BiosAssistantDialog.java), [EmulatorWindow.java](../ui/src/main/java/org/emu/ui/EmulatorWindow.java), [docs/BIOS.md](BIOS.md)):**
+  - Todos os 7 consoles seguem o mesmo fluxo (*abrir ROM e jogar*), sem janelas técnicas fora do Modo desenvolvedor.
+  - `BiosAssistantDialog` agora oferece inspeção pura por console (`inspectConsole`), detecção automática de primeira execução (`shouldPromptFirstRun` / `showFirstRunIfNeeded` para DS, GameCube e 3DS quando faltam arquivos ou há arquivos inválidos) mostrando a **pasta esperada**, a lista de arquivos necessários/encontrados/ausentes/inválidos, botão **Selecionar pasta da BIOS…** (vinculando todos os consoles de pasta + GBA/GBC presentes via `BiosSettings.selectSharedFolder` e recarregando a ROM automaticamente) e caixa *Não mostrar novamente para este console*.
+  - Botão **Selecionar pasta da BIOS…** também integrado ao assistente completo e diretamente na barra de aviso do rodapé sempre que houver BIOS ausente ou inválida; confirmado em código e testes que **nunca** é exibida mensagem de sucesso `"BIOS carregada"`.
+- **Conforto de janela, acessibilidade, dicas de controle, carregamento e slogan ([ControlHints.java](../ui/src/main/java/org/emu/ui/ControlHints.java), [EmulatorWindow.java](../ui/src/main/java/org/emu/ui/EmulatorWindow.java), [UiText.java](../ui/src/main/java/org/emu/ui/UiText.java)):**
+  - **Janela redimensionável com tamanho lembrado** (`window.customSize`, `window.width`, `window.height` com clamping seguro à área útil da tela em `ControlHints.clampWindowSize`) + item **Tela → Ajustar janela ao jogo** e **Tela cheia** (`F11`).
+  - **Tela → Mostrar FPS** (`display.showFps`, padrão ligado), **Tela → Dicas de controle** (`ui.controlHints`, padrão ligado, adaptada ao console aberto e ao DS conectado), **Preferências → Fonte maior** (`ui.largeFont`, escala `1,25×` em menus, barra, dicas e botões) e **indicador visual de carregamento** (`JProgressBar` discreto no rodapé durante abertura de ROM/Netplay, respeitando *Reduzir movimento*), com traduções PT/EN completas em `UiText`.
+  - Confirmada a presença do slogan **`"TouEmu, o emulador da nostalgia"`** na tela inicial (`DisplayPanel`), em **Sobre** (`EmulatorWindow`), no [README.md](../README.md), na descrição dos instaladores ([pom.xml](../pom.xml) / [ui/pom.xml](../ui/pom.xml)), nas notas das Releases ([.github/scripts/prepare-release.py](../.github/scripts/prepare-release.py)) e no Android ([strings.xml](../android/app/src/main/res/values/strings.xml)).
+
+**Verificação e resultados medidos (Marco E1):**
+- **Verificado localmente:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`: **363/363 testes aprovados** (`0` falhas, `0` erros, `0` pulados), incluindo os **4 novos testes** em [MarcoE1VisualAndUxTest.java](../ui/src/test/java/org/emu/ui/MarcoE1VisualAndUxTest.java) (todas as 6 gerações visuais + halo fosco/paralaxe 3DS + interpolação de `fontScale`; `BiosAssistantDialog` + `selectSharedFolder` + ausência de `"BIOS carregada"` + detecção de BIOS inválida; `ControlHints` + clamping de tamanho de janela + preferências persistentes + PT/EN; presença do slogan em todos os pontos obrigatórios), além de `ThemeTest` (8/8), `DesktopFeaturesTest` (7/7) e `DsBootTest` (9/9).
+  - Instalador `.deb` `ui/target/installers/touemu_1.0.0-1_amd64.deb` aprovado ao vivo em `/opt/touemu/bin/TouEmu --smoke-test` → **`SMOKE_TEST_OK`** (0 avisos `Unsafe`, Vulkan `1.4.318` na RX 580, nativas e `11/11` licenças OK).
+  - Suíte Python de versionamento (**7/7 aprovados**), compilação pura Java 17 dos módulos compartilhados Android (`ANDROID_JAVA17_OK`) e higiene do repositório (`REPO_HYGIENE_OK`).
+- **Não verificado localmente (registro honesto):**
+  - Inspeção visual interativa ao vivo na janela Swing no monitor (transições animadas, paralaxe do cursor no 3DS, redimensionamento manual com mouse, tela cheia `F11` e diálogo do assistente de BIOS ao vivo), instalador Windows `.exe` e aplicativo Android `.apk`.
+
+### Como testar o Marco E1
+1. Compile, rode os **363 testes** e gere o `.deb` `1.0.0`:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`
+2. Abra o TouEmu (`ui/target/ui-1.0.0-jar-with-dependencies.jar`) e confira:
+   - **Tela inicial e Sobre:** confirme o slogan `"TouEmu, o emulador da nostalgia"` na tela inicial e em **Ajuda → Sobre**.
+   - **Evolução visual e temas JSON:** alterne entre ROMs de NES, GBC/GBA, N64, GameCube, DS e 3DS (ou troque o tema em **Preferências → Temas por console…**, testando editar/importar/exportar JSON) e observe a transição animada, o halo fosco/paralaxe no 3DS e as chaves **Evolução visual** e **Reduzir movimento**.
+   - **Janela, FPS, dicas e Fonte maior:** redimensione a janela manualmente, feche e reabra o TouEmu para confirmar que o tamanho foi lembrado; teste **Tela → Ajustar janela ao jogo**, **Tela → Mostrar FPS**, **Tela → Dicas de controle**, **Tela → Tela cheia (`F11`)** e **Preferências → Fonte maior**.
+   - **Assistente de BIOS:** abra **Arquivo → BIOS → Assistente de BIOS e chaves…** (ou rode com `--bios-dir /tmp/pasta-vazia` e abra uma ROM de DS, GameCube ou 3DS) para ver o assistente de primeira execução com pasta esperada, checklist de arquivos e o botão **Selecionar pasta da BIOS…** (e confirmar ausência de aviso `"BIOS carregada"` quando tudo já estiver presente).
+3. Após sua validação, seguiremos para a **Prioridade F (Empacotamento, bibliotecas nativas por plataforma, verificação Windows/Android, THIRD-PARTY-NOTICES, revisão medida das flags JVM G1 vs. ZGC geracional e guia Vulkan Linux Mint/Windows)**.
+
+**Commit sugerido:** `feat(ui,ux,bios): completa visual 3DS/fonte maior, assistente de BIOS na primeira execução, dicas de controle, tamanho de janela lembrado e paridade do slogan (Marco E1)`
+
+## Roadmap Mestre — Marco D2 (Encerramento da Prioridade D — Multiplayer local e online, DS sem fio local na janela principal e `docs/MULTIPLAYER.md`; verificado no Linux; WAN / Windows / Android APK / jogos comerciais multiplayer não verificados localmente)
+
+Com o versionamento `1.0.0+` validado pelo usuário, concluímos o **Marco D2**, encerrando a **Prioridade D** do [ROADMAP.md](ROADMAP.md):
+
+- **Nintendo DS sem fio local direto na janela principal ([DsWireless.java](../nds/src/main/java/org/emu/nds/DsWireless.java), [NdsConsole.java](../nds/src/main/java/org/emu/nds/NdsConsole.java), [LinkedNdsConsole.java](../nds/src/main/java/org/emu/nds/LinkedNdsConsole.java), [DisplayPanel.java](../ui/src/main/java/org/emu/ui/DisplayPanel.java), [DsTouch.java](../ui/src/main/java/org/emu/ui/DsTouch.java), [EmulationLoop.java](../ui/src/main/java/org/emu/ui/EmulationLoop.java), [EmulatorWindow.java](../ui/src/main/java/org/emu/ui/EmulatorWindow.java), [UiText.java](../ui/src/main/java/org/emu/ui/UiText.java)):**
+  - `DsWireless` (implementação limpa baseada na especificação pública do **GBATEK**) agora atribui endereços MAC distintos ao vincular (`00:09:BF:00:00:01` e `00:09:BF:00:00:02`), suporta `W_TXBUF_BEACON` (`0x080`), quadros multiplayer pai→filho `W_TXBUF_CMD` (`0x090`, `TXREQ` bit 1) com resposta automática `W_TXBUF_REPLY1`/`2` (`0x094`/`0x098`), controle de energia (`W_POWERFORCE`/`W_POWERSTATE`/`W_RF_STATUS`), temporizador de 64 bits `W_US_COUNT`/`W_US_COMPARE` (IRQ bit 14, custo zero quando inativo) e contadores `TX`/`RX`, mantendo compatibilidade integral com save states.
+  - Novo `LinkedNdsConsole` (`512 × 384`, Java 17 puro em `nds/`) executa duas instâncias DS lado a lado na **janela principal** via **Emulação → Multiplayer local → Conectar segundo DS…** (aceitando `.zip`, sem exigir Modo desenvolvedor), com `DisplayPanel` renderizando a grade **2 × 2** com dobradiças, `DsTouch.attachLinked(...)` roteando toque independente para as duas telas inferiores (inclusive com **Inverter telas**), `EmulationLoop` preparando vídeo fora da EDT, controles independentes J1/J2 via **Atribuir controles…** e salvamento automático da bateria do DS 1.
+- **Revisão do Netplay experimental, porta padrão unificada e correções de controles/testes ([NetplayConsole.java](../ui/src/main/java/org/emu/ui/NetplayConsole.java), [InputController.java](../ui/src/main/java/org/emu/ui/InputController.java), [AndroidNetplay.java](../android/app/src/main/java/org/emu/android/AndroidNetplay.java), [GameSession.java](../android/app/src/main/java/org/emu/android/GameSession.java), [MarcoC2N64FinalAndJitTest.java](../ui/src/test/java/org/emu/ui/MarcoC2N64FinalAndJitTest.java)):**
+  - Corrigido bug real em `InputController.attach(...)` onde o código de liberação das portas 3 e 4 do GameCube era inacessível (`gameCubeTarget` zerado antes do `if`).
+  - Adicionado contador de esperas de rede (`waitingFrames()`) em `NetplayConsole.roomDetails()`, atualizado o *tooltip* do menu **Netplay experimental** (cobrindo NES, GBA/GBC link, N64 e GameCube), alinhada a porta padrão do `AndroidNetplay` de `45454` para **`27886`** (idêntica ao desktop e a `docs/MULTIPLAYER.md`) e ajustada a mensagem de consoles aceitos em `GameSession.java`.
+  - Corrigida corrida assíncrona sob CPU ocupada em `MarcoC2N64FinalAndJitTest` (`addiu $16, $0, 8000` para garantir que o quadro 1 sempre execute blocos compilados pelo `TouEmu-JIT-N64` após `awaitJitIdle`).
+- **Documentação completa e honesta ([MULTIPLAYER.md](MULTIPLAYER.md), [FONTES-E-INSPIRACOES.md](FONTES-E-INSPIRACOES.md)):** matriz atualizada para todos os 7 consoles (desktop e Android), guia passo a passo do novo DS sem fio local na janela principal e registro honesto de todas as limitações (lockstep sem rollback, ausência de relay/NAT/criptografia, limitações de rádio/WFC do `DsWireless`, DS/3DS online indisponíveis).
+
+**Verificação e resultados medidos (Marco D2):**
+- **Verificado localmente:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`: **359/359 testes aprovados** (`0` falhas, `0` erros, `0` pulados), incluindo os **4 novos testes** em [MarcoD2MultiplayerTest.java](../ui/src/test/java/org/emu/ui/MarcoD2MultiplayerTest.java) (`DsWireless` MACs/Beacon/MP CMD+Reply/Power/`W_US_COUNT`/save state; `LinkedNdsConsole` `512 × 384` + `DisplayPanel` 4 telas + `DsTouch` duplo normal/invertido + reset/bateria; Netplay TCP loopback GameCube 2P versão `1.0.0` botões + analógico; liberação de portas 3/4 do GameCube em `InputController.attach` + `UiText` EN/PT), além de `LocalMultiplayerTest` (3/3), `NetplayTest` (5/5) e `ExperimentalCpuTest` (27/27).
+  - Instalador `.deb` `ui/target/installers/touemu_1.0.0-1_amd64.deb` aprovado ao vivo em `/opt/touemu/bin/TouEmu --smoke-test` → **`SMOKE_TEST_OK`**.
+  - Compilação pura Java 17 dos módulos compartilhados + `LinkedNdsConsole` + `AndroidNetplay` (`port=27886`, `ver=1.0.0`), suíte Python de versionamento (**7/7 aprovados**) e higiene do repositório (`ANDROID_D2_NETPLAY_OK`, `ANDROID_JAVA17_OK`, `REPO_HYGIENE_OK`).
+- **Não verificado localmente (registro honesto):**
+  - Partidas multiplayer ao vivo com jogos comerciais (NES, GBA/GBC link, DS sem fio, N64 4P, GameCube 4P), Netplay em rede externa / internet pública (WAN), Windows `.exe` e Android `.apk`.
+
+### Como testar o Marco D2
+1. Compile, rode os **359 testes** e gere o `.deb` `1.0.0`:
+   `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`
+2. Inicie o TouEmu (`ui/target/ui-1.0.0-jar-with-dependencies.jar`) e teste:
+   - **DS sem fio local na janela principal:** abra uma ROM de Nintendo DS normalmente (sem Modo desenvolvedor), clique em **Emulação → Multiplayer local → Conectar segundo DS…**, escolha a segunda ROM (ou `.zip`), confira as 4 telas (`2 × 2` com dobradiça), clique nas duas telas inferiores para validar o toque independente, abra **Atribuir controles…** para J1/J2 e clique em **Desconectar segundo DS** para retornar ao DS 1.
+   - **Netplay experimental (loopback local):** abra duas instâncias do TouEmu com a mesma ROM (ex.: NES, GBA/GBC link, N64 ou GameCube); na primeira, use **Emulação → Netplay experimental → Criar sala…** (porta `27886`, atraso `3`); na segunda, **Entrar por IP…** em `127.0.0.1:27886`.
+   - **N64 e GameCube 4 portas:** confira **Emulação → Multiplayer local → Atribuir controles…** (4 portas, acessórios no N64 e atribuição por controle no GameCube).
+3. Após sua validação, concluiremos a Prioridade D e iniciaremos a **Prioridade E (Visual e experiência do usuário — temas JSON, níveis de geração visual, assistente de BIOS na primeira execução e slogan)**.
+
+**Commit sugerido:** `feat(multiplayer,nds,netplay,docs): traz DS sem fio local (LinkedNdsConsole) para a janela principal, amplia DsWireless (GBATEK), corrige Netplay/porta 27886/portas GC e atualiza MULTIPLAYER.md (Marco D2)`
 
 ## Versionamento `1.0.0+` e cálculo automático pelo tamanho das alterações no GitHub Desktop (verificado localmente; execução ao vivo no GitHub Actions, `.exe` Windows e `.apk` Android não verificados localmente)
 

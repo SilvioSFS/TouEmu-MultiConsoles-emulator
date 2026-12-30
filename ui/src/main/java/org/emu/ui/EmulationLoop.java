@@ -8,6 +8,7 @@ import org.emu.core.ExperimentalConsole;
 import org.emu.core.FrameStageMetrics;
 import org.emu.core.FrameTripleBuffer;
 import org.emu.core.GraphicsBackend;
+import org.emu.nds.LinkedNdsConsole;
 import org.emu.nds.NdsConsole;
 import org.emu.ui.gl.OpenGlBackendFactory;
 import org.emu.ui.vulkan.VkContext;
@@ -464,6 +465,7 @@ final class EmulationLoop implements AutoCloseable {
                 if (profiledFrame) stageCollector.beginPresent();
                 long presentStart = System.nanoTime();
                 if (session.console instanceof NdsConsole ds) ds.prepareVideoFrame();
+                else if (session.console instanceof LinkedNdsConsole linkedDs) linkedDs.prepareVideoFrame();
                 var video = session.console.video();
                 int width = video.width();
                 int height = video.height();

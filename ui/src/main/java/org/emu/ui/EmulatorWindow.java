@@ -22,6 +22,7 @@ import org.emu.n3ds.N3dsConsole;
 import org.emu.n3ds.Pica200Gpu;
 import org.emu.n64.N64Console;
 import org.emu.n64.N64Controller;
+import org.emu.nds.LinkedNdsConsole;
 import org.emu.nds.NdsConsole;
 import org.emu.nes.NesConsole;
 
@@ -120,11 +121,17 @@ final class EmulatorWindow extends JFrame {
     private final JPanel viewport = new GameViewport();
     private final JPanel footer = new JPanel(new BorderLayout(0, 4));
     private final JLabel status = new JLabel();
+    private final javax.swing.JProgressBar loadingBar = new javax.swing.JProgressBar();
     private final JLabel fps = new JLabel("— FPS");
     private final JTextArea romName = new JTextArea(2, 1);
     private final JScrollPane romNameScroll = new JScrollPane(romName,
             ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+    private final JPanel bootStatusBar = new JPanel(new BorderLayout(8, 0));
     private final JTextArea bootStatus = new JTextArea(3, 1);
+    private final javax.swing.JButton bootActionButton = new javax.swing.JButton("Selecionar pasta da BIOS…");
+    private final JLabel controlHintsLabel = new JLabel();
+    private boolean customWindowSize;
+    private boolean programmaticResize;
     private final JMenuItem open = new JMenuItem("Abrir ROM…");
     private final JMenu recent = new JMenu("Recentes");
     private final JMenuItem libraryMenu = new JMenuItem("Biblioteca…");
@@ -265,8 +272,26 @@ final class EmulatorWindow extends JFrame {
         setGameActionsEnabled(false);
         updateStatus();
 
-        fitWindow();
+        customWindowSize = settings.flag("window.customSize", false);
+        restoreWindowSizeOrFit();
         setLocationRelativeTo(null);
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent event) {
+                if (programmaticResize || fullscreenDevice != null || !isShowing()) {
+                    return;
+                }
+                if ((getExtendedState() & JFrame.MAXIMIZED_BOTH) != 0) {
+                    return;
+                }
+                if (getWidth() >= ControlHints.MIN_WINDOW_WIDTH && getHeight() >= ControlHints.MIN_WINDOW_HEIGHT) {
+                    customWindowSize = true;
+                    settings.set("window.customSize", true);
+                    settings.set("window.width", getWidth());
+                    settings.set("window.height", getHeight());
+                }
+            }
+        });
         Path inputSettings = Path.of(System.getProperty("user.home"), ".emulador", "controles.properties");
         Path mappingOverrides = DesktopFiles.directory().resolve("controles-sdl.txt");
         controls = new InputController(this, inputSettings, new GamepadBackend(mappingOverrides), speedMenu::updateShortcuts,
@@ -346,10 +371,20 @@ final class EmulatorWindow extends JFrame {
         JPanel sessionLine = new JPanel(new BorderLayout(8, 0));
         sessionLine.setOpaque(false);
         status.putClientProperty("html.disable", true);
+        loadingBar.setVisible(false);
+        loadingBar.setPreferredSize(new Dimension(110, 14));
+        loadingBar.setMinimum(0);
+        loadingBar.setMaximum(100);
+        loadingBar.setStringPainted(false);
         fps.setOpaque(true);
         fps.setToolTipText("Quadros emulados por segundo");
+        fps.setVisible(settings.flag("display.showFps", true));
+        JPanel rightIndicators = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 8, 0));
+        rightIndicators.setOpaque(false);
+        rightIndicators.add(loadingBar);
+        rightIndicators.add(fps);
         sessionLine.add(status, BorderLayout.CENTER);
-        sessionLine.add(fps, BorderLayout.EAST);
+        sessionLine.add(rightIndicators, BorderLayout.EAST);
 
         romName.setEditable(false);
         romName.setFocusable(false);
@@ -366,19 +401,88 @@ final class EmulatorWindow extends JFrame {
         bootStatus.setOpaque(false);
         bootStatus.setLineWrap(true);
         bootStatus.setWrapStyleWord(true);
+        bootActionButton.setVisible(false);
+        bootActionButton.addActionListener(event -> openBiosActionForActiveConsole());
+        bootStatusBar.setOpaque(false);
+        bootStatusBar.add(bootStatus, BorderLayout.CENTER);
+        bootStatusBar.add(bootActionButton, BorderLayout.EAST);
+        bootStatusBar.setVisible(false);
+
+        controlHintsLabel.putClientProperty("html.disable", true);
+        controlHintsLabel.setVisible(settings.flag("ui.controlHints", true));
+
+        JPanel southStack = new JPanel();
+        southStack.setLayout(new javax.swing.BoxLayout(southStack, javax.swing.BoxLayout.Y_AXIS));
+        southStack.setOpaque(false);
+        southStack.add(bootStatusBar);
+        southStack.add(controlHintsLabel);
+
         footer.add(sessionLine, BorderLayout.NORTH);
         footer.add(romNameScroll, BorderLayout.CENTER);
-        footer.add(bootStatus, BorderLayout.SOUTH);
+        footer.add(southStack, BorderLayout.SOUTH);
         return footer;
+    }
+
+    private void setLoading(boolean active) {
+        if (active) {
+            boolean reduce = settings.flag("visual.reduceMotion", false);
+            loadingBar.setIndeterminate(!reduce);
+            if (reduce) loadingBar.setValue(60);
+            loadingBar.setVisible(true);
+        } else {
+            loadingBar.setIndeterminate(false);
+            loadingBar.setVisible(false);
+        }
+        footer.revalidate();
+        footer.repaint();
+    }
+
+    private void openBiosActionForActiveConsole() {
+        if (console == null) {
+            BiosAssistantDialog.show(this, biosSettings);
+            return;
+        }
+        ConsoleType type = console.type();
+        boolean changed = BiosAssistantDialog.showForConsole(this, biosSettings, settings, type, false);
+        if (changed && console != null && !(console instanceof NetplayConsole)) {
+            loadConsole(console.rom().path(), console.rom(), null, null);
+        } else {
+            updateStatus();
+        }
+    }
+
+    private void showBootNotice(String text, String tooltip, boolean warning, boolean offerBiosAction) {
+        String clean = text == null ? "" : text;
+        boolean visible = !clean.isEmpty();
+        bootStatus.setForeground(theme.text(warning ? WARNING : MUTED, PANEL));
+        bootStatus.setText(clean);
+        bootStatus.setToolTipText(tooltip == null || tooltip.isEmpty() ? (visible ? clean : null) : tooltip);
+        bootStatus.setVisible(visible);
+        bootActionButton.setText(UiText.text("Selecionar pasta da BIOS…"));
+        bootActionButton.setVisible(visible && offerBiosAction);
+        bootStatusBar.setVisible(visible);
+    }
+
+    private void refreshControlHints() {
+        boolean show = settings.flag("ui.controlHints", true);
+        controlHintsLabel.setVisible(show);
+        if (show) {
+            ConsoleType activeType = console == null ? null : console.type();
+            boolean linkedDs = console instanceof LinkedNdsConsole;
+            String text = ControlHints.forConsole(activeType, linkedDs);
+            controlHintsLabel.setText(text);
+            controlHintsLabel.setToolTipText(text);
+        }
     }
 
     private void applyTheme() {
         ConsoleType active = console == null ? null : console.type();
         boolean evolution = settings.flag("visual.evolution", true);
         boolean reduceMotion = settings.flag("visual.reduceMotion", false);
+        float fontScale = settings.flag("ui.largeFont", false) ? 1.25f : 1.0f;
         display.setReduceMotion(reduceMotion);
         RetroTheme target = themes.selected(active == null ? welcomeConsole : active, settings, this::backgroundWarning)
-                .appearance(active, evolution);
+                .appearance(active, evolution).withFontScale(fontScale);
         if (themeTransition != null) {
             themeTransition.stop();
             themeTransition = null;
@@ -433,6 +537,13 @@ final class EmulatorWindow extends JFrame {
         bootStatus.setForeground(theme.text(MUTED, PANEL));
         bootStatus.setPreferredSize(null);
         bootStatus.setPreferredSize(bootStatus.getPreferredSize());
+        theme.button(bootActionButton);
+        bootActionButton.setFont(theme.font(14));
+        controlHintsLabel.setFont(theme.font(14));
+        controlHintsLabel.setForeground(theme.text(MUTED, PANEL));
+        loadingBar.setForeground(theme.color(ACCENT));
+        loadingBar.setBackground(theme.color(EDGE));
+        refreshControlHints();
         revalidate();
         repaint();
     }
@@ -460,7 +571,13 @@ final class EmulatorWindow extends JFrame {
         biosMenu.add(biosMenuItem("Selecionar pasta de BIOS do GameCube…", ConsoleType.GAMECUBE));
         biosMenu.add(biosMenuItem("Selecionar pasta de BIOS/chaves do 3DS…", ConsoleType.N3DS));
         JMenuItem biosAssistant = new JMenuItem("Assistente de BIOS e chaves…");
-        biosAssistant.addActionListener(event -> BiosAssistantDialog.show(this, biosSettings));
+        biosAssistant.addActionListener(event -> BiosAssistantDialog.show(this, biosSettings, () -> {
+            if (console != null && !(console instanceof NetplayConsole)) {
+                loadConsole(console.rom().path(), console.rom(), null, null);
+            } else {
+                updateStatus();
+            }
+        }));
         biosMenu.addSeparator();
         biosMenu.add(biosAssistant);
         dsReport.addActionListener(event -> {
@@ -532,7 +649,7 @@ final class EmulatorWindow extends JFrame {
         emulationMenu.add(multiplayer);
 
         JMenu online = new JMenu("Netplay experimental");
-        online.setToolTipText("Abra um NES ou prepare os dois cartuchos do cabo link local.");
+        online.setToolTipText("Abra NES, N64, GameCube ou prepare dois cartuchos GBA/GBC em cabo link.");
         hostOnline.addActionListener(event -> promptOnline(true));
         joinOnline.addActionListener(event -> promptOnline(false));
         leaveOnline.addActionListener(event -> leaveRoom());
@@ -666,6 +783,31 @@ final class EmulatorWindow extends JFrame {
             settings.set("display.integer", integer.isSelected());
         });
         screenMenu.add(integer);
+        screenMenu.addSeparator();
+        JCheckBoxMenuItem showFpsItem = new JCheckBoxMenuItem("Mostrar FPS", settings.flag("display.showFps", true));
+        showFpsItem.addActionListener(event -> {
+            boolean show = showFpsItem.isSelected();
+            settings.set("display.showFps", show);
+            fps.setVisible(show);
+            footer.revalidate();
+            footer.repaint();
+        });
+        screenMenu.add(showFpsItem);
+        JCheckBoxMenuItem controlHintsItem = new JCheckBoxMenuItem("Dicas de controle", settings.flag("ui.controlHints", true));
+        controlHintsItem.addActionListener(event -> {
+            settings.set("ui.controlHints", controlHintsItem.isSelected());
+            refreshControlHints();
+            footer.revalidate();
+            footer.repaint();
+        });
+        screenMenu.add(controlHintsItem);
+        JMenuItem fitWindowReset = new JMenuItem("Ajustar janela ao jogo");
+        fitWindowReset.addActionListener(event -> {
+            customWindowSize = false;
+            settings.set("window.customSize", false);
+            fitWindowNow();
+        });
+        screenMenu.add(fitWindowReset);
 
         JMenu preferences = preferencesMenu();
         JMenu help = new JMenu("Ajuda");
@@ -695,13 +837,23 @@ final class EmulatorWindow extends JFrame {
         } catch (IOException ignored) { }
         String message = AppInfo.NAME + " " + version + "\n"
                 + AppInfo.SLOGAN + "\n\n"
-                + "Consoles: GBA, GB/GBC, NES, Nintendo DS, Nintendo 64, GameCube (exp.) e 3DS (exp.).\n\n"
+                + "Consoles: NES, GB/GBC, GBA, Nintendo DS, Nintendo 64, GameCube e Nintendo 3DS.\n\n"
                 + "TouEmu e binjnes usam licença MIT. mGBA 0.10.5 usa MPL 2.0.\n"
+                + "LWJGL, SDL3, GLFW, VMA e shaderc constam em THIRD-PARTY-NOTICES.md.\n"
                 + "Pixelify Sans usa SIL OFL 1.1. Jackson Core usa Apache 2.0.";
         JOptionPane.showMessageDialog(this, message, UiText.text("Sobre o TouEmu"), JOptionPane.INFORMATION_MESSAGE);
     }
 
     private void changeDsScreens() {
+        if (console instanceof LinkedNdsConsole linked) {
+            finishRecording();
+            synchronized (emulation) {
+                dsTouch.attachLinked(linked, dsSwap.isSelected());
+                display.showVideo(linked.type(), linked);
+            }
+            fitWindow();
+            return;
+        }
         if (!(console instanceof NdsConsole ds)) return;
         finishRecording();
         synchronized (emulation) {
@@ -772,6 +924,14 @@ final class EmulatorWindow extends JFrame {
             applyTheme();
         });
         menu.add(reduceMotion);
+        JCheckBoxMenuItem largeFont = new JCheckBoxMenuItem("Fonte maior",
+                settings.flag("ui.largeFont", false));
+        largeFont.setToolTipText("Aumenta o tamanho das fontes nos menus, rodapé e avisos para melhorar a leitura.");
+        largeFont.addActionListener(event -> {
+            settings.set("ui.largeFont", largeFont.isSelected());
+            applyTheme();
+        });
+        menu.add(largeFont);
         JMenu language = new JMenu("Idioma");
         ButtonGroup choices = new ButtonGroup();
         for (String code : List.of("pt", "en")) {
@@ -1116,10 +1276,7 @@ final class EmulatorWindow extends JFrame {
 
     private void onGpuRecoveryWarning(String message) {
         if (!isDisplayable() || message == null || message.isBlank()) return;
-        bootStatus.setForeground(theme.text(WARNING, PANEL));
-        bootStatus.setText("Recuperação automática de GPU: " + message);
-        bootStatus.setToolTipText(message);
-        bootStatus.setVisible(true);
+        showBootNotice("Recuperação automática de GPU: " + message, message, true, false);
     }
 
     private void refreshStallBanner() {
@@ -1250,10 +1407,7 @@ final class EmulatorWindow extends JFrame {
                     if (!isDisplayable()) return;
                     String msg = "Relatório automático (60 s) salvo em " + saved.directory().getFileName()
                             + " (+" + saved.pngFiles().size() + " PNGs).";
-                    bootStatus.setForeground(theme.text(MUTED, PANEL));
-                    bootStatus.setText(msg);
-                    bootStatus.setToolTipText(saved.reportFile().toAbsolutePath().toString());
-                    bootStatus.setVisible(true);
+                    showBootNotice(msg, saved.reportFile().toAbsolutePath().toString(), false, false);
                 });
             } catch (IOException ignored) { }
         }, "TouEmu-Diag60s");
@@ -1414,14 +1568,28 @@ final class EmulatorWindow extends JFrame {
         emulation.stop();
     }
 
-    private void fitWindow() {
-        if (fullscreenDevice != null) {
-            validate();
+    private void restoreWindowSizeOrFit() {
+        if (!customWindowSize) {
+            fitWindowNow();
             return;
         }
         if (!isDisplayable()) {
             pack();
         }
+        Rectangle area = workArea();
+        int savedW = settings.number("window.width", getPreferredSize().width, ControlHints.MIN_WINDOW_WIDTH, 16384);
+        int savedH = settings.number("window.height", getPreferredSize().height, ControlHints.MIN_WINDOW_HEIGHT, 16384);
+        Dimension clamped = ControlHints.clampWindowSize(savedW, savedH, area);
+        programmaticResize = true;
+        try {
+            setSize(clamped);
+            validate();
+        } finally {
+            programmaticResize = false;
+        }
+    }
+
+    private Rectangle workArea() {
         var screen = getGraphicsConfiguration();
         Rectangle area = screen.getBounds();
         Insets reserved = Toolkit.getDefaultToolkit().getScreenInsets(screen);
@@ -1429,13 +1597,38 @@ final class EmulatorWindow extends JFrame {
         area.y += reserved.top;
         area.width -= reserved.left + reserved.right;
         area.height -= reserved.top + reserved.bottom;
+        return area;
+    }
+
+    private void fitWindow() {
+        if (fullscreenDevice != null || customWindowSize) {
+            validate();
+            return;
+        }
+        fitWindowNow();
+    }
+
+    private void fitWindowNow() {
+        if (fullscreenDevice != null) {
+            validate();
+            return;
+        }
+        if (!isDisplayable()) {
+            pack();
+        }
+        Rectangle area = workArea();
         Dimension preferred = getPreferredSize();
         int width = Math.min(preferred.width, area.width);
         int height = Math.min(preferred.height, area.height);
         int x = Math.max(area.x, Math.min(getX(), area.x + area.width - width));
         int y = Math.max(area.y, Math.min(getY(), area.y + area.height - height));
-        setBounds(x, y, width, height);
-        validate();
+        programmaticResize = true;
+        try {
+            setBounds(x, y, width, height);
+            validate();
+        } finally {
+            programmaticResize = false;
+        }
     }
 
     private JMenuItem biosMenuItem(String title, ConsoleType type) {
@@ -1535,7 +1728,30 @@ final class EmulatorWindow extends JFrame {
 
     private Console openLink(RomImage firstRom, RomImage secondRom) throws IOException {
         if (firstRom.type() != secondRom.type()) {
-            throw new IOException("Escolha outro cartucho do mesmo console para usar o cabo link.");
+            throw new IOException(firstRom.type() == ConsoleType.NDS
+                    ? "Escolha outro cartucho de Nintendo DS para a conexão sem fio local."
+                    : "Escolha outro cartucho do mesmo console para usar o cabo link.");
+        }
+        if (firstRom.type() == ConsoleType.NDS) {
+            Path folder = biosSettings.firmwareDirectoryFor(ConsoleType.NDS);
+            int saveBytes = settings.number("nds.saveBytes", 0, 0, 1048576);
+            NdsConsole first;
+            try (var archive = new DsBiosArchive(folder)) {
+                first = new NdsConsole(firstRom, folder, archive::read, saveBytes);
+            }
+            NdsConsole second = null;
+            try {
+                first.reset();
+                first.load().ifPresent(first::restoreBatteryData);
+                second = first.openLocalPeer(secondRom);
+                return new LinkedNdsConsole(first, second);
+            } catch (IOException | RuntimeException | Error e) {
+                first.close();
+                if (second != null) {
+                    second.close();
+                }
+                throw e;
+            }
         }
         return openLink(firstRom, secondRom, false);
     }
@@ -1565,7 +1781,7 @@ final class EmulatorWindow extends JFrame {
     }
 
     private void loadConsole(Path path, RomImage currentRom, String archiveEntry, RomImage linkFirst) {
-        boolean loadingBios = currentRom != null && !(console instanceof LinkedConsole);
+        boolean loadingBios = currentRom != null && !(console instanceof LinkedConsole) && !(console instanceof LinkedNdsConsole);
         stopEmulation();
         saveAutomatically();
         finishRecording();
@@ -1578,6 +1794,7 @@ final class EmulatorWindow extends JFrame {
         controls.setPaused(true);
         status.setText(UiText.text(loadingBios ? "Carregando BIOS…" : "Carregando " + path.getFileName() + "…"));
         status.setToolTipText(path.toString());
+        setLoading(true);
 
         boolean debugDs = dsDeveloper.isSelected();
         boolean debugN64 = n64Developer.isSelected();
@@ -1702,12 +1919,15 @@ final class EmulatorWindow extends JFrame {
                         console = result.console();
                         if (console instanceof NdsConsole active) {
                             dsTouch.attach(active, dsLayout, dsSwap.isSelected());
+                        } else if (console instanceof LinkedNdsConsole activeLinkedDs) {
+                            dsTouch.attachLinked(activeLinkedDs, dsSwap.isSelected());
                         } else if (console instanceof N3dsConsole active3ds) {
                             dsTouch.attach3ds(active3ds);
                         } else {
                             dsTouch.attach(null, dsLayout, dsSwap.isSelected());
                         }
-                        previousBattery = console instanceof ExperimentalConsole cart ? cart.batteryData() : null;
+                        previousBattery = console instanceof ExperimentalConsole cart ? cart.batteryData()
+                                : console instanceof LinkedNdsConsole linkedDs ? linkedDs.firstBatteryData() : null;
                         batterySaveErrorShown = false;
                         emulation.cartridgeCheats(console.type(), List.of());
                         rememberThemeConsole(console.type());
@@ -1742,8 +1962,9 @@ final class EmulatorWindow extends JFrame {
                 if (!isDisplayable()) {
                     return;
                 }
+                setLoading(false);
                 open.setEnabled(true);
-                biosMenu.setEnabled(!(console instanceof LinkedConsole));
+                biosMenu.setEnabled(!(console instanceof LinkedConsole) && !(console instanceof LinkedNdsConsole));
                 pause.setEnabled(console != null);
                 reset.setEnabled(console != null);
                 setGameActionsEnabled(console != null);
@@ -1771,6 +1992,16 @@ final class EmulatorWindow extends JFrame {
                             if (console != null) theme.applyMenus(getJMenuBar());
                             restartEmulation();
                         }
+                    } else if (console != null && currentRom == null && linkFirst == null
+                            && BiosAssistantDialog.shouldPromptFirstRun(biosSettings, settings, console.type())) {
+                        stopEmulation();
+                        boolean folderUpdated = BiosAssistantDialog.showFirstRunIfNeeded(
+                                EmulatorWindow.this, biosSettings, settings, console.type());
+                        if (folderUpdated && console != null) {
+                            loadConsole(console.rom().path(), console.rom(), null, null);
+                            return;
+                        }
+                        restartEmulation();
                     }
                 } else {
                     if (currentRom == null && RomLoader.isZip(path)) {
@@ -1782,7 +2013,8 @@ final class EmulatorWindow extends JFrame {
                     message.setWrapStyleWord(true);
                     message.setEditable(false);
                     message.setOpaque(false);
-                    String errorTitle = linkFirst != null ? "Não foi possível abrir o cabo link"
+                    String errorTitle = linkFirst != null
+                            ? (linkFirst.type() == ConsoleType.NDS ? "Não foi possível conectar o segundo DS" : "Não foi possível abrir o cabo link")
                             : loadingBios ? "Não foi possível carregar a BIOS" : "Não foi possível abrir a ROM";
                     JOptionPane.showMessageDialog(EmulatorWindow.this, message, UiText.text(errorTitle), JOptionPane.ERROR_MESSAGE);
                 }
@@ -1816,7 +2048,8 @@ final class EmulatorWindow extends JFrame {
         screenshot.setEnabled(enabled);
         savedStates.setEnabled(snapshots);
         boolean ds = enabled && console instanceof NdsConsole;
-        dsScreens.setEnabled(ds);
+        boolean linkedDs = enabled && console instanceof LinkedNdsConsole;
+        dsScreens.setEnabled(ds || linkedDs);
         dsReport.setEnabled(ds);
         n64Screen.setEnabled(enabled && console instanceof N64Console);
         refreshQualityMenu();
@@ -1826,8 +2059,10 @@ final class EmulatorWindow extends JFrame {
         libraryMenu.setEnabled(open.isEnabled());
         recent.setEnabled(open.isEnabled());
         assignPlayers.setEnabled(enabled && console.secondInput() != null);
-        connectLink.setEnabled(enabled && console instanceof MgbaConsole);
-        disconnectLink.setEnabled(enabled && console instanceof LinkedConsole);
+        connectLink.setEnabled(enabled && (console instanceof MgbaConsole || console instanceof NdsConsole));
+        connectLink.setText(UiText.text(console instanceof NdsConsole ? "Conectar segundo DS…" : "Abrir segundo cartucho…"));
+        disconnectLink.setEnabled(enabled && (console instanceof LinkedConsole || console instanceof LinkedNdsConsole));
+        disconnectLink.setText(UiText.text(console instanceof LinkedNdsConsole ? "Desconectar segundo DS" : "Encerrar cabo link"));
         boolean canJoin = enabled && pendingRoom == null && (console.type() == ConsoleType.NES
                 && !(console instanceof NetplayConsole) || console instanceof LinkedConsole
                 || console instanceof N64Console || console instanceof GameCubeConsole);
@@ -1881,6 +2116,7 @@ final class EmulatorWindow extends JFrame {
         setGameActionsEnabled(false);
         fps.setText("— FPS");
         status.setText(UiText.text(host ? "Sala experimental · aguardando na porta " + port : "Conectando a " + address + "…"));
+        setLoading(true);
 
         new SwingWorker<NetplayConsole, Void>() {
             @Override
@@ -1929,6 +2165,7 @@ final class EmulatorWindow extends JFrame {
                 } finally {
                     attempt.close();
                     pendingRoom = null;
+                    setLoading(false);
                 }
                 if (!isDisplayable() || cancelled) {
                     if (joined != null) {
@@ -1981,7 +2218,7 @@ final class EmulatorWindow extends JFrame {
         audioMenu.setOnline(online);
         audioMenu.setConsole(console);
         open.setEnabled(!online);
-        biosMenu.setEnabled(!online && !(console instanceof LinkedConsole));
+        biosMenu.setEnabled(!online && !(console instanceof LinkedConsole) && !(console instanceof LinkedNdsConsole));
         pause.setEnabled(!online);
         reset.setEnabled(!online);
         speedMenu.clearModes();
@@ -2289,6 +2526,18 @@ final class EmulatorWindow extends JFrame {
                     gc.storeAuxiliary(".slotb.raw", slotB);
                 } catch (IOException e) {
                     backgroundWarning("Falha ao salvar Memory Card Slot B do GameCube: " + e.getMessage());
+                }
+            }
+        } else if (console instanceof LinkedNdsConsole linkedDs && previousBattery != null) {
+            byte[] data;
+            synchronized (emulation) { data = linkedDs.firstBatteryData(); }
+            if (data.length > 0 && !java.util.Arrays.equals(previousBattery, data)) {
+                try {
+                    linkedDs.storeFirstBattery(data);
+                    previousBattery = data;
+                    batterySaveErrorShown = false;
+                } catch (IOException e) {
+                    backgroundWarning("Falha ao salvar o cartucho do DS: " + e.getMessage());
                 }
             }
         }
@@ -2735,10 +2984,8 @@ final class EmulatorWindow extends JFrame {
             GraphicsQuality.Settings lowered = activeQuality.downgrade(console.type(), false);
             applyActiveQuality(lowered);
             refreshQualityMenu();
-            bootStatus.setForeground(theme.text(WARNING, PANEL));
-            bootStatus.setText("Qualidade reduzida automaticamente para " + lowered.preset().label()
-                    + " devido à queda de FPS.");
-            bootStatus.setVisible(true);
+            showBootNotice("Qualidade reduzida automaticamente para " + lowered.preset().label()
+                    + " devido à queda de FPS.", null, true, false);
         }
     }
 
@@ -2765,13 +3012,12 @@ final class EmulatorWindow extends JFrame {
     }
 
     private void updateStatus() {
+        refreshControlHints();
         if (console == null) {
             status.setText(UiText.text("Nenhuma ROM aberta"));
             status.setToolTipText(null);
             romNameScroll.setVisible(false);
-            bootStatus.setText("");
-            bootStatus.setToolTipText(null);
-            bootStatus.setVisible(false);
+            showBootNotice("", null, false, false);
             return;
         }
 
@@ -2782,6 +3028,7 @@ final class EmulatorWindow extends JFrame {
                 .map(entry -> rom.path() + " → " + entry)
                 .orElseGet(() -> rom.path().toString()));
         RomImage second = console instanceof LinkedConsole linked ? linked.secondRom()
+                : console instanceof LinkedNdsConsole linkedDs ? linkedDs.secondRom()
                 : online == null ? null : online.secondRom();
         String title = second == null ? rom.fileName() : rom.fileName() + "  ↔  " + second.fileName();
         romName.setText(title);
@@ -2790,51 +3037,58 @@ final class EmulatorWindow extends JFrame {
         romNameScroll.setVisible(true);
 
         if (online != null) {
-            bootStatus.setVisible(true);
-            bootStatus.setForeground(theme.text(MUTED, PANEL));
             String description = UiText.text(online.roomDetails());
             if (second != null) {
                 description += " · boot direto e relógio do cartucho fixo";
             }
-            bootStatus.setText(description);
-            bootStatus.setToolTipText(description);
+            showBootNotice(description, description, false, false);
+            return;
+        }
+
+        if (console instanceof LinkedNdsConsole linkedDs) {
+            boolean missing = linkedDs.bios7().status() != BootRom.Status.LOADED
+                    || linkedDs.bootRom().status() != BootRom.Status.LOADED
+                    || linkedDs.firmware().status() != BootRom.Status.LOADED;
+            String info = missing
+                    ? UiText.text("Faltam arquivos de BIOS/firmware do Nintendo DS.") + " · " + linkedDs.wirelessSummary()
+                    : linkedDs.wirelessSummary();
+            showBootNotice(info, info, missing, missing);
             return;
         }
 
         if (console instanceof NdsConsole ds) {
             boolean missing = ds.bios7().status() != BootRom.Status.LOADED
                     || ds.bootRom().status() != BootRom.Status.LOADED || ds.firmware().status() != BootRom.Status.LOADED;
-            bootStatus.setForeground(theme.text(WARNING, PANEL));
-            bootStatus.setText(missing ? UiText.text("Confira os arquivos do DS em Arquivo → BIOS.") : "");
-            bootStatus.setVisible(missing);
-            bootStatus.setToolTipText(null);
+            showBootNotice(missing ? UiText.text("Faltam arquivos de BIOS/firmware do Nintendo DS.") : "",
+                    null, true, missing);
             return;
         }
         if (console instanceof N64Console n64) {
             boolean invalid = n64.bootRom().status() == BootRom.Status.INVALID_SIZE;
-            bootStatus.setForeground(theme.text(WARNING, PANEL));
-            bootStatus.setText(invalid ? UiText.text("PIF inválida. O N64 usará a inicialização interna.") : "");
-            bootStatus.setToolTipText(n64.firmwareSummary());
-            bootStatus.setVisible(invalid);
+            showBootNotice(invalid ? UiText.text("PIF inválida. O N64 usará a inicialização interna.") : "",
+                    n64.firmwareSummary(), true, invalid);
+            return;
+        }
+        if (console instanceof GameCubeConsole || console instanceof N3dsConsole) {
+            BiosAssistantDialog.ConsoleBiosCheck check = BiosAssistantDialog.inspectConsole(biosSettings, console.type());
+            showBootNotice(check.needsAttention() ? UiText.text(check.plainWarning()) : "",
+                    check.needsAttention() ? check.plainWarning() : null, true, check.needsAttention());
             return;
         }
         BootRom boot = console.bootRom();
-        bootStatus.setForeground(switch (boot.status()) {
-            case LOADED, NOT_REQUIRED -> theme.text(MUTED, PANEL);
-            case MISSING, INVALID_SIZE, INVALID_ARCHIVE, INVALID_CONTENT -> theme.text(WARNING, PANEL);
-        });
+        boolean isWarning = boot.status() == BootRom.Status.MISSING
+                || boot.status() == BootRom.Status.INVALID_SIZE
+                || boot.status() == BootRom.Status.INVALID_ARCHIVE
+                || boot.status() == BootRom.Status.INVALID_CONTENT;
         String bootMessage = UiText.text(switch (boot.status()) {
-            case LOADED -> "";
+            case LOADED, NOT_REQUIRED -> "";
             case MISSING -> "BIOS não encontrada em " + boot.path().orElseThrow() + ": usando inicialização direta";
             case INVALID_SIZE -> "BIOS inválida (tamanho " + boot.actualBytes() + ", esperado "
                     + boot.expectedBytes() + ")";
             case INVALID_ARCHIVE -> "ZIP de BIOS inválido em " + boot.path().orElseThrow() + ": usando inicialização direta";
             case INVALID_CONTENT -> "BIOS inválida em " + boot.path().orElseThrow() + ": usando inicialização direta";
-            case NOT_REQUIRED -> console.type() == ConsoleType.NES ? "O NES inicia pelo cartucho." : "";
         });
-        bootStatus.setText(bootMessage);
-        bootStatus.setToolTipText(bootMessage.isEmpty() ? null : bootMessage);
-        bootStatus.setVisible(!bootMessage.isEmpty());
+        showBootNotice(bootMessage, bootMessage.isEmpty() ? null : bootMessage, isWarning, isWarning);
     }
 
     // Keep both DS screens and the hinge in the visible area, even on a short desktop.

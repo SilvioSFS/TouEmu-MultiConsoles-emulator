@@ -79,7 +79,7 @@ final class DisplayPanel extends JPanel {
     DisplayPanel(Runnable openRom) {
         super(new GridBagLayout());
         setOpaque(false);
-        getAccessibleContext().setAccessibleName(AppInfo.SLOGAN + " · GBA · GBC · NES · DS · N64");
+        getAccessibleContext().setAccessibleName(AppInfo.SLOGAN + " · GBA · GBC · NES · DS · N64 · GC · 3DS");
         theme.button(openButton);
         openButton.addActionListener(event -> openRom.run());
 
@@ -346,14 +346,20 @@ final class DisplayPanel extends JPanel {
             } else {
                 int count = columns() * rows();
                 if (consoleType == ConsoleType.NDS) {
-                    Rectangle first = screenBounds(frame, 0);
-                    paintHandheld(surface, first, count == 2 ? screenBounds(frame, 1) : first);
+                    if (count == 4) {
+                        paintDualHandheld(surface,
+                                screenBounds(frame, 0), screenBounds(frame, 2),
+                                screenBounds(frame, 1), screenBounds(frame, 3));
+                    } else {
+                        Rectangle first = screenBounds(frame, 0);
+                        paintHandheld(surface, first, count == 2 ? screenBounds(frame, 1) : first);
+                    }
                 }
                 for (int i = 0; i < count; i++) {
                     Rectangle screen = screenBounds(frame, i);
                     BufferedImage base = enhancedImage != null ? enhancedImage : (paletteImage != null ? paletteImage : image);
                     BufferedImage source = base;
-                    if (count == 2) {
+                    if (count > 1) {
                         int w = base.getWidth() / columns(), h = base.getHeight() / rows();
                         source = base.getSubimage(i % columns() * w, i / columns() * h, w, h);
                     }
@@ -402,9 +408,17 @@ final class DisplayPanel extends JPanel {
                     }
                 }
             }
-            // 3DS parallax back depth plate when depth is near maximum.
+            // 3DS real depth: soft frosted blur halo + parallax back plate (respects Reduce Motion).
             if (style.depth() >= 0.90f) {
                 int shift = reduceMotion ? 2 : 5;
+                int blurRings = reduceMotion ? 2 : 4;
+                for (int ring = blurRings; ring >= 1; ring--) {
+                    int spread = shift + ring * 3;
+                    int alpha = Math.max(6, 26 - ring * 5);
+                    surface.setColor(new Color(lightColor.getRed(), lightColor.getGreen(), lightColor.getBlue(), alpha));
+                    surface.fillRoundRect(x - spread, y - spread, width + spread * 2, height + spread * 2,
+                            radius + spread, radius + spread);
+                }
                 surface.setColor(new Color(lightColor.getRed(), lightColor.getGreen(), lightColor.getBlue(), 42));
                 surface.fillRoundRect(x - shift, y - shift, width + shift * 2, height + shift * 2, radius + 6, radius + 6);
             }
@@ -491,6 +505,48 @@ final class DisplayPanel extends JPanel {
         }
     }
 
+    private void paintDualHandheld(Graphics2D g, Rectangle top1, Rectangle bottom1, Rectangle top2, Rectangle bottom2) {
+        g.setColor(theme.color(RECESS));
+        for (Rectangle r : new Rectangle[]{top1, bottom1, top2, bottom2}) {
+            g.fillRect(r.x - 5, r.y - 5, r.width + 10, r.height + 10);
+        }
+        // Horizontal hinge across both DS consoles
+        int spanX = top1.x - DS_SIDE;
+        int spanW = (top2.x + top2.width + DS_SIDE) - spanX;
+        int hingeY = bottom1.y - HINGE / 2;
+        g.fillRect(spanX, hingeY - 1, spanW, 3);
+        for (Rectangle top : new Rectangle[]{top1, top2}) {
+            int atLeft = top.x + 8;
+            int atRight = top.x + top.width - 50;
+            for (int at : new int[]{atLeft, atRight}) {
+                g.setColor(theme.color(EDGE));
+                g.fillRect(at, hingeY - 6, 42, 13);
+                g.setColor(theme.color(FRAME));
+                g.fillRect(at + 2, hingeY - 5, 38, 10);
+                g.setColor(theme.color(FRAME_LIGHT));
+                g.fillRect(at + 2, hingeY - 4, 38, 3);
+            }
+        }
+        // Center divider between DS 1 (left) and DS 2 (right)
+        int midX = top2.x - HINGE / 2;
+        g.setColor(theme.color(EDGE));
+        g.fillRect(midX - 1, top1.y - TOP, 3, (bottom1.y + bottom1.height + BOTTOM) - (top1.y - TOP));
+        // Outer D-pad (left) and face buttons (right) + dual power LEDs
+        int left = top1.x - DS_SIDE / 2;
+        int right = top2.x + top2.width + DS_SIDE / 2;
+        int center = bottom1.y + bottom1.height / 2;
+        g.setColor(theme.color(RECESS));
+        g.fillRect(left - 12, center - 4, 24, 8);
+        g.fillRect(left - 4, center - 12, 8, 24);
+        for (int i = -1; i <= 1; i += 2) {
+            g.fillOval(right + 8 * i - 4, center - 4, 8, 8);
+            g.fillOval(right - 4, center + 8 * i - 4, 8, 8);
+        }
+        g.setColor(theme.color(FRAME_ACCENT));
+        g.fillRect(bottom1.x + bottom1.width - 12, bottom1.y + bottom1.height + 12, 12, 4);
+        g.fillRect(bottom2.x + bottom2.width - 12, bottom2.y + bottom2.height + 12, 12, 4);
+    }
+
     private void paintHandheld(Graphics2D g, Rectangle first, Rectangle last) {
         g.setColor(theme.color(RECESS));
         g.fillRect(first.x - 5, first.y - 5, first.width + 10, first.height + 10);
@@ -573,15 +629,25 @@ final class DisplayPanel extends JPanel {
             Color bot = RetroTheme.blendColor(welcomeColor, theme.color(EDGE), 0.35f * style.depth());
             surface.setPaint(new GradientPaint(wx, wy, welcomeColor, wx, wy + wh, bot));
             surface.fillRect(wx, wy, ww, wh);
-            // Layered glass / parallax depth accents on DS & 3DS welcome screens.
+            // Layered glass / frosted blur + parallax depth accents on DS & 3DS welcome screens.
             if (style.depth() >= 0.75f) {
                 surface.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 int layerOff = style.depth() >= 0.90f && !reduceMotion ? 10 : 6;
+                if (style.depth() >= 0.90f) {
+                    int blurPasses = reduceMotion ? 2 : 4;
+                    for (int pass = blurPasses; pass >= 1; pass--) {
+                        int pad = 12 - pass * 2;
+                        int alpha = Math.max(6, 20 - pass * 3);
+                        surface.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), alpha));
+                        surface.fillRoundRect(wx + pad + layerOff / 2, wy + pad + layerOff / 2,
+                                Math.max(8, ww - pad * 2), Math.max(8, wh - pad * 2), 18 + pass * 2, 18 + pass * 2);
+                    }
+                }
                 surface.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 24));
                 surface.fillRoundRect(wx + 12 + layerOff, wy + 12 + layerOff, ww - 24, wh - 24, 18, 18);
-                surface.setColor(new Color(255, 255, 255, 18));
+                surface.setColor(new Color(255, 255, 255, 22));
                 surface.fillRoundRect(wx + 12, wy + 12, ww - 24, wh - 24, 18, 18);
-                surface.setColor(new Color(255, 255, 255, 45));
+                surface.setColor(new Color(255, 255, 255, 48));
                 surface.drawRoundRect(wx + 12, wy + 12, ww - 24, wh - 24, 18, 18);
             }
         } else {

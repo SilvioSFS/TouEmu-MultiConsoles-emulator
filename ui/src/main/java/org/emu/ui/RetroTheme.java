@@ -77,13 +77,19 @@ final class RetroTheme {
     private final BufferedImage icon;
     private final VisualGeneration.Style visual;
     private final boolean evolutionEnabled;
+    private final float fontScale;
 
     RetroTheme(ConsoleType console, Map<Role, Color> overrides, Font typeface, BufferedImage logo, BufferedImage icon) {
-        this(console, overrides, typeface, logo, icon, null, true);
+        this(console, overrides, typeface, logo, icon, null, true, 1.0f);
     }
 
     RetroTheme(ConsoleType console, Map<Role, Color> overrides, Font typeface, BufferedImage logo, BufferedImage icon,
                VisualGeneration.Style visual, boolean evolutionEnabled) {
+        this(console, overrides, typeface, logo, icon, visual, evolutionEnabled, 1.0f);
+    }
+
+    RetroTheme(ConsoleType console, Map<Role, Color> overrides, Font typeface, BufferedImage logo, BufferedImage icon,
+               VisualGeneration.Style visual, boolean evolutionEnabled, float fontScale) {
         if (console != null) {
             switch (console) {
                 case GBA -> setFrame(0x50436E, 0x736493, 0xC5A7FF);
@@ -104,6 +110,7 @@ final class RetroTheme {
         this.visual = evolutionEnabled
                 ? (visual != null ? visual : VisualGeneration.forConsole(console))
                 : VisualGeneration.FLAT_RETRO;
+        this.fontScale = Math.max(0.85f, Math.min(1.5f, Float.isNaN(fontScale) ? 1.0f : fontScale));
     }
 
     VisualGeneration.Style visual() {
@@ -112,6 +119,16 @@ final class RetroTheme {
 
     boolean evolutionEnabled() {
         return evolutionEnabled;
+    }
+
+    float fontScale() {
+        return fontScale;
+    }
+
+    RetroTheme withFontScale(float scale) {
+        float clamped = Math.max(0.85f, Math.min(1.5f, Float.isNaN(scale) ? 1.0f : scale));
+        if (Math.abs(clamped - this.fontScale) < 0.001f) return this;
+        return new RetroTheme(null, colors, customFont ? typeface : null, logo, icon, visual, evolutionEnabled, clamped);
     }
 
     static RetroTheme interpolate(RetroTheme from, RetroTheme to, float t) {
@@ -124,8 +141,9 @@ final class RetroTheme {
         }
         VisualGeneration.Style style = VisualGeneration.interpolate(from.visual, to.visual, t);
         RetroTheme pick = e < 0.5f ? from : to;
+        float blendedScale = from.fontScale + (to.fontScale - from.fontScale) * e;
         return new RetroTheme(null, blended, pick.customFont ? pick.typeface : null,
-                pick.logo, pick.icon, style, to.evolutionEnabled);
+                pick.logo, pick.icon, style, to.evolutionEnabled, blendedScale);
     }
 
     static Color blendColor(Color a, Color b, float t) {
@@ -144,11 +162,12 @@ final class RetroTheme {
     }
 
     Font font(float size) {
+        float scaled = size * fontScale;
         if (!customFont && evolutionEnabled && visual.usesVectorFont()) {
             Font base = visual.fontStyle() == VisualGeneration.FontStyle.GEOMETRIC ? GEOMETRIC : VECTOR;
-            return base.deriveFont(size);
+            return base.deriveFont(scaled);
         }
-        return typeface.deriveFont(size);
+        return typeface.deriveFont(scaled);
     }
 
     Color color(Role role) {

@@ -39,10 +39,10 @@ A normalização ocorre antes do SHA-256 e preserva o arquivo original. Cópias 
 
 1. O TouEmu abre o arquivo com `java.util.zip.ZipFile`. Lista arquivos com extensões compatíveis no interior da árvore de pastas. Em `.bin` e `.rom`, examina no máximo 4.608 bytes de cada entrada dentro do limite e ignora as que não têm cabeçalho reconhecido. Diretórios e outros formatos são ignorados. Caminhos completos duplicados de ROM são rejeitados.
 2. Com uma entrada compatível, abre-a diretamente. Com várias, exibe **Escolher ROM do ZIP** com os caminhos internos. Cancelar preserva a sessão em uso. Com nenhuma, mostra `Nenhuma ROM compatível encontrada no arquivo .zip`.
-3. Carrega por inteiro apenas a entrada escolhida, em memória, com limite de **64 MiB descompactados por ROM**. Confere a quantidade de bytes e o CRC antes de validar novamente e normalizar os dados. A aplicação não extrai o conteúdo para a pasta do jogo.
+3. Carrega por inteiro apenas a entrada escolhida, em memória, com limite de **128 MiB descompactados por ROM** (cobrindo inclusive cartuchos de Nintendo DS de até 128 MiB; imagens grandes de disco GameCube/3DS acima disso exibem orientação clara para abertura fora do ZIP). Confere a quantidade de bytes e o CRC antes de validar novamente e normalizar os dados. A aplicação não extrai o conteúdo para a pasta do jogo.
 4. Se o Java reportar ZIP inválido, CRC incorreto ou leitura incompleta da entrada, o diálogo e o rodapé exibem `Arquivo .zip corrompido ou protegido por senha.`. Essa mensagem também cobre formatos de criptografia rejeitados pelo Java. Caminhos duplicados, limite de tamanho excedido e cabeçalhos inválidos têm mensagens próprias. O cartucho anterior permanece aberto.
 
-No desktop, a biblioteca conserva o caminho do ZIP e o da entrada em `~/.emulador/library.properties`. O SHA-256 da ROM identifica o jogo mesmo quando ele é aberto por outro nome ou caminho. Se uma ROM de DS ultrapassar 64 MiB e tiver até 128 MiB, tente abri-la fora do ZIP. O limite de 128 MiB também se aplica ao arquivo selecionado no [Android](ANDROID.md#como-usar). Para o [segundo DS local](MULTIPLAYER.md#multiplayer-local-experimental-de-ds-e-n64), selecione um `.nds` solto.
+No desktop, a biblioteca conserva o caminho do ZIP e o da entrada em `~/.emulador/library.properties`. O SHA-256 da ROM identifica o jogo mesmo quando ele é aberto por outro nome ou caminho. O limite de 128 MiB também se aplica ao arquivo selecionado no [Android](ANDROID.md#como-usar). O [segundo DS local na janela principal](MULTIPLAYER.md#nintendo-ds-sem-fio-local-simulado-na-janela-principal) aceita tanto `.nds` solto quanto `.zip`.
 
 ## Estados e save de bateria
 
@@ -80,12 +80,12 @@ No desktop, abra **Sessão → Trapaças…** nas prévias experimentais ou **Em
 | NES | Game Genie | Seis ou oito letras do alfabeto `APZLGITYEOXUKSVN` |
 | GBA | GameShark ou CodeBreaker | `XXXXXXXX XXXXXXXX` ou `XXXXXXXX XXXX`, respectivamente. O espaço é opcional |
 | GB/GBC | GameShark ou CodeBreaker | `XXXXXXXX` ou `XXXXXX-XX`, respectivamente |
-| DS | Action Replay parcial | `XXXXXXXX XXXXXXXX` com primeiro dígito `0`, `1` ou `2` para 32, 16 ou 8 bits, respectivamente |
-| N64 | GameShark parcial | `XXXXXXXX XXXX` com prefixo `80` ou `A0` para 8 bits e `81` ou `A1` para 16 bits |
-| **GameCube** | Gecko / Action Replay parcial | `XXXXXXXX XXXXXXXX` com prefixo `00` (8 bits), `02` (16 bits) ou `04` (32 bits) em MEM1 (`0x80000000..0x817FFFFF`) |
-| **3DS** | Gateway / Action Replay parcial | `XXXXXXXX XXXXXXXX` com prefixo `0` (32 bits), `1` (16 bits) ou `2` (8 bits) em endereços mapeados |
+| DS | Action Replay | `XXXXXXXX XXXXXXXX` com escritas `0`/`1`/`2` (32/16/8 bits), ativadores condicionais `5`/`6`/`9`/`A` e terminadores `D0`/`D2` |
+| N64 | GameShark | `XXXXXXXX XXXX` com escritas `80`/`A0` (8 bits), `81`/`A1` (16 bits) e ativadores condicionais `D0`..`D3` |
+| **GameCube** | Gecko / Action Replay | `XXXXXXXX XXXXXXXX` com escritas `00`/`02`/`04` (8/16/32 bits em MEM1 `0x80000000..0x817FFFFF`), condicionais `20`/`22`/`24` e terminadores `E0`/`E2` |
+| **3DS** | Gateway / Action Replay | `XXXXXXXX XXXXXXXX` com escritas `0`/`1`/`2` (32/16/8 bits em endereços mapeados) e condicionais/terminadores `D0`/`D2` |
 
-O [interpretador de códigos](../ui/src/main/java/org/emu/ui/ExperimentalCheats.java) aplica escritas incondicionais ao cartucho principal antes de cada quadro do DS e do N64 na janela principal. Na prévia, faz isso antes de cada lote de instruções. O endereço deve estar alinhado à largura da escrita e caber na RAM principal do DS (`0x02000000` a `0x023FFFFF`) ou nos 4 MiB de RDRAM do N64. Comandos condicionais e sequências avançadas ficam de fora.
+O [interpretador de códigos](../ui/src/main/java/org/emu/ui/ExperimentalCheats.java) aplica escritas e blocos condicionais ao cartucho principal antes de cada quadro na janela principal (ou antes de cada lote na prévia). O endereço deve estar alinhado à largura da escrita e dentro das faixas válidas de RAM do console. Sequências avançadas com ponteiros encadeados ou ASM injetado ainda ficam de fora.
 
 Cada `X` representa um dígito hexadecimal. Para aplicar um código, use a revisão da ROM à qual ele se destina. [Decodificação do Game Genie](https://tuxnes.sourceforge.net/gamegenie.html) · [Código-fonte do mGBA 0.10.5](https://github.com/mgba-emu/mgba/tree/0.10.5/src)
 

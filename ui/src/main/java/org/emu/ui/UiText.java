@@ -29,6 +29,27 @@ final class UiText {
             Temas por console|Console themes
             Evolução visual|Visual evolution
             Reduzir movimento|Reduce motion
+            Fonte maior|Larger font
+            Mostrar FPS|Show FPS
+            Dicas de controle|Control hints
+            Ajustar janela ao jogo|Fit window to game
+            Assistente de BIOS e chaves…|BIOS and keys assistant…
+            Assistente de BIOS e chaves|BIOS and keys assistant
+            Selecionar pasta da BIOS…|Select BIOS folder…
+            Selecionar pasta da BIOS|Select BIOS folder
+            Não foi possível salvar a pasta da BIOS|Could not save BIOS folder
+            Continuar mesmo assim|Continue anyway
+            Não mostrar novamente para este console|Do not show again for this console
+            Faltam arquivos de BIOS/firmware do Nintendo DS.|Nintendo DS BIOS/firmware files are missing.
+            Dicas: Abrir ROM Ctrl+O · Tela cheia F11 · Configurar controles no menu Controles|Tips: Open ROM Ctrl+O · Fullscreen F11 · Configure controls in Controls menu
+            Controles NES: Setas = D-Pad · Z = A · X = B · Shift = Select · Enter = Start · Espaço = Pausar · F11 = Tela cheia|NES controls: Arrows = D-Pad · Z = A · X = B · Shift = Select · Enter = Start · Space = Pause · F11 = Fullscreen
+            Controles GB/GBC: Setas = D-Pad · Z = A · X = B · Shift = Select · Enter = Start · Espaço = Pausar · F11 = Tela cheia|GB/GBC controls: Arrows = D-Pad · Z = A · X = B · Shift = Select · Enter = Start · Space = Pause · F11 = Fullscreen
+            Controles GBA: Setas = D-Pad · Z = A · X = B · A/S = L/R · Enter = Start · Espaço = Pausar · F11 = Tela cheia|GBA controls: Arrows = D-Pad · Z = A · X = B · A/S = L/R · Enter = Start · Space = Pause · F11 = Fullscreen
+            Controles DS: Setas = D-Pad · Z/X/C/V = A/B/X/Y · A/S = L/R · Mouse = Toque na tela inferior · Ctrl+Shift+I = Inverter telas|DS controls: Arrows = D-Pad · Z/X/C/V = A/B/X/Y · A/S = L/R · Mouse = Bottom touch screen · Ctrl+Shift+I = Swap screens
+            Controles DS (2 instâncias): J1/J2 em Atribuir controles · Toque independente com o mouse nas duas telas inferiores · Ctrl+Shift+I = Inverter|DS controls (2 instances): P1/P2 in Assign controllers · Independent mouse touch on both bottom screens · Ctrl+Shift+I = Swap
+            Controles N64: Setas/Analógico = Stick · Z = A · X = B · C = Z-Trigger · Enter = Start · 4 portas em Multiplayer local|N64 controls: Arrows/Stick = Analog · Z = A · X = B · C = Z-Trigger · Enter = Start · 4 ports in Local multiplayer
+            Controles GameCube: Stick/Setas = Analógico · Z/X = A/B · C/V = X/Y · A/S = L/R · Enter = Start · 4 portas em Multiplayer local|GameCube controls: Stick/Arrows = Analog · Z/X = A/B · C/V = X/Y · A/S = L/R · Enter = Start · 4 ports in Local multiplayer
+            Controles 3DS: Analógico/Setas = Circle Pad · Z/X/C/V = A/B/X/Y · A/S = L/R · Mouse = Tela inferior · F11 = Tela cheia|3DS controls: Stick/Arrows = Circle Pad · Z/X/C/V = A/B/X/Y · A/S = L/R · Mouse = Bottom touch · F11 = Fullscreen
             Nível de geração visual|Visual generation level
             Geração|Generation
             Fonte|Font
@@ -184,7 +205,10 @@ final class UiText {
             Atribuir controles…|Assign controllers…
             Atribuir controles|Assign controllers
             Abrir segundo cartucho…|Open second cartridge…
+            Conectar segundo DS…|Connect second DS…
             Encerrar cabo link|Disconnect link cable
+            Desconectar segundo DS|Disconnect second DS
+            Não foi possível conectar o segundo DS|Could not connect second DS
             Netplay experimental|Experimental netplay
             Criar sala…|Host room…
             Entrar por IP…|Join by IP…

@@ -250,7 +250,7 @@ class MarcoC2N64FinalAndJitTest {
 
         // Init registers & scratch base
         code[p++] = lui(20, DATA_BASE >>> 16);             // $s4 = 0x80080000
-        code[p++] = addiu(16, 0, 80);                      // outer loop counter = 80
+        code[p++] = addiu(16, 0, 8000);                    // outer loop spans >1 frame so frame 1 always executes async-compiled blocks
         code[p++] = addiu(17, 0, 123);                     // accumulator $s1
         code[p++] = lui(18, 0xFFFF);
         code[p++] = ori(18, 18, 0x8001);                   // $s2 = negative 32-bit (-32767)

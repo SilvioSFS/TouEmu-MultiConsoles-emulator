@@ -21,7 +21,7 @@ Levantamento dos arquivos presentes na pasta `BIOS/` da máquina de desenvolvime
 | `SNES Bios.zip` | 214.916 B | SNES (futuro) | Não utilizado pelos consoles atuais |
 | `5422_20240206_archive.torrent` | 1.816 B | — | Arquivo `.torrent` ignorado pelo carregador |
 
-Use o **Assistente de BIOS e chaves** no desktop (**Arquivo → BIOS → Assistente de BIOS e chaves…**) ou no Android (**Menu → Arquivo → BIOS e Firmware → Ver relatório de BIOS / Firmware…**) para inspecionar todos os consoles, os arquivos encontrados, os tamanhos validados e mensagens em português sobre o que falta ou está inválido.
+Use o **Assistente de BIOS e chaves** no desktop (**Arquivo → BIOS → Assistente de BIOS e chaves…**) ou no Android (**Menu → Arquivo → BIOS e Firmware → Ver relatório de BIOS / Firmware…**) para inspecionar todos os consoles, os arquivos encontrados, os tamanhos validados e mensagens em português sobre o que falta ou está inválido. Na **primeira execução** de um console que precisa de BIOS/chaves (DS, GameCube ou 3DS) com arquivos ausentes ou inválidos, o assistente abre automaticamente mostrando a pasta esperada, a lista de arquivos necessários/encontrados e o botão **Selecionar pasta da BIOS…** (com opção *Não mostrar novamente para este console*); no rodapé da janela, avisos de BIOS ausente ou inválida também trazem o botão direto **Selecionar pasta da BIOS…** e nenhuma mensagem de sucesso `"BIOS carregada"` é exibida quando tudo já está pronto.
 
 ## Nintendo 3DS e Nintendo GameCube (experimentais)
 

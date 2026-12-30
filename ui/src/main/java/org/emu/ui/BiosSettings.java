@@ -89,6 +89,34 @@ final class BiosSettings {
         return !Files.notExists(path);
     }
 
+    synchronized Path expectedDirectory(ConsoleType type) throws IOException {
+        if (type == ConsoleType.NES) {
+            return firmwareDirectoryFor(ConsoleType.NDS);
+        }
+        if (type.experimental()) {
+            return firmwareDirectoryFor(type);
+        }
+        Path p = pathFor(type);
+        return p.getParent() != null ? p.getParent() : p;
+    }
+
+    /**
+     * Points every firmware-folder console (DS, N64, GameCube, 3DS) to {@code folder} and also
+     * binds GBA/GBC when matching BIOS files are present inside that same folder.
+     */
+    synchronized void selectSharedFolder(Path folder) throws IOException {
+        Path normalized = resolve(folder.toString(), Path.of("").toAbsolutePath());
+        for (ConsoleType type : new ConsoleType[]{ConsoleType.NDS, ConsoleType.N64, ConsoleType.GAMECUBE, ConsoleType.N3DS}) {
+            select(type, normalized);
+        }
+        for (ConsoleType type : new ConsoleType[]{ConsoleType.GBA, ConsoleType.GBC}) {
+            Path candidate = findInDirectory(normalized, type);
+            if (Files.isRegularFile(candidate)) {
+                select(type, candidate);
+            }
+        }
+    }
+
     synchronized void select(ConsoleType type, Path path) throws IOException {
         Properties properties = readProperties();
         properties.setProperty(key(type), resolve(path.toString(), Path.of("").toAbsolutePath()).toString());

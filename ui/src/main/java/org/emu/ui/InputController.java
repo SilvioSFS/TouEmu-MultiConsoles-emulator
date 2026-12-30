@@ -399,14 +399,15 @@ final class InputController implements AutoCloseable {
         ExperimentalControls previous;
         synchronized (inputLock) {
             previous = n64Ports;
+            GameCubeConsole previousGc = gameCubeTarget;
             n64Ports = null;
             n3dsTarget = null;
             gameCubeTarget = null;
             applyButtons(target, sent, Set.of());
             applyButtons(secondTarget, secondSent, Set.of());
-            if (gameCubeTarget != null) {
-                applyButtons(gameCubeTarget.port(3), thirdSent, Set.of());
-                applyButtons(gameCubeTarget.port(4), fourthSent, Set.of());
+            if (previousGc != null) {
+                applyButtons(previousGc.port(3), thirdSent, Set.of());
+                applyButtons(previousGc.port(4), fourthSent, Set.of());
             }
             target = input;
             secondTarget = secondInput;

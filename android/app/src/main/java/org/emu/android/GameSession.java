@@ -968,7 +968,7 @@ final class GameSession {
     private void startNetplay(boolean host, String address, int port, int delay) {
         worker.execute(() -> {
             if (console == null || !AndroidNetplay.supports(console)) {
-                listener.failed("Netplay experimental exige NES ou Cabo Link (GBA/GBC) aberto.");
+                listener.failed("Netplay experimental exige NES, GameCube ou Cabo Link (GBA/GBC) aberto.");
                 return;
             }
             leaveNetplayInternal();

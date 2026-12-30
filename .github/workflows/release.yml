@@ -235,10 +235,17 @@ jobs:
           rm -rf "$smoke_dir"
           mkdir -p "$smoke_dir"
           dpkg-deb -f "$deb" Depends | grep -q 'libvulkan1'
+          dpkg-deb -f "$deb" Description | grep -Fq 'TouEmu, o emulador da nostalgia'
+          dpkg-deb -f "$deb" Version | grep -Eq "^${VERSION}-"
           dpkg-deb -x "$deb" "$smoke_dir"
           test -x "$smoke_dir/opt/touemu/bin/TouEmu"
           test -s "$smoke_dir/opt/touemu/lib/app/THIRD-PARTY-NOTICES.md"
           "$smoke_dir/opt/touemu/bin/TouEmu" --smoke-test --out "$smoke_dir/smoke.txt"
+          grep -Fq "Core GBA (mGBA): OK" "$smoke_dir/smoke.txt"
+          grep -Fq "Core GBC (mGBA): OK" "$smoke_dir/smoke.txt"
+          grep -Fq "Core NES (binjnes): OK" "$smoke_dir/smoke.txt"
+          grep -Fq "Native touemu_vk" "$smoke_dir/smoke.txt"
+          grep -Fq "PlatformNatives: OK" "$smoke_dir/smoke.txt"
           grep -Fxq "SMOKE_TEST_OK" "$smoke_dir/smoke.txt"
 
       - name: Teste de fumaça do instalador Windows (.exe)
@@ -271,8 +278,10 @@ jobs:
           if ($smokeProc.ExitCode -ne 0) {
             throw "Smoke test do instalador Windows falhou com código $($smokeProc.ExitCode)."
           }
-          if (-not (Select-String -Path $smokeOut -Pattern '^SMOKE_TEST_OK$' -Quiet)) {
-            throw 'SMOKE_TEST_OK ausente na saída do instalador Windows.'
+          foreach ($marker in @('Core GBA (mGBA): OK', 'Core GBC (mGBA): OK', 'Core NES (binjnes): OK', 'Native touemu_vk', 'PlatformNatives: OK', 'SMOKE_TEST_OK')) {
+            if (-not (Select-String -Path $smokeOut -SimpleMatch -Pattern $marker -Quiet)) {
+              throw "Marcador obrigatório ausente no smoke test Windows: $marker"
+            }
           }
 
       - name: Enviar artefato
@@ -362,12 +371,23 @@ jobs:
               )] | select(length == 1) | .[0].outputFile
             ' "$metadata")
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$output/$filename"
+            badging="$RUNNER_TEMP/apk-$abi-badging.txt"
+            "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$output/$filename" > "$badging"
+            grep -Fq "package: name='org.emu'" "$badging"
+            grep -Fq "versionName='$VERSION'" "$badging"
+            grep -Fq "sdkVersion:'33'" "$badging"
+            grep -Fq "launchable-activity:" "$badging"
             apk_entries="$RUNNER_TEMP/apk-$abi-entries.txt"
             unzip -Z1 "$output/$filename" > "$apk_entries"
             if [[ "$abi" == "universal" ]]; then
               expected_abis=(arm64-v8a armeabi-v7a x86_64)
             else
               expected_abis=("$abi")
+              # Garante que cada APK por arquitetura leve APENAS os binários nativos da sua ABI
+              if grep -E '^lib/' "$apk_entries" | grep -Ev "^lib/$abi/" | grep -q .; then
+                echo "::error::Bibliotecas nativas de outra ABI vazaram para o APK ($abi)."
+                exit 1
+              fi
             fi
             for target_abi in "${expected_abis[@]}"; do
               for lib in libtouemu_mgba.so libtouemu_nes.so libtouemu_vk.so; do
@@ -377,6 +397,28 @@ jobs:
                 fi
               done
             done
+            if [[ "$abi" == "universal" ]]; then
+              smoke_apk="$RUNNER_TEMP/apk-smoke"
+              rm -rf "$smoke_apk"
+              mkdir -p "$smoke_apk"
+              unzip -q "$output/$filename" 'lib/*/*.so' 'classes*.dex' -d "$smoke_apk"
+              llvm_nm="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+              for target_abi in "${expected_abis[@]}"; do
+                "$llvm_nm" -D "$smoke_apk/lib/$target_abi/libtouemu_mgba.so" | grep -Fq 'Java_org_emu_core_MgbaConsole_openCore'
+                "$llvm_nm" -D "$smoke_apk/lib/$target_abi/libtouemu_mgba.so" | grep -Fq 'Java_org_emu_core_MgbaConsole_runCoreFrame'
+                "$llvm_nm" -D "$smoke_apk/lib/$target_abi/libtouemu_nes.so" | grep -Fq 'Java_org_emu_nes_NesConsole_openCore'
+                "$llvm_nm" -D "$smoke_apk/lib/$target_abi/libtouemu_nes.so" | grep -Fq 'Java_org_emu_nes_NesConsole_runCoreFrame'
+                "$llvm_nm" -D "$smoke_apk/lib/$target_abi/libtouemu_vk.so" | grep -Fq 'Java_org_emu_core_NativeVulkan_nativeProbe'
+              done
+              dex_classes="$RUNNER_TEMP/apk-dex-classes.txt"
+              "$ANDROID_HOME/build-tools/37.0.0/dexdump" -f "$smoke_apk"/classes*.dex > "$dex_classes"
+              for jni_cls in 'Lorg/emu/core/MgbaConsole;' 'Lorg/emu/nes/NesConsole;' 'Lorg/emu/core/NativeVulkan;'; do
+                if ! grep -Fq "$jni_cls" "$dex_classes"; then
+                  echo "::error::Classe JNI removida pelo R8 no APK release: $jni_cls"
+                  exit 1
+                fi
+              done
+            fi
             for asset in TouEmu.txt mGBA.txt blip_buf.txt inih.txt binjnes.txt THIRD-PARTY-NOTICES.md; do
               if ! grep -Fxq "assets/licenses/$asset" "$apk_entries"; then
                 echo "::error::Aviso de licença ausente no APK ($abi): assets/licenses/$asset"

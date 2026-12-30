@@ -298,6 +298,7 @@ public final class NdsConsole extends ExperimentalConsole {
                 if (!idle7) cpu7.step();
                 memory.clock();
             }
+            memory.wireless.tickMicros(64);
             sampleFraction += (long) CLOCKS_PER_LINE * audio().sampleRate();
             int samples = (int) (sampleFraction / BUS_RATE);
             sampleFraction %= BUS_RATE;
@@ -362,6 +363,22 @@ public final class NdsConsole extends ExperimentalConsole {
 
     public void linkLocal(NdsConsole peer) {
         memory.wireless.link(peer.memory.wireless);
+    }
+
+    public boolean isWirelessLinked() {
+        return memory.wireless.isLinked();
+    }
+
+    public String wirelessMacAddress() {
+        return memory.wireless.macAddressString();
+    }
+
+    public long wirelessTxPackets() {
+        return memory.wireless.txPackets();
+    }
+
+    public long wirelessRxPackets() {
+        return memory.wireless.rxPackets();
     }
 
     @Override public void close() {

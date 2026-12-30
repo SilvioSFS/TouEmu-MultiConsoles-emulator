@@ -4,7 +4,7 @@
     <string name="slogan">TouEmu, o emulador da nostalgia</string>
     <string name="open_rom">Abrir</string>
     <string name="menu">Menu</string>
-    <string name="consoles">GBA · GB/GBC · NES\nDS · N64</string>
+    <string name="consoles">GBA · GB/GBC · NES\nDS · N64 · GameCube · 3DS</string>
     <string name="ds_title">DS · %1$s</string>
     <string name="n64_title">N64 · %1$s</string>
     <string name="about">Sobre</string>

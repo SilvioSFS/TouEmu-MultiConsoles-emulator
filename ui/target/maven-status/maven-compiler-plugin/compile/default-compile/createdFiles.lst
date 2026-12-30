@@ -45,6 +45,7 @@ org/emu/ui/DesktopFiles$Writer.class
 org/emu/ui/AudioOutput$Playback.class
 org/emu/ui/ThemeDialog$2.class
 org/emu/ui/ExperimentalControls.class
+org/emu/ui/SmokeTestRunner$ConsoleFactory.class
 org/emu/ui/GamepadDiagnostics.class
 org/emu/ui/gl/NdsGlBackend.class
 org/emu/ui/Benchmark$1.class
@@ -56,6 +57,7 @@ org/emu/ui/DeveloperDiagnosticsDialog$4.class
 org/emu/ui/gl/OpenGlBackendFactory.class
 org/emu/ui/gl/GlPipelineState.class
 org/emu/ui/GamepadBackend.class
+org/emu/ui/BiosAssistantDialog$FileState.class
 org/emu/ui/RewindHistory.class
 org/emu/ui/DsBiosArchive.class
 org/emu/ui/ThemeFiles$1.class
@@ -73,12 +75,14 @@ org/emu/ui/InputController$1.class
 org/emu/ui/RetroTheme$MenuGlyph.class
 org/emu/ui/DeveloperDiagnosticsDialog$1.class
 org/emu/ui/gl/GlTextureCache$Entry.class
+org/emu/ui/DsTouch$LinkedTouch.class
 org/emu/ui/vulkan/N3dsVulkanBackend$PicaPacket.class
 org/emu/ui/EmulatorWindow.class
 org/emu/ui/AudioOutput$PcmMixer.class
 org/emu/ui/UiText.class
 org/emu/ui/GamepadBackend$Connected.class
 org/emu/ui/EmulationSpeed.class
+org/emu/ui/BiosAssistantDialog$FileEntry.class
 org/emu/ui/PcmSpeed.class
 org/emu/ui/InputController$SpeedShortcuts.class
 org/emu/ui/GamepadBackend$Model.class
@@ -97,6 +101,7 @@ org/emu/ui/AccuracySuite.class
 org/emu/ui/SceneBenchmark.class
 org/emu/ui/vulkan/VkPipelineCacheStore.class
 org/emu/ui/LibraryDialog$2.class
+org/emu/ui/BiosAssistantDialog$ConsoleBiosCheck.class
 org/emu/ui/gl/N64GlBackend.class
 org/emu/ui/GamepadBackend$Connection.class
 org/emu/ui/gl/GameCubeGlBackend.class
@@ -109,11 +114,13 @@ org/emu/ui/ControlSettings$Device.class
 org/emu/ui/SlowSpeedAudioPolicy.class
 org/emu/ui/ExperimentalCheats$Op.class
 org/emu/ui/ExperimentalControls$Port.class
+org/emu/ui/ControlHints.class
 org/emu/ui/MediaCapture$MediaFile.class
 org/emu/ui/DeveloperDiagnosticsDialog$8.class
 org/emu/ui/gl/N3dsGlBackend.class
 org/emu/ui/GamepadBackend$Gamepad.class
 org/emu/ui/AudioMenu.class
+org/emu/ui/ControlHints$1.class
 org/emu/ui/EmulationLoop.class
 org/emu/ui/vulkan/VkImageTarget.class
 org/emu/ui/MappingWizard$1.class
@@ -144,6 +151,7 @@ org/emu/ui/FreezeWatchdog$1.class
 org/emu/ui/vulkan/VkTextureCache$TexEntry.class
 org/emu/ui/ControlSettings.class
 org/emu/ui/DsTouch$1.class
+org/emu/ui/EmulatorWindow$6.class
 org/emu/ui/InputBindings$1.class
 org/emu/ui/PadControl$Kind.class
 org/emu/ui/ThemeFiles.class

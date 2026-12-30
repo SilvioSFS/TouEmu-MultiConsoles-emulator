@@ -8,6 +8,35 @@ opções de modo desempenho, limites no Android e fontes técnicas consultadas.
 > usando apenas especificações públicas e técnicas arquiteturais descritas publicamente. Nenhum
 > código foi copiado ou traduzido de projetos terceiros.
 
+## Roadmap Mestre — Marco F1 (Prioridade F): Revisão medida das opções da JVM dos launchers (`G1GC` vs. `ZGC Geracional`, `-Xmx` e flags de JIT)
+
+Registrado em **30 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3), comparando **OpenJDK `21.0.13.1`** (runtime dos instaladores do GitHub Actions) e **OpenJDK `27.0.1.0.3`** (ambiente local de desenvolvimento com LWJGL FFM).
+
+### Carga de benchmark padronizada (idêntica em todas as 7 configurações)
+
+- `60` quadros de aquecimento + `400` quadros medidos em estado estacionário por processo JVM isolado (`chk = 48ced5e9` bit-idêntico em todas as execuções);
+- `400` blocos distintos de `GekkoJit` (~`1,6M` instr/q) + `400` blocos distintos de `Arm11Jit` (~`1,2M` instr/q, `134` classes ocultas ativas) + renderização `FlipperGpu` Vulkan ao vivo na RX 580 (`12` quads + `EFB→XFB` `640×480`);
+- Conjunto vivo de `256 MiB` (simulando FCRAM 3DS + MEM1/ARAM GameCube + anel de rewind + caches) + `2,25 MiB/quadro` de churn transitório/médio (`> 300 MiB/s` de taxa de alocação sustentada) e `-XX:+TieredCompilation -XX:ReservedCodeCacheSize=384m -Dtouemu.jit.codeBudgetMiB=96 -Dtouemu.jit.compileThreshold=32`.
+
+| Configuração JVM | Runtime | Aquec. (60 q) | **Média `ms/q`** | **`p95`** | **`p99`** | **Pico `max`** | **Pausas STW (cont. / total / máx)** | **RSS Pico (`VmHWM`)** |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| **`G1GC` `-Xmx3g` `MaxPause=10` `Par=2 Conc=1 CI=2` (padrão atual)** | **OpenJDK 21.0.13** | `639,0 ms` | **`5,67 ms`** (`176,5 FPS`) | `7,74 ms` | **`11,29 ms`** | **`14,38 ms`** | `20` / `60 ms` / **`5 ms`** | **`732 MiB`** |
+| `ZGC Geracional` `-Xmx3g` (`+ZGenerational`, `Par=2 Conc=1 CI=2`) | OpenJDK 21.0.13 | `556,5 ms` | `4,42 ms` (`226,2 FPS`) | `6,19 ms` | `13,66 ms` | `21,51 ms` (+49%) | `10` / **`0 ms`** / **`0 ms`** | `1.134 MiB` (**+402 MiB**) |
+| `G1GC` `-Xmx2g` `MaxPause=10` `Par=2 Conc=1 CI=2` | OpenJDK 21.0.13 | `751,7 ms` | `5,74 ms` (`174,4 FPS`) | `7,15 ms` | `15,52 ms` | `18,12 ms` | `5` / `41 ms` / `11 ms` | `851 MiB` |
+| `G1GC` `-Xmx4g` `MaxPause=10` `Par=2 Conc=1 CI=2` | OpenJDK 21.0.13 | `651,0 ms` | `5,98 ms` (`167,3 FPS`) | `9,54 ms` | `13,14 ms` | `24,29 ms` | `19` / `74 ms` / `17 ms` | `786 MiB` |
+| `G1GC` `-Xmx3g` `MaxPause=10` `Par=2 Conc=1` (`CICompilerCount` auto) | OpenJDK 21.0.13 | `649,7 ms` | `5,73 ms` (`174,6 FPS`) | `8,08 ms` | `11,03 ms` | `12,81 ms` | `21` / `63 ms` / `7 ms` | `718 MiB` |
+| **`G1GC` `-Xmx3g` `MaxPause=10` `Par=2 Conc=1 CI=2` + FFM** | **OpenJDK 27.0.1** | `613,3 ms` | **`4,43 ms`** (`225,7 FPS`) | `6,65 ms` | **`11,36 ms`** | **`14,43 ms`** | `11` / `65 ms` / **`9 ms`** | **`793 MiB`** |
+| `ZGC Geracional` `-Xmx3g` (`Par=2 Conc=1 CI=2`) + FFM | OpenJDK 27.0.1 | `611,2 ms` | `4,51 ms` (`221,6 FPS`) | `6,32 ms` | `13,73 ms` | `22,61 ms` (+57%) | `10` / **`0 ms`** / **`0 ms`** | `1.144 MiB` (**+351 MiB**) |
+
+### Conclusão e configuração oficial dos launchers (`ui/pom.xml`)
+
+1. **`G1GC` + `-Xmx3g` + `-XX:MaxGCPauseMillis=10` + `-XX:ParallelGCThreads=2` + `-XX:ConcGCThreads=1` + `-XX:CICompilerCount=2` + `-XX:ReservedCodeCacheSize=384m` permanece a melhor configuração padrão para 4 núcleos:**
+   - **Menor pico de quadro (`maxMs`):** `14,38 ms` (JDK 21) e `14,43 ms` (JDK 27), contra `21,51 ms` e `22,61 ms` no ZGC Geracional — porque em 4 núcleos físicos, o trabalho concorrente de marcação/relocação e as barreiras de carga do ZGC disputam CPU com a thread de emulação, produzindo caudas `p99`/`max` maiores mesmo com pausas STW de `0 ms`.
+   - **Menor consumo de RAM (`RSS`):** `732–793 MiB` no G1GC contra `1.134–1.144 MiB` no ZGC Geracional (`-351` a `-402 MiB` de economia real para máquinas de 8 GiB RAM).
+   - **Ponto ótimo de heap (`-Xmx3g`):** `-Xmx2g` elevou o aquecimento (`+18%`) e estourou a meta de pausa (`11 ms`); `-Xmx4g` piorou média (`5,98 ms`), `p99` (`13,14 ms`), pico (`24,29 ms`) e pausa máxima (`17 ms`).
+   - **Portabilidade JDK 21 ↔ JDK 27:** as mesmas flags funcionam sem avisos em JDK 17/21/25/27 (enquanto `-XX:+ZGenerational` existe no JDK 21 mas foi removida no JDK 24+).
+2. **Quando usar `ZGC Geracional` manualmente (via JAR):** em desktops com `≥ 8` núcleos e `≥ 16 GiB` de RAM, passar `-XX:+UseZGC -XX:+ZGenerational` (JDK 21) ou `-XX:+UseZGC` (JDK 24+) zera pausas STW (`< 1 ms`) sem disputar os 4 núcleos com a emulação (comandos documentados em [INSTALADORES.md](INSTALADORES.md#opções-da-jvm-dos-launchers-revisão-medida-para-4-núcleos)).
+
 ## Roadmap Mestre — Marco C2 (Prioridade C — Nintendo 64): Novo `MipsJit` (A2/A3) e zero-alocação no `N64Audio`
 
 Registrado em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`).

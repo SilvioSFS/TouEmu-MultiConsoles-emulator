@@ -26,6 +26,7 @@ final class NetplayConsole implements Console {
     private final Input localInput;
     private final ArrayDeque<NetplayProtocol.Frame> sent = new ArrayDeque<>();
     private int frame;
+    private int waitingFrames;
     private boolean submitted;
 
     NetplayConsole(Console machine, NetplayTransport transport) {
@@ -103,6 +104,7 @@ final class NetplayConsole implements Console {
         if (frame >= transport.delay()) {
             NetplayProtocol.Frame received = transport.poll();
             if (received == null) {
+                waitingFrames++;
                 return false;
             }
             NetplayProtocol.Frame packet = sent.removeFirst();
@@ -185,8 +187,19 @@ final class NetplayConsole implements Console {
         return "Online experimental · J" + (transport.host() ? "1" : "2");
     }
 
+    int currentFrame() {
+        return frame;
+    }
+
+    int waitingFrames() {
+        return waitingFrames;
+    }
+
     String roomDetails() {
         String details = "Jogador remoto " + transport.peer() + " · atraso " + transport.delay() + " quadros";
+        if (waitingFrames > 0) {
+            details += " · esperas rede: " + waitingFrames;
+        }
         if (machine instanceof N64Console) {
             return details + " · N64 experimental: verificação visual/save, sem rollback";
         }

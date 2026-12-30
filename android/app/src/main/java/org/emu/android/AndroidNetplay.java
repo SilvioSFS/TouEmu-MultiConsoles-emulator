@@ -28,7 +28,7 @@ import java.util.Locale;
  * protocol for NES and GBA/GBC linked sessions.
  */
 final class AndroidNetplay implements AutoCloseable {
-    static final int DEFAULT_PORT = 45454;
+    static final int DEFAULT_PORT = 27886;
     static final int MAX_DELAY = 12;
     static final int CHECK_INTERVAL = 60;
     private static final int MAGIC = 0x544F554E; // "TOUN"

@@ -184,7 +184,7 @@ JNIEXPORT jstring JNICALL Java_org_emu_core_NativeVulkan_nativeProbe(JNIEnv *env
     memset(&appInfo, 0, sizeof(appInfo));
     appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     appInfo.pApplicationName = "TouEmu";
-    appInfo.applicationVersion = VK_MAKE_API_VERSION(0, 0, 1, 0);
+    appInfo.applicationVersion = VK_MAKE_API_VERSION(0, 1, 0, 0);
     appInfo.pEngineName = "TouEmuVk";
     appInfo.engineVersion = VK_MAKE_API_VERSION(0, 1, 0, 0);
     appInfo.apiVersion = (VK_API_VERSION_MAJOR(loaderVer) > 1 || VK_API_VERSION_MINOR(loaderVer) >= 1)

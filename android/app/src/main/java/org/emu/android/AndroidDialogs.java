@@ -27,6 +27,7 @@ import org.emu.core.AppInfo;
 import org.emu.core.ConsoleType;
 import org.emu.core.GraphicsQuality;
 import org.emu.core.Input;
+import org.emu.core.NativeVulkan;
 import org.emu.n3ds.Pica200Gpu;
 import org.emu.n64.N64Console;
 import org.emu.n64.N64Controller;
@@ -1202,13 +1203,43 @@ final class AndroidDialogs {
     }
 
     void showAboutDialog() {
+        String vkSummary;
+        try {
+            vkSummary = NativeVulkan.probe().summary();
+        } catch (Throwable t) {
+            vkSummary = "Vulkan indisponível (" + t.getMessage() + ")";
+        }
         new AlertDialog.Builder(activity)
                 .setTitle(AppInfo.NAME)
                 .setMessage(AppInfo.SLOGAN + "\n\n"
-                        + "GBA, GB/GBC, NES, Nintendo DS e Nintendo 64.\n\n"
-                        + "TouEmu e binjnes usam licença MIT. mGBA 0.10.5 usa MPL 2.0.\n\n"
+                        + "GBA, GB/GBC, NES, Nintendo DS, Nintendo 64, GameCube e Nintendo 3DS.\n\n"
+                        + "Sonda nativa Vulkan: " + vkSummary + "\n\n"
+                        + "TouEmu, binjnes e touemu_vk usam licença MIT. mGBA 0.10.5 usa MPL-2.0, "
+                        + "blip_buf usa LGPL-2.1 e inih usa BSD-3-Clause.\n\n"
                         + "Fontes do mGBA: https://github.com/mgba-emu/mgba/tree/0.10.5\n"
                         + "Fontes do binjnes: https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd")
+                .setNeutralButton("Avisos de terceiros", (d, w) -> showThirdPartyNoticesDialog())
+                .setPositiveButton(AndroidText.text("Fechar"), null)
+                .show();
+    }
+
+    private void showThirdPartyNoticesDialog() {
+        String noticesText;
+        try (var in = activity.getAssets().open("licenses/THIRD-PARTY-NOTICES.md")) {
+            noticesText = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            noticesText = "Não foi possível ler assets/licenses/THIRD-PARTY-NOTICES.md: " + e.getMessage();
+        }
+        ScrollView scroll = new ScrollView(activity);
+        TextView tv = new TextView(activity);
+        tv.setText(noticesText);
+        tv.setTextSize(12f);
+        int pad = dp(12);
+        tv.setPadding(pad, pad, pad, pad);
+        scroll.addView(tv);
+        new AlertDialog.Builder(activity)
+                .setTitle("Avisos de terceiros")
+                .setView(scroll)
                 .setPositiveButton(AndroidText.text("Fechar"), null)
                 .show();
     }
