@@ -104,6 +104,7 @@ final class DsSerial {
                 case 3 -> point < 0 ? 0 : 600;
                 case 4 -> point < 0 ? 4095 : 1100;
                 case 5 -> point < 0 ? 0 : adcX[point >>> 8];
+                case 6 -> 0x800; // AUX / Microphone centered silence
                 default -> 0;
             };
             phase = 0;
@@ -133,7 +134,14 @@ final class DsSerial {
             date >>>= 1;
         } else if (bit < 16) {
             shift |= (value & 1) << (bit++ - 8);
-            if (bit == 16 && rtcCommand == 0x60) status1 = shift & 14;
+            if (bit == 16 && rtcCommand == 0x60) {
+                if ((shift & 1) != 0) {
+                    status1 = 2;
+                    status2 = 0;
+                } else {
+                    status1 = shift & 14;
+                }
+            }
             if (bit == 16 && rtcCommand == 0x62) status2 = shift;
         }
     }

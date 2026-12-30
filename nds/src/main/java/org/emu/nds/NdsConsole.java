@@ -5,6 +5,8 @@ import org.emu.core.ConsoleType;
 import org.emu.core.ExperimentalConsole;
 import org.emu.core.ExperimentalAudio;
 import org.emu.core.GameDatabase;
+import org.emu.core.JitAsyncCompiler;
+import org.emu.core.JitStats;
 import org.emu.core.RomImage;
 import org.emu.core.StateCodec;
 
@@ -14,6 +16,7 @@ import java.util.Optional;
 
 public final class NdsConsole extends ExperimentalConsole {
     private final DsMemory memory;
+    private final JitAsyncCompiler jitCompiler = new JitAsyncCompiler("DS");
     private ArmCpu arm9;
     private ArmCpu arm7;
     private boolean initialized;
@@ -80,8 +83,8 @@ public final class NdsConsole extends ExperimentalConsole {
     public void reset() {
         initialized = false;
         if (arm9 == null) {
-            arm9 = new ArmCpu(memory, 0);
-            arm7 = new ArmCpu(memory, 1);
+            arm9 = new ArmCpu(memory, 0, jitCompiler);
+            arm7 = new ArmCpu(memory, 1, jitCompiler);
         }
         int[] entries = memory.reset();
         arm9.reset(entries[0]);
@@ -92,6 +95,11 @@ public final class NdsConsole extends ExperimentalConsole {
     }
 
     @Override public double frameRate() { return (double) BUS_RATE / (CLOCKS_PER_LINE * LINES); }
+
+    @Override
+    public long effectiveCycleCount() {
+        return initialized ? arm9.executedCycles() : 0L;
+    }
 
     public void setTextureFiltering(boolean enabled) {
         memory.video.setTextureFiltering(enabled);
@@ -123,9 +131,64 @@ public final class NdsConsole extends ExperimentalConsole {
         arm7.setJitEnabled(enabled);
     }
 
-    public org.emu.core.JitStats.Snapshot jitStats() {
+    public JitStats.Snapshot jitStats() {
         if (arm9 == null) return null;
-        return arm9.jitStats();
+        JitStats.Snapshot s9 = arm9.jitStats();
+        JitStats.Snapshot s7 = arm7.jitStats();
+        return new JitStats.Snapshot(
+                s9.cacheHits() + s7.cacheHits(),
+                s9.cacheMisses() + s7.cacheMisses(),
+                s9.linkedJumps() + s7.linkedJumps(),
+                s9.compiledBlocks() + s7.compiledBlocks(),
+                s9.jitExecutions() + s7.jitExecutions(),
+                s9.interpExecutions() + s7.interpExecutions(),
+                s9.idleSkips() + s7.idleSkips(),
+                s9.idleCyclesSaved() + s7.idleCyclesSaved(),
+                s9.pageInvalidations() + s7.pageInvalidations(),
+                s9.suppressedOverlayInvalidations() + s7.suppressedOverlayInvalidations(),
+                s9.evictedBlocks() + s7.evictedBlocks(),
+                s9.cacheCollisions() + s7.cacheCollisions(),
+                s9.codeBudgetUsedBytes() + s7.codeBudgetUsedBytes(),
+                s9.codeBudgetMaxBytes(),
+                s9.asyncQueuedCompiles() + s7.asyncQueuedCompiles(),
+                s9.asyncDroppedCompiles() + s7.asyncDroppedCompiles(),
+                s9.asyncCompletedCompiles() + s7.asyncCompletedCompiles(),
+                s9.superblocksCompiled() + s7.superblocksCompiled(),
+                s9.totalCompileNanos() + s7.totalCompileNanos(),
+                Math.max(s9.pendingCompiles(), s7.pendingCompiles()),
+                s9.jitInstructions() + s7.jitInstructions(),
+                s9.interpInstructions() + s7.interpInstructions()
+        );
+    }
+
+    public void setJitCodeBudgetBytes(long bytes) {
+        if (!initialized) reset();
+        arm9.setJitCodeBudgetBytes(bytes);
+        arm7.setJitCodeBudgetBytes(bytes);
+    }
+
+    public void setJitAsyncEnabled(boolean enabled) {
+        if (!initialized) reset();
+        arm9.setJitAsyncEnabled(enabled);
+        arm7.setJitAsyncEnabled(enabled);
+    }
+
+    public void setJitCompileThreshold(int threshold) {
+        if (!initialized) reset();
+        arm9.setJitCompileThreshold(threshold);
+        arm7.setJitCompileThreshold(threshold);
+    }
+
+    public boolean awaitJitIdle(long timeoutMs) {
+        if (!initialized) return true;
+        boolean ok = jitCompiler.awaitIdle(timeoutMs);
+        arm9.awaitJitIdle(timeoutMs);
+        arm7.awaitJitIdle(timeoutMs);
+        return ok;
+    }
+
+    public String lastJitCompileThreadName() {
+        return initialized ? arm9.lastJitCompileThreadName() : "";
     }
 
     public void setBlockCacheEnabled(boolean enabled) {
@@ -181,6 +244,10 @@ public final class NdsConsole extends ExperimentalConsole {
                 if (idle9 && idle7) {
                     int remaining = CLOCKS_PER_LINE - clock;
                     int skip = memory.idle(remaining);
+                    if (skip > 0) {
+                        cpu9.recordIdleSkip(skip << 1);
+                        cpu7.recordIdleSkip(skip);
+                    }
                     arm9Wait = Math.max(0, arm9Wait - 2 * skip);
                     clock += skip;
                     continue;
@@ -298,6 +365,9 @@ public final class NdsConsole extends ExperimentalConsole {
     }
 
     @Override public void close() {
+        if (arm9 != null) arm9.closeJit();
+        if (arm7 != null) arm7.closeJit();
+        jitCompiler.close();
         memory.video.attachGlBackend(null);
         memory.wireless.unlink();
     }

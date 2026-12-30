@@ -120,22 +120,24 @@ public final class PicaShaderGen {
             h = (h ^ Integer.toUnsignedLong(regs[base])) * 0x100000001b3L;
             h = (h ^ Integer.toUnsignedLong(regs[base + 1])) * 0x100000001b3L;
             h = (h ^ Integer.toUnsignedLong(regs[base + 2])) * 0x100000001b3L;
+            h = (h ^ Integer.toUnsignedLong(regs[base + 4])) * 0x100000001b3L;
         }
         return h == 0L ? 1L : h;
     }
 
     /**
-     * Deterministic cache key capturing all 6 PICA200 TEV stage source/combiner configs and
+     * Deterministic cache key capturing all 6 PICA200 TEV stage source/combiner/scale configs and
      * texture-unit enable bit so specialized shaders reuse compiled binaries across sessions.
      */
     public static String stateKey(int[] regs) {
-        StringBuilder sb = new StringBuilder(128);
-        sb.append("pica2_t").append(regs[0x080] & 1);
+        StringBuilder sb = new StringBuilder(144);
+        sb.append("pica3_t").append(regs[0x080] & 1);
         for (int s = 0; s < 6; s++) {
             int base = s < 4 ? (0x0C0 + s * 8) : (0x0F0 + (s - 4) * 8);
             sb.append('_').append(Integer.toHexString(regs[base]))
                     .append('.').append(Integer.toHexString(regs[base + 1]))
-                    .append('.').append(Integer.toHexString(regs[base + 2]));
+                    .append('.').append(Integer.toHexString(regs[base + 2]))
+                    .append('.').append(Integer.toHexString(regs[base + 4]));
         }
         return sb.toString();
     }
@@ -277,17 +279,22 @@ public final class PicaShaderGen {
             int srcReg = regs[base];
             int opReg = regs[base + 1];
             int combReg = regs[base + 2];
+            int scaleReg = regs[base + 4];
             if (srcReg == 0 && combReg == 0) continue;
             anyCfg = true;
             String s0 = rgbOpExpr(srcExpr(srcReg & 0xF, s), opReg & 0xF);
             String s1 = rgbOpExpr(srcExpr((srcReg >>> 4) & 0xF, s), (opReg >>> 4) & 0xF);
             String s2 = rgbOpExpr(srcExpr((srcReg >>> 8) & 0xF, s), (opReg >>> 8) & 0xF);
             String rgbExpr = combineExpr(combReg & 0xF, s0, s1, s2, "vec3(0.0)", "vec3(1.0)", true);
+            int rSh = Math.min(2, scaleReg & 3);
+            if (rSh > 0) rgbExpr = "clamp(" + rgbExpr + " * " + (1 << rSh) + ".0, vec3(0.0), vec3(1.0))";
 
             String a0 = alphaOpExpr(srcExpr((srcReg >>> 16) & 0xF, s), (opReg >>> 12) & 7);
             String a1 = alphaOpExpr(srcExpr((srcReg >>> 20) & 0xF, s), (opReg >>> 15) & 7);
             String a2 = alphaOpExpr(srcExpr((srcReg >>> 24) & 0xF, s), (opReg >>> 18) & 7);
             String aExpr = combineExpr((combReg >>> 16) & 0xF, a0, a1, a2, "0.0", "1.0", false);
+            int aSh = Math.min(2, (scaleReg >>> 16) & 3);
+            if (aSh > 0) aExpr = "clamp(" + aExpr + " * " + (1 << aSh) + ".0, 0.0, 1.0)";
             sb.append("  prev = vec4(").append(rgbExpr).append(", ").append(aExpr).append(");\n");
         }
         sb.append(anyCfg ? "  vec4 outColor = prev;\n" : "  vec4 outColor = primary * tex0;\n");
@@ -354,12 +361,13 @@ public final class PicaShaderGen {
                 .append("  int alphaTest = floatBitsToInt(ubo.uFbAndFlags.w);\n")
                 .append("  if ((alphaTest & 1) != 0) {\n")
                 .append("    int fn = (alphaTest >> 4) & 7;\n")
-                .append("    float ref = float((alphaTest >> 8) & 255) / 255.0;\n")
+                .append("    int aByte = int(clamp(outCol.a, 0.0, 1.0) * 255.0 + 0.5);\n")
+                .append("    int ref = (alphaTest >> 8) & 255;\n")
                 .append("    bool pass = (fn == 1)\n")
-                .append("        || (fn == 2 && abs(outCol.a - ref) < 0.004)\n")
-                .append("        || (fn == 3 && abs(outCol.a - ref) >= 0.004)\n")
-                .append("        || (fn == 4 && outCol.a < ref) || (fn == 5 && outCol.a <= ref)\n")
-                .append("        || (fn == 6 && outCol.a > ref) || (fn == 7 && outCol.a >= ref);\n")
+                .append("        || (fn == 2 && aByte == ref)\n")
+                .append("        || (fn == 3 && aByte != ref)\n")
+                .append("        || (fn == 4 && aByte < ref) || (fn == 5 && aByte <= ref)\n")
+                .append("        || (fn == 6 && aByte > ref) || (fn == 7 && aByte >= ref);\n")
                 .append("    if (!pass) discard;\n")
                 .append("  }\n")
                 .append("  fragColor = outCol;\n}\n");

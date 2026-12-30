@@ -20,6 +20,7 @@ org/emu/ui/PcmRingBuffer.class
 org/emu/ui/NetplayProtocol$Game.class
 org/emu/ui/InputDialog$3.class
 org/emu/ui/Benchmark.class
+org/emu/ui/ExperimentalControls$3.class
 org/emu/ui/gl/GameCubeGlBackend$1.class
 org/emu/ui/ExperimentalVideoDialog$2.class
 org/emu/ui/InputController$2.class
@@ -29,6 +30,7 @@ org/emu/ui/MediaCapture$Wave.class
 org/emu/ui/DisplayPanel$1.class
 org/emu/ui/QualityDialog$Result.class
 org/emu/ui/GamepadBackend$Identity.class
+org/emu/ui/ExperimentalControls$2.class
 org/emu/ui/gl/GlContext.class
 org/emu/ui/InputDialog$2.class
 org/emu/ui/AudioMenu$1.class
@@ -83,6 +85,7 @@ org/emu/ui/GamepadBackend$Model.class
 org/emu/ui/GameFiles$State.class
 org/emu/ui/PerformancePanel.class
 org/emu/ui/NetplayProtocol$Frame.class
+org/emu/ui/MappingWizard$EdgeDetector.class
 org/emu/ui/gl/GlYuvConverter.class
 org/emu/ui/NetplayProtocol$Hello.class
 org/emu/ui/DeveloperDiagnosticsDialog$2.class
@@ -104,6 +107,7 @@ org/emu/ui/MediaCapture$Avi$Index.class
 org/emu/ui/FreezeWatchdog.class
 org/emu/ui/ControlSettings$Device.class
 org/emu/ui/SlowSpeedAudioPolicy.class
+org/emu/ui/ExperimentalCheats$Op.class
 org/emu/ui/ExperimentalControls$Port.class
 org/emu/ui/MediaCapture$MediaFile.class
 org/emu/ui/DeveloperDiagnosticsDialog$8.class

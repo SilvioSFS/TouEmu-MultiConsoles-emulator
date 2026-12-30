@@ -199,6 +199,10 @@ public final class GlFramebuffer implements AutoCloseable {
 
     private int prepareReadSourceFbo(int dstW, int dstH) {
         int srcFbo = fbo;
+        if (msaaFbo != 0 || dstW != width || dstH != height) {
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GL11.glColorMask(true, true, true, true);
+        }
         if (msaaFbo != 0) {
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, msaaFbo);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, fbo);

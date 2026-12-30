@@ -62,10 +62,15 @@ final class DsTouch extends MouseAdapter {
         }
         if (console == null) return;
         Point pixel = display.videoPoint(event.getPoint());
-        boolean touch = pixel != null && isTouchScreen(pixel, layout, swapped);
-        display.setCursor(touch ? Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR) : null);
-        if (touch && down) console.setTouch(pixel.x % 256, pixel.y % 192, true);
+        Point touchPos = touchPoint(pixel, layout, swapped);
+        display.setCursor(touchPos != null ? Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR) : null);
+        if (touchPos != null && down) console.setTouch(touchPos.x, touchPos.y, true);
         else release();
+    }
+
+    static Point touchPoint(Point pixel, NdsConsole.Layout layout, boolean swapped) {
+        if (pixel == null || !isTouchScreen(pixel, layout, swapped)) return null;
+        return new Point(pixel.x % 256, pixel.y % 192);
     }
 
     static boolean isTouchScreen(Point pixel, NdsConsole.Layout layout, boolean swapped) {

@@ -8,6 +8,91 @@ opções de modo desempenho, limites no Android e fontes técnicas consultadas.
 > usando apenas especificações públicas e técnicas arquiteturais descritas publicamente. Nenhum
 > código foi copiado ou traduzido de projetos terceiros.
 
+## Roadmap Mestre — Marco C2 (Prioridade C — Nintendo 64): Novo `MipsJit` (A2/A3) e zero-alocação no `N64Audio`
+
+Registrado em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`).
+
+### 1. Ganho medido do novo `MipsJit` no Nintendo 64 (Marco C2 — tabela 4 KiB, LRU, async, superblocos, auto-laços, locais JVM `long` e FPU)
+
+Medido em `MarcoC2N64FinalAndJitTest` (`i3-8100`, **Modo Desenvolvedor DESLIGADO**, relógio nativo VR4300 `Count = 46,875 MHz` / `59,94 Hz` = `782.031` ticks/quadro):
+
+| Carga de teste Nintendo 64 (VR4300 `46,875 MHz Count`, DevMode OFF) | Estágio de execução | **MIPS efetivos** | **`ms/quadro`** | **% do N64 real (`46,88 MHz`)** | Ganho vs. interpretador | Colisões / Orçamento |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| **VR4300** · Laço quente misto ALU + RDRAM + folha `JAL..JR $ra` + `MULT` + FPU `ADD.S` (`15 q` aquecidos) | Interpretador puro (`MipsCpu`) | `40,9` | `19,11 ms` | `87,3%` | `1,00×` | — |
+| **VR4300** · Laço quente misto ALU + RDRAM + folha `JAL..JR $ra` + `MULT` + FPU `ADD.S` (`15 q` aquecidos) | **Novo `MipsJit` Marco C2 (superblocos + auto-laço + locais `long` + FPU)** | **`1.050,2`** | **`0,74 ms`** | **`2.240%` (`22,4×`)** | **`25,66×`** | **`0` colisões** / `96 MiB` LRU (`100,0%` JIT, `super=2`) |
+| **VR4300** · Carga de estresse **`10.500` blocos distintos** (`42` páginas `4 KiB`, `168 KiB`) | **Novo `MipsJit` Marco C2 (orçamento LRU reduzido para `2 MiB`)** | — | — | — | `100%` paridade bit-a-bit | **`0` colisões**, `≥ 10.000` comp., `> 8.000` descartes LRU, uso `≤ 2,00 MiB` |
+
+- **Redução adicional de custo por quadro no N64:** `N64Audio` reescrito para ring buffer primitivo `int[2]` sem alocação de objetos `Dma` por escrita AI; `N64Console.effectiveCycleCount()` agora expõe os MIPS reais do VR4300 na barra de status; chave de textura no `N64GlBackend` inclui a flag `filter`.
+- **Refinamento DS 3D/2D e PBO de texturas (`NdsGlBackend`, `DsShaderGen`, `DsGeometry`, `DsVideo`, `GlTextureCache`) após feedback ao vivo em *New Super Mario Bros.*:**
+  - `polyAlpha` por vértice (`ds3d_main_v4`) + máscara `glAttrKey` (colapsando rajadas de partículas translúcidas com `polyAlpha`/`polygonId`/`lightMask` distintos em **1 único draw batch** — verificado em `MarcoC1NdsFinalAndJitTest`: `30` partículas → `1` batch GL, `ASYNC_SLOTS = 64`, `MAX_BATCH_TRIS = 1024`).
+  - `GlTextureCache` atualizado para sub-alocação linear de 256 B dentro das 3 regiões persistentes de `4 MiB` (`12 MiB` totais), eliminando stalls `glClientWaitSync` em rajadas de `> 3` texturas animadas por quadro (beneficiando DS, N64, GameCube e 3DS).
+  - Fast-path `fullScreenFade` em `DsVideo` para flashes brancos (`BLDCNT` modo 2/3) cobrindo apenas camadas ativas (incluindo preenchimento instantâneo `Arrays.fill` quando `evy >= 16` e `!complexComposite`).
+  - LWJGL 3.4.3 configurado automaticamente para o backend FFM (`-Dorg.lwjgl.system.memoryBackend=ffm`) no JDK 25/27, eliminando `100%` dos avisos `sun.misc.Unsafe` (`MemoryBackendUnsafeLegacy`) nos testes e no `.deb`.
+- **Medição ao vivo pós-refinamento DS e pós-C2 em jogos comerciais (*New Super Mario Bros.*, *Ocarina of Time*, etc.) na janela Swing:** aguarda validação do usuário (**não verificada localmente**).
+
+## Roadmap Mestre — Marco C1 (Prioridade C — Nintendo DS) e medições limpas ao vivo pós-Marco B2
+
+Registrado em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`).
+
+### 1. Medições limpas ao vivo de 60 s pós-Marco B2 (Relatórios automáticos do usuário, **Modo Desenvolvedor DESLIGADO**, Vulkan RX 580)
+
+| Jogo / Console (ROM externa ao Git) | Relógio emulado / CPI | Quadros em `60,1–60,3 s` | **Total `ms/q`** | **FPS · % · MIPS** | VMA (Vulkan) & Caches | Evidências medidas `[12..16]` |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| **GameCube** · *Luigi's Mansion* (`relatorio_60s_gamecube_20261229-200834`) | `50%` opcional (`243 MHz`) / `CPI 1,00` | `1.997 q` (`33,1 q/s` méd.) | **`27,335 ms`** (`-7,3%` vs. B1 `29,479 ms`) | `33,1 q/s` méd. (final `2,0 FPS` no laço pós-menu `0x00000000`) | **`523 alocs / 115,2 MiB`** (teto `512` tex estável), `GPU HW = 0,429 ms` | **`0` travamentos**, **`0` erros VK**, `25,58M` draws (`99,53%` agrupados), **`xfb.png` e `framebuffer_interno.png` agora 100% opacos (`alpha=255`)** — bug de alfa `0x00` definitivamente resolvido |
+| **3DS** · *Pokémon X* (`relatorio_60s_n3ds_20261229-200951`) | `50%` opcional (`134 MHz`) / `CPI 1,00` | `1.551 q` (`25,8 q/s` méd.) | **`35,038 ms`** (**`-19,1%`** vs. B1 `43,326 ms`, **`-33,7%`** vs. A6 `52,870 ms`) | **`26,0 FPS · 43,0% · 57,72 MIPS`** | **`60 alocs / 75,2 MiB`** (plano 100%, `0` vazamentos), `GPU HW = 0,122 ms` | **`0` travamentos**, **`0` erros VK**, `14.527` IRQs GSP (`0` perdidas), `0` não suportado; **PNGs nítidos sem artefatos**: Xerneas na floresta (`159,25/255`) e *"Pokémon · PRESS START"* (`21,89/255`) após correção da colisão `"_b0"` |
+
+### 2. Ganho medido do novo `ArmJit` no Nintendo DS (Marco C1 — tabela 4 KiB, LRU, async, superblocos, locais JVM e flags preguiçosas)
+
+Medido em `MarcoC1NdsFinalAndJitTest` (`i3-8100`, DevMode OFF, relógio nativo ARM9 `67,027964 MHz` / `59,826 Hz` = `1.120.380` ciclos/quadro):
+
+| Carga de teste Nintendo DS (ARM9 `67,03 MHz`, DevMode OFF) | Estágio de execução | **MIPS efetivos** | **`ms/quadro`** | **% do DS real (`67,03 MHz`)** | Ganho vs. interpretador | Colisões / Orçamento |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| **ARM9** · Laço quente contínuo ALU + shift + `SUBS/BNE` (`15 q` aquecidos) | Interpretador (`ArmCpu`) | `75,4` | `14,85 ms` | `112,5%` | `1,00×` | — |
+| **ARM9** · Laço quente contínuo ALU + shift + `SUBS/BNE` (`15 q` aquecidos) | **Novo `ArmJit` Marco C1 (superblocos + locais + `SUBS/BNE` preguiçoso + `LOCAL_ADDR`)** | **`763,0`** | **`1,47 ms`** | **`1.138%` (`11,4×`)** | **`10,11×`** | **`0` colisões** / `96 MiB` LRU |
+| **ARM9** · Carga de estresse **`10.500` blocos distintos** (`42` páginas `4 KiB`) | **Novo `ArmJit` Marco C1 (orçamento LRU reduzido para `2 MiB`)** | — | — | — | `100%` paridade bit-a-bit | **`0` colisões**, `≥ 10.000` comp., `> 8.000` descartes LRU, uso `≤ 2,00 MiB` |
+
+- **Redução adicional de custo por quadro no DS:** IPC FIFO sem boxing (`int[2][16]` no lugar de `ArrayDeque<Integer>`), cache de `control`/`timerPeriod`/`masterControl` por canal no laço quente de `DsAudio` e fast-path sem alocação em `DsVideo` quando `BLDCNT`/janelas estão inativos.
+- **Medição ao vivo pós-C1 em jogos comerciais DS (*Metroid Prime Hunters*, *New Super Mario Bros.*) na janela Swing:** aguarda validação do usuário (**não verificada localmente**).
+
+## Roadmap Mestre — Marco B2 (Prioridade B): Validação ao vivo pós-B1 (fim da explosão VMA), camadas Khronos Core+Sync com 0 erros e equivalência Vulkan vs. OpenGL
+
+Registrado em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`).
+
+### 1. Medições limpas ao vivo de 60 s pós-Marco B1 (Relatórios automáticos do usuário, **Modo Desenvolvedor DESLIGADO**, Vulkan RX 580)
+
+| Jogo / Console (ROM externa ao Git) | Relógio emulado / CPI | Quadros em `60,1–60,2 s` | **Total `ms/q`** | **FPS · % · MIPS** | VMA (Vulkan) & Caches | Evidências medidas `[12..16]` |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| **GameCube** · *Luigi's Mansion* (`relatorio_60s_gamecube_20261229-182139`) | `50%` opcional (`243 MHz`) / `CPI 1,00` | `1.871 q` (`31,1 q/s` méd.) | **`29,479 ms`** | **`32,0 FPS · 54,0% · 131,48 MIPS`** | **`511 alocs / 115,6 MiB`** (`5` blocos / `192 MiB`, teto `512` tex) — **fim definitivo da explosão `6.486 alocs / 590,5 MiB`**! | **`0` travamentos**, `GPU HW = 0,415 ms (1,4%)` (antes `0,928 ms`), `24,93M` draws (`99,53%` agrupados), `0` não suportado; denunciou `xfb.png` com `RGB=(23,43,38)` e **`alpha=0`** (corrigido no B2!) |
+| **3DS** · *Pokémon X* (`relatorio_60s_n3ds_20261229-182251`) | `50%` opcional (`134 MHz`) / `CPI 1,00` | `1.264 q` (`21,0 q/s` méd.) | **`43,326 ms`** (`-18,1%` vs. `52,870 ms` pós-A6) | `15,0 FPS · 24,0% · 32,51 MIPS` (cena 3D densa) | `76 alocs / 81,1 MiB`, `39` pipes, `55` tex | **`0` travamentos**, **`1.125.800` triângulos** (`10,9×` mais geometria!), **`143` descartes LRU** estáveis no teto de `96,0/96 MiB` (`7.200` classes descarregadas, `0` colisões), `DSP:Event 2289/2289`, `13.412` IRQs GSP (`0` perdidas), tela inferior menu `181,16/255` |
+
+### 2. Verificação Vulkan Validation + Equivalência Vulkan vs. OpenGL (Marco B2, RX 580)
+
+- **Camadas de validação Khronos (`VK_LAYER_KHRONOS_validation 1.4.363` + `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true` + `VK_EXT_debug_utils`):** após corrigir `VUID-vkCreateDevice-ppEnabledExtensionNames-01387`, `SYNC-HAZARD-WRITE-AFTER-WRITE` e `VUID-vkResetDescriptorPool-descriptorPool-00313`, toda a suíte de **330 testes** executou com **`0` erros e `0` avisos de validação** (`0` ocorrências em log).
+- **Equivalência pixel a pixel Vulkan vs. OpenGL (`MarcoB2VulkanEquivalenceAndQualityTest`, RX 580):**
+  - **GameCube (`640×480` XFB, cena completa com clear `alpha=0`, `clearEfbRect`, textura RGB565 + mipmaps, TEV swap, scissor, depth, blend, fog, alpha compare e `ALPHA_UPDATE=0`):** média RGB `< 0,5/255`, `≥ 99,5%` de concordância exata e `100%` alfa `0xFF` em ambos os backends.
+  - **Nintendo 3DS (`400×480` duas telas rotacionadas, cena PICA200 completa com textura Morton RGBA8, TEV com `scaleReg 2×`, depth, alpha test 8 bits, blend `bf=0`, `DisplayTransfer` e Stereo 3D `OFF`/`ANAGLYPH`/`SIDE_BY_SIDE`):** média RGB `< 0,75/255` e `≥ 99%` de concordância em todos os 3 modos estereoscópicos (após eliminar a colisão `"_b0"` de blend no cache de pipelines Vulkan que causava `19.600` pixels com desvio de até `86/255`).
+- **Probes Vulkan RX 580 pós-Marco B2 (10 quadros frios, DevMode OFF, `100%` fiel / `CPI 1,00`):** GameCube `xfb.png 96,55/255 (37,9%)`, VMA `7 alocs / 57,3 MiB`, `0` erros VK; 3DS `tela_superior 47,17/255`, `tela_inferior 38,69/255`, VMA `7 alocs / 53,8 MiB`, `0` erros VK.
+- **Não verificado localmente:** sessão Swing ao vivo nas ROMs comerciais pós-correção de alfa XFB e blend `"_b0"`, e apresentação direta via `VkSwapchainWindow` em monitor X11/Wayland.
+
+## Roadmap Mestre — Marco B1 (Prioridade B): Medições limpas de 60 s pós-A6 (DevMode OFF) e auditoria GX / fim da explosão VMA no GameCube
+
+Registrado em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`).
+
+### 1. Medições limpas ao vivo de 60 s pós-Marco A6 (Relatórios automáticos do usuário, **Modo Desenvolvedor DESLIGADO**, Vulkan RX 580)
+
+| Jogo / Console (ROM externa ao Git) | Relógio emulado / CPI | Quadros em `60,13 s` | **Total `ms/q`** | **FPS · % · MIPS** | Divisão `[13.]` principal | Observações & Evidências visuais (PNGs) |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| **GameCube** · *Luigi's Mansion* | `100%` fiel (`486 MHz`) / `CPI 1,00` | `2.233 q` (`37,1 q/s` méd.) | **`23,674 ms`** (`-55,4%` vs. A5 DevON; `>9×` FPS vs. v0.9.3) | **`28,0 FPS · 47,0% · 229,80 MIPS`** | CPU JIT `11,780 ms (49,8%)`, **GPU cmd CPU `7,974 ms (33,7%)`**, **EFB `2,203 ms (9,3%)`**, GPU HW `0,928 ms (3,9%)`, DevMode `0,000 ms` | **`0` travamentos**, `VI 4463/4463`, `SI 10090/10090`, `DEC 1/1`, `XFB 221,87/255 (87,0%)`; denunciou pico transitório de **`VMA 6.486 alocs / 590,5 MiB`** por `BP 0x66` (`TX_INVALIDATE`) |
+| **3DS** · *Pokémon X* | `50%` opcional (`134 MHz`) / `CPI 1,00` | `1.053 q` (`17,5 q/s` méd.) | **`52,870 ms`** | **`22,0 FPS · 36,0% · 48,24 MIPS`** | CPU JIT `43,672 ms (82,6%)`, Interp `6,487 ms (12,3%)`, GPU cmd `1,276 ms (2,4%)`, Y2R `0,698 ms (1,3%)`, GPU HW `0,116 ms`, DevMode `0,000 ms` | **`0` travamentos**, `DSP:Event 1884/1884` (1:1), `0` IRQs GSP perdidas, `0` SVCs/IPCs não suportados; **PNGs validados visualmente pelo usuário**: Xerneas nítido na floresta + logo *"Pokémon X · PRESS START"* perfeito, zero artefatos |
+
+### 2. Impacto medido do Marco B1 (auditoria GX + eliminação da explosão VMA + rastreamento por página de 4 KiB)
+
+- **Causa raiz da explosão VMA (`6.486 alocs / 590,5 MiB`) e dos `7,974 ms/q` (`33,7%`) em `GPU cmd (CPU)` no GameCube:** jogos como *Luigi's Mansion* emitem `BP 0x66` (`GXInvalidateTexAll`) dezenas de vezes por quadro; antes do B1, `GameCubeVulkanBackend.invalidateTextureCache()` chamava `textureCache::clearAllDeferred()`, aposentando e recriando centenas de `VkImage`s por segundo e re-hasheando/redecodificando texturas inalteradas em cada chamada de desenho.
+- **Resultado verificado em teste de carga (`MarcoB1GameCubeGxAuditTest`, RX 580 Vulkan `1.4.318`):**
+  - Sob **200 rajadas consecutivas de `BP 0x66`** intercaladas com desenhos, o número de alocações VMA permaneceu **estável (`Δ <= +2` alocações)** com `> 150` acertos diretos de cache GPU (antes: centenas/milhares de `VkImage`s pendentes na fila de descarte).
+  - Rastreamento por página de `4 KiB` em `GameCubeMemory` (`long[96]` = `768 B` em L1) entrega hits **O(páginas)** sem re-hashear os bytes da textura quando MEM1/TLUT não mudaram, e invalida/atualiza **in-place** (sem criar nova alocação VMA) em toda escrita de CPU, DVD DMA, ARAM DMA, EXI DMA ou `EFB→Tex`, mesmo quando o jogo não emite `BP 0x66`.
+  - **Medição ao vivo pós-B1 em *Luigi's Mansion* (60 s, DevMode OFF):** aguarda validação do usuário para medir a queda real em `GPU cmd (CPU)` (`7,974 ms/q`) e confirmar `VMA alocs` estável sem picos (**não verificada localmente**).
+
 ## Roadmap Mestre — Marco A6: Modo desempenho opcional ("Relógio da CPU emulada" 25%–100%), resultados ao vivo pós-A5 e documentação técnica do CPI
 
 Registrado em **29 de dezembro de 2026** no hardware de teste (`Intel Core i3-8100` 4C/4T @ 3,60 GHz, `AMD Radeon RX 580 2048SP` 8 GB / `RADV POLARIS10` Vulkan `1.4.318`, Linux Mint 22.3, `OpenJDK 27.0.1.0.3`).

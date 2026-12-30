@@ -726,7 +726,7 @@ public final class N64GlBackend implements RdpGlBackend, GraphicsBackend {
         int flags = textures.tileFlags(tile);
         int wrapS = mapWrap(flags);
         int wrapT = mapWrap(flags >>> 10);
-        long key = hash ^ (((long) wrapS) << 4) ^ (((long) wrapT) << 12);
+        long key = hash ^ (((long) wrapS) << 4) ^ (((long) wrapT) << 12) ^ (filter ? 1L : 0L);
         int texId = texCache.lookup(key, tw, th, hash32);
         if (texId != 0) {
             pipelineState.bindTexture2D(unit, texId);

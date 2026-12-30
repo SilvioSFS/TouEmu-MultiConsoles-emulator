@@ -23,14 +23,16 @@ final class MipsCpu {
     private final int[] tlbReadBase = new int[TLB_CACHE_SIZE];
     private final int[] tlbWriteTag = new int[TLB_CACHE_SIZE];
     private final int[] tlbWriteBase = new int[TLB_CACHE_SIZE];
-    private int pc, nextPc;
-    private long hi, lo;
-    private int fcr31;
+    int pc;
+    private int nextPc;
+    long hi, lo;
+    int fcr31;
     private int reservation;
     private int wiredAt;
     private int rspSyncedCount;
     private boolean inSlice;
     private int idleCountdown;
+    private long executedCycles;
     private final long[] fpr = new long[32];
 
     MipsCpu(N64Memory bus) {
@@ -48,6 +50,14 @@ final class MipsCpu {
     void setBlockCacheEnabled(boolean enabled) { this.blockCacheEnabled = enabled; }
     int jitCompiledBlocks() { return jit.compiledBlockCount(); }
     long jitExecutions() { return jit.jitExecutions(); }
+    void setJitCodeBudgetBytes(long maxBytes) { jit.setCodeBudgetBytes(maxBytes); }
+    void setJitAsyncEnabled(boolean enabled) { jit.setAsyncEnabled(enabled); }
+    void setJitCompileThreshold(int threshold) { jit.setCompileThreshold(threshold); }
+    boolean awaitJitIdle(long timeoutMs) { return jit.awaitCompileIdle(timeoutMs); }
+    String lastJitCompileThreadName() { return jit.lastCompileThreadName(); }
+    void closeJit() { jit.close(); }
+    long executedCycles() { return executedCycles; }
+    int cp0Status() { return cp0[12]; }
 
     private void syncRspMidSlice() {
         if (!inSlice) return;
@@ -98,6 +108,7 @@ final class MipsCpu {
         Arrays.fill(fpr, 0);
         pc = entry;
         nextPc = pc + 4;
+        executedCycles = 0L;
         r[11] = N64Memory.BOOTSTRAP;
         r[29] = 0xa4001ff0;
         jit.clear();
@@ -136,6 +147,7 @@ final class MipsCpu {
             exception(12 << 2);
         }
         if (++cp0[9] == cp0[11]) cp0[13] |= 0x8000;
+        executedCycles++;
         bus.tick();
         return 1;
     }
@@ -185,21 +197,31 @@ final class MipsCpu {
                         exception(0);
                         irqPossible = false;
                     }
-                    if (blockCacheEnabled && !irqPossible && nextPc == pc + 4 && (pc & 0xc0000003) == 0x80000000) {
+                    if (blockCacheEnabled && !irqPossible && nextPc == pc + 4
+                            && (pc & 0xc0000003) == 0x80000000 && slice - ran >= 2) {
                         MipsJit.CachedBlock block = jit.lookupLinkedOrDecode(prevBlock, pc);
-                        if (block != null && ran + block.length <= slice) {
+                        if (block != null && ran + block.length <= slice
+                                && (!block.usesFpu || (cp0[12] & 0x20000000) != 0)) {
                             int executed;
                             try {
-                                executed = jit.executeBlock(block, this, r);
-                                prevBlock = block;
+                                int rem = slice - ran;
+                                if (block.compiled != null && jit.isJitEnabled()) {
+                                    executed = jit.executeCompiledChain(block, this, r, rem, rspActive, bus);
+                                    prevBlock = null;
+                                } else {
+                                    executed = jit.executeBlock(block, this, r, rem);
+                                    prevBlock = block;
+                                }
                             } catch (Fault fault) {
                                 prevBlock = null;
                                 int done = faultStepOffset;
                                 ran += done;
+                                executedCycles += done;
                                 cp0[9] += done;
                                 handleFault(fault, faultPc, faultPc + 4);
                                 irqPossible = (cp0[12] & 7) == 1 && (cp0[12] & cp0[13] & 0xff00) != 0;
                                 ran++;
+                                executedCycles++;
                                 if (++cp0[9] == cp0[11]) {
                                     cp0[13] |= 0x8000;
                                     irqPossible = true;
@@ -207,6 +229,7 @@ final class MipsCpu {
                                 continue;
                             }
                             ran += executed;
+                            executedCycles += executed;
                             if (cp0[9] == cp0[11]) {
                                 cp0[13] |= 0x8000;
                                 irqPossible = true;
@@ -235,6 +258,7 @@ final class MipsCpu {
                         exception(12 << 2);
                     }
                     ran++;
+                    executedCycles++;
                     if (++cp0[9] == cp0[11]) {
                         cp0[13] |= 0x8000;
                         irqPossible = true;
@@ -260,6 +284,7 @@ final class MipsCpu {
                             long remCompare = Integer.toUnsignedLong(cp0[11] - cp0[9]);
                             int skipped = bus.idle((int) Math.min(budget, Math.max(0, remCompare - 1)));
                             cp0[9] += skipped;
+                            executedCycles += skipped;
                             budget -= skipped;
                             jit.stats().recordIdleSkip(skipped);
                             break;
@@ -340,12 +365,14 @@ final class MipsCpu {
     }
 
     int runCachedBlockInterpreted(MipsJit.CachedBlock block) {
-        int curPc = block.startPc;
         int len = block.length;
         int[] insns = block.insns;
+        int[] pcs = block.pcs;
+        byte[] kinds = block.insnKind;
         int executed = 0;
         for (int i = 0; i < len; i++) {
             int insn = insns[i];
+            int curPc = pcs != null ? pcs[i] : block.startPc + (i << 2);
             if (i == 0) {
                 pc = curPc + 4;
                 nextPc = curPc + 8;
@@ -353,25 +380,106 @@ final class MipsCpu {
                 pc = nextPc;
                 nextPc += 4;
             }
+            int pcBefore = pc;
             try {
                 execute(insn, curPc);
             } catch (Fault fault) {
-                faultStepOffset = i;
+                faultStepOffset = executed;
                 faultPc = curPc;
                 throw fault;
             }
             executed++;
-            if (i + 1 < len && (!bus.codePages().isValid(block.startPage, block.endPage,
-                    block.startVer, block.endVer, block.globalVer) || bus.interruptPending())) {
-                if (!block.hasBranchDelay || i < len - 2) {
-                    cp0[9] += executed;
-                    return executed;
-                }
+            // Untaken branch-likely annuls its delay slot: stop immediately at executed = len - 1
+            if (block.hasBranchDelay && i == len - 2 && pc != pcBefore) {
+                break;
             }
-            curPc += 4;
+            boolean inBranchPair = (kinds != null && (kinds[i] == MipsJit.KIND_INLINED_J
+                    || kinds[i] == MipsJit.KIND_INLINED_JAL || kinds[i] == MipsJit.KIND_INLINED_JR))
+                    || (block.hasBranchDelay && i >= len - 2);
+            if (i + 1 < len && !inBranchPair && (!jit.isBlockValidFast(block) || bus.interruptPending())) {
+                cp0[9] += executed;
+                return executed;
+            }
         }
         cp0[9] += executed;
         return executed;
+    }
+
+    void jitDiv(long a, long b) {
+        long x = (int) a;
+        long y = (int) b;
+        lo = y == 0 ? (x < 0 ? 1 : -1) : (int) (x / y);
+        hi = y == 0 ? (int) x : (int) (x % y);
+    }
+
+    void jitDivu(long a, long b) {
+        long x = a & 0xffffffffL;
+        long y = b & 0xffffffffL;
+        lo = y == 0 ? -1 : (int) (x / y);
+        hi = y == 0 ? (int) x : (int) (x % y);
+    }
+
+    void jitLwc1(int address, int rt, int curPc, int stepIdx) {
+        setFloat(rt, jitRead32Unsigned(address, curPc, stepIdx));
+    }
+
+    void jitLdc1(int address, int rt, int curPc, int stepIdx) {
+        setDouble(rt, jitRead64(address, curPc, stepIdx));
+    }
+
+    boolean jitSwc1(int address, int rt, int curPc, int stepIdx) {
+        return jitWrite32(address, fpr[rt], curPc, stepIdx);
+    }
+
+    boolean jitSdc1(int address, int rt, int curPc, int stepIdx) {
+        return jitWrite64(address, readDouble(rt), curPc, stepIdx);
+    }
+
+    long jitMfc1(int rd) {
+        return (int) fpr[rd];
+    }
+
+    long jitDmfc1(int rd) {
+        return readDouble(rd);
+    }
+
+    void jitMtc1(int rd, long val) {
+        setFloat(rd, val);
+    }
+
+    void jitDmtc1(int rd, long val) {
+        setDouble(rd, val);
+    }
+
+    void jitFloatSingle(int fn, int fs, int ft, int fd) {
+        float fx = Float.intBitsToFloat((int) fpr[fs]);
+        float result = switch (fn) {
+            case 0 -> fx + Float.intBitsToFloat((int) fpr[ft]);
+            case 1 -> fx - Float.intBitsToFloat((int) fpr[ft]);
+            case 2 -> fx * Float.intBitsToFloat((int) fpr[ft]);
+            case 3 -> fx / Float.intBitsToFloat((int) fpr[ft]);
+            case 4 -> (float) Math.sqrt(fx);
+            case 5 -> Math.abs(fx);
+            case 6 -> fx;
+            default -> -fx;
+        };
+        setFloat(fd, Float.floatToRawIntBits(result));
+    }
+
+    void jitFloatCmpSingle(int fn, int fs, int ft) {
+        float fx = Float.intBitsToFloat((int) fpr[fs]);
+        float fy = Float.intBitsToFloat((int) fpr[ft]);
+        int condition = Float.isNaN(fx) || Float.isNaN(fy) ? 1 : fx == fy ? 2 : fx < fy ? 4 : 0;
+        if ((fn & condition) != 0) fcr31 |= 1 << 23;
+        else fcr31 &= ~(1 << 23);
+    }
+
+    void jitFloatGeneral(int instruction, int curPc) {
+        int format = (instruction >>> 21) & 31;
+        int ft = (instruction >>> 16) & 31;
+        int fs = (instruction >>> 11) & 31;
+        int fd = (instruction >>> 6) & 31;
+        floatingPoint(instruction, curPc, format, ft, fs, fd);
     }
 
     long jitRead8Signed(int address, int curPc, int stepIdx) {
@@ -790,14 +898,24 @@ final class MipsCpu {
             return;
         }
         if ((fn >= 8 && fn <= 15) || fn == 36 || fn == 37) {
-            long value = (long) switch ((fn >= 36 ? fcr31 : fn) & 3) {
+            boolean toLong = fn < 12 || fn == 37;
+            double rounded = switch ((fn >= 36 ? fcr31 : fn) & 3) {
                 case 0 -> Math.rint(x);
-                case 1 -> x;
+                case 1 -> x < 0.0 ? Math.ceil(x) : Math.floor(x);
                 case 2 -> Math.ceil(x);
                 default -> Math.floor(x);
             };
-            if (fn < 12 || fn == 37) setDouble(fd, value);
-            else setFloat(fd, value);
+            if (toLong) {
+                // VR4300i invalid/out-of-range *.L conversion yields 0x7fffffffffffffffL
+                long value = (Double.isNaN(rounded) || rounded >= 9.223372036854776e18 || rounded < -9.223372036854776e18)
+                        ? Long.MAX_VALUE : (long) rounded;
+                setDouble(fd, value);
+            } else {
+                // VR4300i invalid/out-of-range *.W conversion yields 0x7fffffff
+                int value = (Double.isNaN(rounded) || rounded > 2147483647.0 || rounded < -2147483648.0)
+                        ? Integer.MAX_VALUE : (int) rounded;
+                setFloat(fd, value);
+            }
             return;
         }
         double result = switch (fn) {

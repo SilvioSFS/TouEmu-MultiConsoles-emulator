@@ -14,7 +14,12 @@ final class AndroidGamepadMapper {
     static final double LEFT_STICK_DEADZONE = 0.20;
     static final double RIGHT_STICK_DEADZONE = 0.20;
 
-    record MotionResult(int buttonMask, Preview.Point stick) {}
+    record MotionResult(int buttonMask, Preview.Point stick, Preview.Point rightStick,
+                        float leftTrigger, float rightTrigger) {
+        MotionResult(int buttonMask, Preview.Point stick) {
+            this(buttonMask, stick, Preview.Point.CENTER, 0f, 0f);
+        }
+    }
 
     private AndroidGamepadMapper() {}
 
@@ -45,10 +50,12 @@ final class AndroidGamepadMapper {
         int mask = direction(hatX, Button.LEFT, Button.RIGHT, AXIS_THRESHOLD)
                 | direction(hatY, Button.UP, Button.DOWN, AXIS_THRESHOLD);
         float trig = Math.max(0.05f, Math.min(0.95f, triggerThreshold));
-        if (leftTrigger >= trig) {
+        float lt = clamp01(leftTrigger);
+        float rt = clamp01(rightTrigger);
+        if (lt >= trig) {
             mask |= bit(type == ConsoleType.N64 ? Button.Z : Button.L);
         }
-        if (rightTrigger >= trig) {
+        if (rt >= trig) {
             mask |= bit(Button.R);
         }
         double dzLeft = Math.max(0.0, Math.min(0.80, deadZoneLeft));
@@ -56,19 +63,27 @@ final class AndroidGamepadMapper {
         float digitalLeftThreshold = (float) Math.max(AXIS_THRESHOLD, dzLeft + 0.15);
         float digitalRightThreshold = (float) Math.max(AXIS_THRESHOLD, dzRight + 0.15);
         Preview.Point stick = Preview.Point.CENTER;
+        Preview.Point rightStick = Preview.Point.CENTER;
         if (type == ConsoleType.N64) {
             stick = Math.hypot(leftX, leftY) < dzLeft
                     ? Preview.Point.CENTER
                     : Preview.Point.stick(leftX, leftY);
             mask |= direction(rightX, Button.C_LEFT, Button.C_RIGHT, digitalRightThreshold)
                     | direction(rightY, Button.C_UP, Button.C_DOWN, digitalRightThreshold);
+        } else if (type == ConsoleType.GAMECUBE || type == ConsoleType.N3DS) {
+            stick = Math.hypot(leftX, leftY) < dzLeft
+                    ? Preview.Point.CENTER
+                    : Preview.Point.stick(leftX, leftY);
+            rightStick = Math.hypot(rightX, rightY) < dzRight
+                    ? Preview.Point.CENTER
+                    : Preview.Point.stick(rightX, rightY);
         } else {
             if (Math.hypot(leftX, leftY) >= dzLeft) {
                 mask |= direction(leftX, Button.LEFT, Button.RIGHT, digitalLeftThreshold)
                         | direction(leftY, Button.UP, Button.DOWN, digitalLeftThreshold);
             }
         }
-        return new MotionResult(mask, stick);
+        return new MotionResult(mask, stick, rightStick, lt, rt);
     }
 
     static int direction(float value, Button negative, Button positive) {

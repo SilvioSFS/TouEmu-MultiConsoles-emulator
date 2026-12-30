@@ -355,7 +355,10 @@ public final class GameCubeConsole extends ExperimentalConsole implements Develo
 
     @Override
     public void copyArgbTo(int[] destination) {
-        System.arraycopy(framebuffer, 0, destination, 0, Math.min(framebuffer.length, destination.length));
+        int n = Math.min(framebuffer.length, destination.length);
+        for (int i = 0; i < n; i++) {
+            destination[i] = framebuffer[i] | 0xFF00_0000;
+        }
     }
 
     @Override public boolean isDeveloperDiagnosticsEnabled() { return diagnostics.isEnabled(); }

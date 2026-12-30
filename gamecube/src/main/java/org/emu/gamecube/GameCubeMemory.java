@@ -36,6 +36,11 @@ public final class GameCubeMemory {
     private final byte[] mem1 = new byte[MEM1_SIZE];
     private final byte[] lockedCache = new byte[16 * 1024];
     private final CodePageInvalidator codePages = new CodePageInvalidator(MEM1_SIZE);
+    private static final int MEM1_PAGES = MEM1_SIZE >>> 12; // 6144 pages of 4 KiB
+    private final long[] texTrackedPages = new long[MEM1_PAGES >>> 6]; // 768 B L1-resident bitset
+    private final int[] texPageVersions = new int[MEM1_PAGES];
+    private int texMemWriteGen;
+    private long texCacheInvalidationsByCpuDma;
     private final GameCubeDsp dsp;
     private final GameCubeDvd dvd;
     private final GameCubeMemoryCard memCard;
@@ -164,6 +169,10 @@ public final class GameCubeMemory {
         Arrays.fill(mem1, (byte) 0);
         Arrays.fill(lockedCache, (byte) 0);
         codePages.invalidateAll();
+        Arrays.fill(texTrackedPages, 0L);
+        Arrays.fill(texPageVersions, 0);
+        texMemWriteGen++;
+        texCacheInvalidationsByCpuDma = 0L;
         piIntsr = 0;
         piIntmr = 0;
         piFifoBase = piFifoEnd = piFifoWp = 0;
@@ -479,6 +488,61 @@ public final class GameCubeMemory {
     public byte[] mem1Raw() { return mem1; }
     public CodePageInvalidator codePages() { return codePages; }
 
+    /** Registers a physical MEM1 texture byte range so subsequent CPU or DMA writes bump its page version. */
+    public void trackTextureRange(int physOff, int byteLen) {
+        if (byteLen <= 0 || physOff < 0 || physOff >= MEM1_SIZE) return;
+        int end = Math.min(MEM1_SIZE - 1, physOff + byteLen - 1);
+        int p0 = physOff >>> 12;
+        int p1 = end >>> 12;
+        for (int p = p0; p <= p1; p++) {
+            texTrackedPages[p >>> 6] |= (1L << p);
+        }
+    }
+
+    /** Computes a fast O(pages) version fingerprint over all 4 KiB pages overlapping a MEM1 texture range. */
+    public long textureRangeVersion(int physOff, int byteLen) {
+        if (byteLen <= 0 || physOff < 0 || physOff >= MEM1_SIZE) return 0L;
+        int end = Math.min(MEM1_SIZE - 1, physOff + byteLen - 1);
+        int p0 = physOff >>> 12;
+        int p1 = end >>> 12;
+        long h = 0x9E37_79B9_7F4A_7C15L ^ ((long) p0 << 32) ^ p1;
+        for (int p = p0; p <= p1; p++) {
+            texTrackedPages[p >>> 6] |= (1L << p);
+            h = (h ^ Integer.toUnsignedLong(texPageVersions[p])) * 0xBF58_476D_1CE4_E5B9L;
+        }
+        return h == 0L ? 1L : h;
+    }
+
+    public int texMemWriteGen() { return texMemWriteGen; }
+    public long texCacheInvalidationsByCpuDma() { return texCacheInvalidationsByCpuDma; }
+
+    private void onMem1WritePage(int physOff) {
+        int p = physOff >>> 12;
+        if ((texTrackedPages[p >>> 6] & (1L << p)) != 0L) {
+            texPageVersions[p]++;
+            texMemWriteGen++;
+            texCacheInvalidationsByCpuDma++;
+        }
+    }
+
+    private void onMem1WriteRange(int physOff, int byteLen) {
+        if (byteLen <= 0 || physOff < 0 || physOff >= MEM1_SIZE) return;
+        int end = Math.min(MEM1_SIZE - 1, physOff + byteLen - 1);
+        int p0 = physOff >>> 12;
+        int p1 = end >>> 12;
+        boolean hit = false;
+        for (int p = p0; p <= p1; p++) {
+            if ((texTrackedPages[p >>> 6] & (1L << p)) != 0L) {
+                texPageVersions[p]++;
+                hit = true;
+            }
+        }
+        if (hit) {
+            texMemWriteGen++;
+            texCacheInvalidationsByCpuDma++;
+        }
+    }
+
     void saveState(StateCodec.Writer w) {
         w.writeSparseBytes(mem1);
         w.writeSparseBytes(lockedCache);
@@ -496,6 +560,9 @@ public final class GameCubeMemory {
         rd.readSparseBytes(mem1);
         rd.readSparseBytes(lockedCache);
         codePages.invalidateAll();
+        Arrays.fill(texTrackedPages, 0L);
+        Arrays.fill(texPageVersions, 0);
+        texMemWriteGen++;
         piIntsr = rd.readInt(); piIntmr = rd.readInt();
         piFifoBase = rd.readInt(); piFifoEnd = rd.readInt(); piFifoWp = rd.readInt();
         rd.readShorts(viRegs);
@@ -520,6 +587,7 @@ public final class GameCubeMemory {
             } else {
                 codePages.onWriteRange(phys, count);
             }
+            onMem1WriteRange(phys, count);
             return;
         }
         for (int i = 0; i < length; i++) write8(address + i, src[srcOff + i]);
@@ -534,6 +602,7 @@ public final class GameCubeMemory {
             refreshDecHandlerFlag();
         }
         codePages.onWriteRange(physOff, byteLen);
+        onMem1WriteRange(physOff, byteLen);
     }
 
     public void zeroRange(int address, int length) {
@@ -543,6 +612,7 @@ public final class GameCubeMemory {
             Arrays.fill(mem1, phys, phys + count, (byte) 0);
             if (phys <= 0x0903 && phys + count > 0x0900) refreshDecHandlerFlag();
             codePages.onWriteRange(phys, count);
+            onMem1WriteRange(phys, count);
             return;
         }
         if ((address & 0xFFFF_C000) == 0xE000_0000) {
@@ -588,6 +658,7 @@ public final class GameCubeMemory {
             mem1[off] = (byte) value;
             if ((off & ~3) == 0x0900) refreshDecHandlerFlag();
             codePages.onWriteFast(off);
+            onMem1WritePage(off);
             return;
         }
         write8Slow(addr, value);
@@ -599,6 +670,8 @@ public final class GameCubeMemory {
             BE_SHORT.set(mem1, off, (short) value);
             if (Integer.compareUnsigned(off - 0x08FF, 5) < 0) refreshDecHandlerFlag();
             codePages.onWriteFast(off);
+            onMem1WritePage(off);
+            if (((off + 1) ^ off) >= 4096) onMem1WritePage(off + 1);
             return;
         }
         write16Slow(addr, value);
@@ -610,6 +683,8 @@ public final class GameCubeMemory {
             BE_INT.set(mem1, off, value);
             if (Integer.compareUnsigned(off - 0x08FD, 7) < 0) refreshDecHandlerFlag();
             codePages.onWriteFast(off);
+            onMem1WritePage(off);
+            if (((off + 3) ^ off) >= 4096) onMem1WritePage(off + 3);
             return;
         }
         write32Slow(addr, value);
@@ -681,6 +756,7 @@ public final class GameCubeMemory {
                 mem1[phys] = (byte) value;
                 if ((phys & ~3) == 0x0900) refreshDecHandlerFlag();
                 codePages.onWriteFast(phys);
+                onMem1WritePage(phys);
             }
             return;
         }
@@ -709,6 +785,8 @@ public final class GameCubeMemory {
                 BE_SHORT.set(mem1, phys, (short) value);
                 if (phys <= 0x0903 && phys + 1 >= 0x0900) refreshDecHandlerFlag();
                 codePages.onWriteFast(phys);
+                onMem1WritePage(phys);
+                if (((phys + 1) ^ phys) >= 4096) onMem1WritePage(phys + 1);
             }
             return;
         }
@@ -735,6 +813,8 @@ public final class GameCubeMemory {
                 BE_INT.set(mem1, phys, value);
                 if (phys <= 0x0903 && phys + 3 >= 0x0900) refreshDecHandlerFlag();
                 codePages.onWriteFast(phys);
+                onMem1WritePage(phys);
+                if (((phys + 3) ^ phys) >= 4096) onMem1WritePage(phys + 3);
             }
             return;
         }

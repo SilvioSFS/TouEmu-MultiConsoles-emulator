@@ -288,7 +288,9 @@ final class AndroidGamepadRegistry {
         for (DeviceInfo d : activeById.values()) {
             sb.append("• ").append(d.name).append('\n');
             sb.append("  Tipo detectado : ").append(d.kind.label).append('\n');
+            sb.append("  Modo / Dica    : ").append(modeHint(d)).append('\n');
             sb.append("  Jogador        : ").append(d.player > 0 ? "Jogador " + d.player : "Não atribuído").append('\n');
+            sb.append("  Instância ID   : ").append(d.deviceId).append('\n');
             sb.append("  VID:PID        : ").append(String.format(Locale.ROOT, "%04X:%04X", d.vendorId, d.productId)).append('\n');
             sb.append("  Descriptor     : ").append(d.descriptor).append('\n');
             sb.append("  Conexão        : ").append(d.connectionHint).append('\n');
@@ -300,6 +302,26 @@ final class AndroidGamepadRegistry {
             sb.append("  Botões ativos  : ").append(formatButtons(d.lastButtonMask)).append("\n\n");
         }
         return sb.toString();
+    }
+
+    static String modeHint(DeviceInfo d) {
+        String lower = d.name == null ? "" : d.name.toLowerCase(Locale.ROOT);
+        boolean gamesir = d.vendorId == 0x3537 || lower.contains("gamesir") || lower.contains("nova lite");
+        if (gamesir) {
+            if (d.kind == Kind.PLAYSTATION) return "GameSir Nova Lite — modo DS4 (PlayStation)";
+            if (d.kind == Kind.SWITCH) return "GameSir Nova Lite — modo Switch Pro";
+            if (d.kind == Kind.GENERIC) return "GameSir Nova Lite — modo Android / HID genérico";
+            return "GameSir Nova Lite — modo receptor / XInput";
+        }
+        if (d.vendorId == 0x2dc8 || lower.contains("8bitdo")) {
+            return "8BitDo — " + d.kind.label;
+        }
+        return switch (d.kind) {
+            case PLAYSTATION -> "PlayStation (DualShock / DualSense / modo DS4)";
+            case SWITCH -> "Nintendo Switch Pro / Joy-Con (inversão A/B ativa)";
+            case XBOX -> "Xbox / XInput";
+            case GENERIC -> "Genérico (use Mapear controle para personalizar)";
+        };
     }
 
     static String formatButtons(int mask) {

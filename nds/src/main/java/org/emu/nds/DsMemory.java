@@ -9,9 +9,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.ArrayDeque;
 import java.util.Arrays;
-import java.util.List;
 
 /** Address space for ARM9 (0) and ARM7 (1). */
 final class DsMemory {
@@ -34,7 +32,9 @@ final class DsMemory {
     final Eeprom eeprom;
     private int spiResponse;
     private final byte[][] io = new byte[][] {new byte[0x2000], new byte[0x1000]};
-    private final List<ArrayDeque<Integer>> fifo = List.of(new ArrayDeque<>(), new ArrayDeque<>());
+    private final int[][] fifoData = new int[2][16];
+    private final int[] fifoHead = new int[2];
+    private final int[] fifoCount = new int[2];
     private final int[] fifoLast = new int[2];
     private final int[][] timerCount = new int[2][4];
     private final int[][] timerDivider = new int[2][4];
@@ -73,7 +73,8 @@ final class DsMemory {
 
     int[] reset() {
         for (byte[] ram : new byte[][] {main, shared, arm7, io[0], io[1]}) Arrays.fill(ram, (byte) 0);
-        fifo.forEach(ArrayDeque::clear);
+        Arrays.fill(fifoHead, 0);
+        Arrays.fill(fifoCount, 0);
         Arrays.fill(fifoLast, 0);
         for (int[] timers : timerCount) Arrays.fill(timers, 0);
         for (int[] dividers : timerDivider) Arrays.fill(dividers, 0);
@@ -172,6 +173,19 @@ final class DsMemory {
     int irqHandler(int core) {
         return core == 0 ? get(dtcm, 0x3ffc, 4) : get(arm7, 0xfffc, 4);
     }
+
+    int readIntrCheck(int core) {
+        return core == 0 ? get(dtcm, 0x3ff8, 4) : get(arm7, 0xfff8, 4);
+    }
+
+    void writeIntrCheck(int core, int value) {
+        if (core == 0) put(dtcm, 0x3ff8, 4, value);
+        else put(arm7, 0xfff8, 4, value);
+    }
+
+    void enableMasterIrq(int core) {
+        io[core][0x208] |= 1;
+    }
     int cpRead(int key) { return cp[key]; }
 
     void cpWrite(int key, int value) {
@@ -179,26 +193,32 @@ final class DsMemory {
             if (key == 0x704 || key == 0x782) halted[0] = true;
             else if (key >>> 4 == 0x75) {
                 codeCache.maintain(key, value);
-                mainCodePages.invalidateAll();
+                if (key == 0x751) mainCodePages.onWriteRange(value & 0x3fffff, 32);
+                else mainCodePages.invalidateAll();
             }
             else if (key >>> 4 == 0x76 || key >>> 4 == 0x7a || key >>> 4 == 0x7e) dataCache.maintain(key, value);
             else if (key >>> 4 == 0x77) {
                 codeCache.maintain(key, value);
                 dataCache.maintain(key, value);
-                mainCodePages.invalidateAll();
+                if (key == 0x771) mainCodePages.onWriteRange(value & 0x3fffff, 32);
+                else mainCodePages.invalidateAll();
             }
             return;
         }
         if (key < 0x100) return;
+        int prev = cp[key];
         cp[key] = value;
         if (key >= 0x600 && key < 0x680) cp[key ^ 1] = value;
+        if (prev == value) return;
         if (key == 0x100 || key == 0x200 || key == 0x201 || key == 0x300 || (key >>> 8) == 6) {
             mapCacheRegions();
+            mainCodePages.invalidateAll();
         }
         if (key == 0x100 || key == 0x910 || key == 0x911) {
             dataBase = cp[0x910] & ~4095;
             dataSize = (cp[0x100] & 0x10000) == 0 ? 0 : tcmSize(cp[0x910]);
             instructionSize = (cp[0x100] & 0x40000) == 0 ? 0 : tcmSize(cp[0x911]);
+            mainCodePages.invalidateAll();
         }
     }
 
@@ -289,7 +309,7 @@ final class DsMemory {
     }
 
     private static boolean isSoundRegister(int core, int address, int size) {
-        return core == 1 && address >= 0x04000400 && address <= 0x0400050c - size;
+        return core == 1 && address >= 0x04000400 && address <= 0x04000520 - size;
     }
 
     private int keypad() {
@@ -378,18 +398,20 @@ final class DsMemory {
             return size == 2 ? count : count | (get(io[core], (address & 0xfff) + 2, 2) << 16);
         }
         if (address == 0x04100000 && size == 4) {
-            var queue = fifo.get(core ^ 1);
+            int sender = core ^ 1;
             if ((get(io[core], 0x184, 2) & 0x8000) != 0) {
-                if (queue.isEmpty()) fifoError(core);
+                if (fifoCount[sender] == 0) fifoError(core);
                 else {
-                    fifoLast[core] = queue.removeFirst();
-                    if (queue.isEmpty() && (get(io[core ^ 1], 0x184, 2) & 4) != 0) requestInterrupt(core ^ 1, 17);
+                    fifoLast[core] = fifoData[sender][fifoHead[sender]];
+                    fifoHead[sender] = (fifoHead[sender] + 1) & 15;
+                    fifoCount[sender]--;
+                    if (fifoCount[sender] == 0 && (get(io[sender], 0x184, 2) & 4) != 0) requestInterrupt(sender, 17);
                 }
             }
             return fifoLast[core];
         }
         if ((address & ~1) == 0x04000184) {
-            int status = get(io[core], 0x184, 2) | queueFlags(fifo.get(core)) | (queueFlags(fifo.get(core ^ 1)) << 8);
+            int status = get(io[core], 0x184, 2) | queueFlags(fifoCount[core]) | (queueFlags(fifoCount[core ^ 1]) << 8);
             return size == 1 ? status >>> (8 * (address & 1)) & 255 : status;
         }
         if ((core == 0 && address == 0x04000247) || (core == 1 && address == 0x04000241)) return wramControl;
@@ -456,13 +478,13 @@ final class DsMemory {
         }
         if (address == 0x04000188 && size == 4) {
             syncEvent = true;
-            var queue = fifo.get(core);
             if ((get(io[core], 0x184, 2) & 0x8000) != 0) {
-                if (queue.size() == 16) fifoError(core);
+                int cnt = fifoCount[core];
+                if (cnt == 16) fifoError(core);
                 else {
-                    boolean wasEmpty = queue.isEmpty();
-                    queue.addLast(value);
-                    if (wasEmpty && (get(io[core ^ 1], 0x184, 2) & 0x400) != 0) requestInterrupt(core ^ 1, 18);
+                    fifoData[core][(fifoHead[core] + cnt) & 15] = value;
+                    fifoCount[core] = cnt + 1;
+                    if (cnt == 0 && (get(io[core ^ 1], 0x184, 2) & 0x400) != 0) requestInterrupt(core ^ 1, 18);
                 }
             }
             return;
@@ -471,15 +493,22 @@ final class DsMemory {
             syncEvent = true;
             int old = get(io[core], 0x184, 2);
             if (size == 1) value = (address & 1) == 0 ? (old & 0x8400) | (value & 255) : (old & 4) | (value << 8);
-            boolean cleared = (value & 8) != 0 && !fifo.get(core).isEmpty();
-            if ((value & 8) != 0) fifo.get(core).clear();
+            boolean cleared = (value & 8) != 0 && fifoCount[core] != 0;
+            if ((value & 8) != 0) {
+                fifoHead[core] = 0;
+                fifoCount[core] = 0;
+            }
             put(io[core], 0x184, 2, (old & 0x4000 & ~value) | (value & 0x8404));
-            if ((value & 4) != 0 && ((old & 4) == 0 || cleared) && fifo.get(core).isEmpty()) requestInterrupt(core, 17);
-            if ((value & ~old & 0x400) != 0 && !fifo.get(core ^ 1).isEmpty()) requestInterrupt(core, 18);
+            if ((value & 4) != 0 && ((old & 4) == 0 || cleared) && fifoCount[core] == 0) requestInterrupt(core, 17);
+            if ((value & ~old & 0x400) != 0 && fifoCount[core ^ 1] != 0) requestInterrupt(core, 18);
             return;
         }
         if (core == 0 && address == 0x04000247 && size == 1) {
-            wramControl = value & 3;
+            int nextWram = value & 3;
+            if (nextWram != wramControl) {
+                wramControl = nextWram;
+                arm7CodePages.invalidateAll();
+            }
             return;
         }
         if (address >= 0x04000000 && address <= 0x04000000 + io[core].length - size) {
@@ -591,7 +620,13 @@ final class DsMemory {
         if (core == 0 && offset == 0x304) registers[0x304] |= 1;
         if (core == 0 && offset >= 0x600 && offset + size == 0x604 && (registers[0x603] & 0xc0) != 0) requestInterrupt(0, 21);
         if (offset >= 0x210 && offset < 0x214) updateIrq(core);
-        if (core == 0 && offset <= 0x247 && offset + size > 0x247) wramControl = registers[0x247] & 3;
+        if (core == 0 && offset <= 0x247 && offset + size > 0x247) {
+            int nextWram = registers[0x247] & 3;
+            if (nextWram != wramControl) {
+                wramControl = nextWram;
+                arm7CodePages.invalidateAll();
+            }
+        }
         if (offset >= 0x204 && offset < 0x206 && core == 0) io[1][0x205] = registers[0x205];
         // Hardware DMA only starts on a 0 -> 1 rising edge of Enable (bit 31). NitroSDK MI_StopDma
         // clears start-mode bits while Enable is still 1 before clearing Enable; re-triggering on 1 -> 1
@@ -805,12 +840,12 @@ final class DsMemory {
         int control = get(registers, 0x1a4, 4);
         if (control >= 0) return;
         int command = registers[0x1a8] & 255;
-        if (command != 0 && command != 0xb7 && command != 0xb8 && command != 0x90 && command != 0x9f) {
+        if (command != 0 && command != 0x3c && command != 0xb7 && command != 0xb8 && command != 0x90 && command != 0x9f) {
             throw new UnsupportedOperationException(String.format("Comando do cartão DS ainda indisponível: %02x", command));
         }
         cardOffset[core] = command == 0 ? 0 : Integer.reverseBytes(get(registers, 0x1a9, 4));
         int block = (control >>> 24) & 7;
-        cardRemaining[core] = block == 0 ? 0 : block == 7 ? 4 : 0x100 << block;
+        cardRemaining[core] = (command == 0x3c || block == 0) ? 0 : block == 7 ? 4 : 0x100 << block;
         put(registers, 0x1a4, 4, cardRemaining[core] == 0 ? control & 0x7f7fffff : control | 0x00800000);
         if (cardRemaining[core] == 0) {
             if ((get(registers, 0x1a0, 2) & 0x4000) != 0) requestInterrupt(core, 19);
@@ -866,8 +901,8 @@ final class DsMemory {
         return (address & 0x3fff) | (bank << 14);
     }
 
-    private static int queueFlags(ArrayDeque<Integer> queue) {
-        return queue.isEmpty() ? 1 : queue.size() == 16 ? 2 : 0;
+    private static int queueFlags(int count) {
+        return count == 0 ? 1 : count == 16 ? 2 : 0;
     }
 
     private void fifoError(int core) {
@@ -918,9 +953,11 @@ final class DsMemory {
         out.writeBytes(io[0]);
         out.writeBytes(io[1]);
         for (int core = 0; core < 2; core++) {
-            ArrayDeque<Integer> queue = fifo.get(core);
-            out.writeInt(queue.size());
-            for (int value : queue) out.writeInt(value);
+            int count = fifoCount[core];
+            out.writeInt(count);
+            int head = fifoHead[core];
+            int[] data = fifoData[core];
+            for (int i = 0; i < count; i++) out.writeInt(data[(head + i) & 15]);
         }
         out.writeInts(fifoLast);
         for (int core = 0; core < 2; core++) out.writeInts(timerCount[core]);
@@ -960,10 +997,11 @@ final class DsMemory {
         in.readBytes(io[1]);
         for (int core = 0; core < 2; core++) {
             int count = in.readInt();
-            if (count < 0 || count > 64) throw new IllegalArgumentException("Fila IPC DS inválida no estado salvo.");
-            ArrayDeque<Integer> queue = fifo.get(core);
-            queue.clear();
-            for (int i = 0; i < count; i++) queue.addLast(in.readInt());
+            if (count < 0 || count > 16) throw new IllegalArgumentException("Fila IPC DS inválida no estado salvo.");
+            fifoHead[core] = 0;
+            fifoCount[core] = count;
+            int[] data = fifoData[core];
+            for (int i = 0; i < count; i++) data[i] = in.readInt();
         }
         in.readInts(fifoLast);
         for (int core = 0; core < 2; core++) in.readInts(timerCount[core]);

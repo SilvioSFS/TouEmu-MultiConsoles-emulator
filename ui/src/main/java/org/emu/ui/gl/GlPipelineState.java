@@ -29,6 +29,8 @@ public final class GlPipelineState {
     private int blend = -1;
     private int blendSrc = -1;
     private int blendDst = -1;
+    private int blendSrcA = -1;
+    private int blendDstA = -1;
     private int blendEq = -1;
 
     private int cullFace = -1;
@@ -49,7 +51,7 @@ public final class GlPipelineState {
         activeTexUnit = -1;
         Arrays.fill(boundTex2D, -1);
         depthTest = depthFunc = depthMask = -1;
-        blend = blendSrc = blendDst = blendEq = -1;
+        blend = blendSrc = blendDst = blendSrcA = blendDstA = blendEq = -1;
         cullFace = scissorTest = polyOffset = -1;
         scissorX = scissorY = scissorW = scissorH = -1;
     }
@@ -122,6 +124,10 @@ public final class GlPipelineState {
     }
 
     public void setBlend(boolean enable, int src, int dst, int equation) {
+        setBlendSeparate(enable, src, dst, src, dst, equation);
+    }
+
+    public void setBlendSeparate(boolean enable, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha, int equation) {
         int en = enable ? 1 : 0;
         if (blend != en) {
             blend = en;
@@ -137,10 +143,16 @@ public final class GlPipelineState {
             } else {
                 savedStateCalls++;
             }
-            if (blendSrc != src || blendDst != dst) {
-                blendSrc = src;
-                blendDst = dst;
-                GL11.glBlendFunc(src, dst);
+            if (blendSrc != srcRgb || blendDst != dstRgb || blendSrcA != srcAlpha || blendDstA != dstAlpha) {
+                blendSrc = srcRgb;
+                blendDst = dstRgb;
+                blendSrcA = srcAlpha;
+                blendDstA = dstAlpha;
+                if (srcRgb == srcAlpha && dstRgb == dstAlpha) {
+                    GL11.glBlendFunc(srcRgb, dstRgb);
+                } else {
+                    GL14.glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);
+                }
             } else {
                 savedStateCalls++;
             }

@@ -265,6 +265,7 @@ class Marco3CpuJitTest {
              N64Console jit = new N64Console(rom, dir)) {
             interp.setBlockCacheEnabled(false);
             jit.setJitEnabled(true);
+            jit.setJitAsyncEnabled(false);
 
             interp.runFrame();
             jit.runFrame();
@@ -321,6 +322,7 @@ class Marco3CpuJitTest {
              NdsConsole jit = new NdsConsole(rom, dir)) {
             interp.setBlockCacheEnabled(false);
             jit.setJitEnabled(true);
+            jit.setJitAsyncEnabled(false);
 
             interp.runFrame();
             jit.runFrame();

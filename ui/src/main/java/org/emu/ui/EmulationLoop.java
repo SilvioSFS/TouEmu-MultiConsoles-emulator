@@ -409,8 +409,8 @@ final class EmulationLoop implements AutoCloseable {
                 } else {
                     if (session.console instanceof ExperimentalConsole cartridge) {
                         List<ExperimentalCheats> cheats = cartridgeCheats;
-                        for (int i = 0, n = cheats.size(); i < n; i++) {
-                            cheats.get(i).apply(cartridge);
+                        if (!cheats.isEmpty()) {
+                            ExperimentalCheats.applyAll(cheats, cartridge);
                         }
                     }
                     session.console.runFrame();

@@ -352,8 +352,13 @@ final class N64Memory {
         int address = pi[1] & ~1;
         int length = (control & 0xffffff) + 1;
         if (length > rdram.length - dram) throw unmapped(address);
-        if (address >= CART && toDram && address - CART <= rom.length - length) {
-            System.arraycopy(rom, address - CART, rdram, dram, length);
+        if (address >= CART && toDram && address - CART < rom.length) {
+            int romOff = address - CART;
+            int avail = Math.min(length, rom.length - romOff);
+            System.arraycopy(rom, romOff, rdram, dram, avail);
+            if (avail < length) {
+                java.util.Arrays.fill(rdram, dram + avail, dram + length, (byte) 0);
+            }
         } else if (address >= SRAM && address < SRAM + 0x20000 && length <= save.size()) {
             int offset = address - SRAM;
             for (int i = 0; i < length; i++) {

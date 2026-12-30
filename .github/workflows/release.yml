@@ -40,6 +40,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Testar cálculo de versão
+        shell: bash
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+
       - name: Classificar commits
         id: version
         shell: bash

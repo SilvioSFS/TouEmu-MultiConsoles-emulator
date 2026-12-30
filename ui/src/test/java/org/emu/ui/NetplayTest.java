@@ -39,8 +39,8 @@ class NetplayTest {
         byte[] second = new byte[32];
         second[0] = 1;
         var game = new NetplayProtocol.Game(ConsoleType.GBC, first, second, 0, 123);
-        var host = new NetplayProtocol.Hello(true, 5, "0.1.0", "linux/amd64", game);
-        var guest = new NetplayProtocol.Hello(false, 0, "0.1.0", "linux/amd64", game);
+        var host = new NetplayProtocol.Hello(true, 5, "1.0.0", "linux/amd64", game);
+        var guest = new NetplayProtocol.Hello(false, 0, "1.0.0", "linux/amd64", game);
         var bytes = new ByteArrayOutputStream();
         int allButtons = 3 | (1 << Input.Button.C_RIGHT.ordinal());
         try (var wire = new DataOutputStream(bytes)) {

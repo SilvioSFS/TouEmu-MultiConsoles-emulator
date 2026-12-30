@@ -22,7 +22,7 @@ public final class RomLoader {
     private static final int MAX_ROM_BYTES = 128 * KIB * KIB;
     private static final long MAX_STREAMED_BYTES = 4L * KIB * KIB * KIB;
     private static final int STREAMED_HEADER_BYTES = 64 * KIB;
-    private static final int MAX_ZIP_ROM_BYTES = 64 * KIB * KIB;
+    private static final int MAX_ZIP_ROM_BYTES = 128 * KIB * KIB;
     private static final int GBA_HEADER_BYTES = 0xC0;
     private static final int GB_HEADER_END = 0x150;
     private static final int NES_HEADER_BYTES = 16;
@@ -139,7 +139,7 @@ public final class RomLoader {
             var entry = entries.get(0);
             long size = entry.getSize();
             if (size > MAX_ZIP_ROM_BYTES) {
-                throw new IOException("A ROM no arquivo .zip excede o limite de 64 MiB descompactados.");
+                throw new IOException("A ROM no arquivo .zip excede o limite de 128 MiB descompactados (extraia imagens grandes de disco/3DS antes de abrir).");
             }
             if (size < 0) {
                 throw new ZipException("Tamanho descompactado ausente.");

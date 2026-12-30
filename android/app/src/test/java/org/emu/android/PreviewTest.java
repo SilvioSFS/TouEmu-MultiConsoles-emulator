@@ -118,6 +118,17 @@ public class PreviewTest {
         assertNotEquals(0, gba.buttonMask() & AndroidGamepadMapper.bit(Button.LEFT));
         assertNotEquals(0, gba.buttonMask() & AndroidGamepadMapper.bit(Button.L));
         assertNotEquals(0, gba.buttonMask() & AndroidGamepadMapper.bit(Button.R));
+
+        // GameCube and 3DS preserve true analog left stick, C-stick (rightStick) and normalized triggers
+        var gc = AndroidGamepadMapper.mapMotion(ConsoleType.GAMECUBE, 0f, 0f, -0.75f, 0.5f, 0.6f, -0.6f, 0.7f, 0.25f);
+        assertTrue(gc.stick().x() < -40 && gc.stick().y() < -20);
+        assertTrue(gc.rightStick().x() > 35 && gc.rightStick().y() > 35);
+        assertEquals(0.7f, gc.leftTrigger(), 1e-4f);
+        assertEquals(0.25f, gc.rightTrigger(), 1e-4f);
+        var n3ds = AndroidGamepadMapper.mapMotion(ConsoleType.N3DS, 0f, 0f, 0.8f, 0f, -0.5f, 0.5f, 0.9f, 0.1f);
+        assertTrue(n3ds.stick().x() > 50);
+        assertTrue(n3ds.rightStick().x() < -25 && n3ds.rightStick().y() < -25);
+        assertEquals(0.9f, n3ds.leftTrigger(), 1e-4f);
     }
 
     @Test public void gamepadRegistryClassifiesModelsReassignsReconnectAndPersistsCustomProfiles() {

@@ -30,6 +30,7 @@ import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.ImageIcon;
+import javax.swing.JCheckBox;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
@@ -76,9 +77,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -101,6 +104,7 @@ final class EmulatorWindow extends JFrame {
     private final JCheckBoxMenuItem dsSwap = new JCheckBoxMenuItem("Inverter telas", settings.flag("nds.swapScreens", false));
     private NdsConsole.Layout dsLayout = settings.option("nds.layout", NdsConsole.Layout.VERTICAL);
     private final JMenu n64Screen = new JMenu("Nintendo 64");
+    private JCheckBoxMenuItem n64WideItem;
     private final JMenu qualityMenu = new JMenu("Qualidade gráfica");
     private final JRadioButtonMenuItem[] qualityPresetItems = new JRadioButtonMenuItem[GraphicsQuality.Preset.values().length];
     private final java.util.Properties qualityPolicyOverrides = GraphicsQuality.loadOverrides(
@@ -596,6 +600,9 @@ final class EmulatorWindow extends JFrame {
                     dsLayout = layout;
                     changeDsScreens();
                 }));
+        dsSwap.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_I,
+                InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
+        dsSwap.setToolTipText("Inverte a tela superior com a inferior; em Uma tela alterna entre tela superior e tela de toque (Ctrl+Shift+I).");
         dsSwap.addActionListener(event -> {
             settings.set("nds.swapScreens", dsSwap.isSelected());
             changeDsScreens();
@@ -613,11 +620,22 @@ final class EmulatorWindow extends JFrame {
                     fitWindow();
                 }));
         var wide = new JCheckBoxMenuItem("Tela larga 16:9", settings.flag("n64.wide", false));
-        wide.setToolTipText("Alarga a imagem sem mudar o campo de visão do jogo.");
+        n64WideItem = wide;
+        wide.setToolTipText("Alarga a imagem para 16:9 (proporção de exibição e backend gráfico do N64).");
         display.setN64Widescreen(wide.isSelected());
         wide.addActionListener(event -> {
-            settings.set("n64.wide", wide.isSelected());
-            display.setN64Widescreen(wide.isSelected());
+            boolean enabled = wide.isSelected();
+            settings.set("n64.wide", enabled);
+            display.setN64Widescreen(enabled);
+            if (console instanceof N64Console n64) {
+                boolean perfMode = settings.flag("performance.mode", false);
+                int scale = activeQuality != null && !perfMode ? activeQuality.internalScale3d() : 1;
+                boolean filter = activeQuality != null && activeQuality.textureFiltering3d();
+                boolean aa = activeQuality != null && !perfMode && activeQuality.antiAliasing3d();
+                synchronized (emulation) {
+                    n64.setGraphicsQuality(scale, filter, aa, enabled);
+                }
+            }
             fitWindow();
         });
         n64Screen.add(wide);
@@ -1986,6 +2004,10 @@ final class EmulatorWindow extends JFrame {
             controls.assignN64();
             return;
         }
+        if (console instanceof GameCubeConsole) {
+            configureGameCubePlayers();
+            return;
+        }
         JComboBox<PadChoice> first = padChoices(true, controls.firstKey());
         JComboBox<PadChoice> second = padChoices(false, controls.secondKey());
         JPanel panel = new JPanel(new GridLayout(2, 2, 8, 4));
@@ -2002,6 +2024,43 @@ final class EmulatorWindow extends JFrame {
                 JOptionPane.showMessageDialog(this, "Escolha um controle diferente para cada jogador.");
             } else {
                 controls.assignPads(firstKey, secondKey);
+                return;
+            }
+        }
+    }
+
+    private void configureGameCubePlayers() {
+        JPanel panel = new JPanel(new GridLayout(4, 3, 8, 6));
+        @SuppressWarnings("unchecked")
+        JComboBox<PadChoice>[] choosers = new JComboBox[4];
+        JCheckBox[] checks = new JCheckBox[4];
+        for (int p = 1; p <= 4; p++) {
+            panel.add(new JLabel("Jogador " + p));
+            choosers[p - 1] = padChoices(p == 1, controls.gameCubePortKey(p));
+            panel.add(choosers[p - 1]);
+            checks[p - 1] = new JCheckBox("Conectado", p == 1 || controls.gameCubePortConnected(p));
+            if (p == 1) checks[p - 1].setEnabled(false);
+            panel.add(checks[p - 1]);
+        }
+        UiText.translate(panel);
+        while (JOptionPane.showConfirmDialog(this, panel, UiText.text("Atribuir controles"),
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
+            String[] keys = new String[4];
+            boolean[] connected = new boolean[4];
+            Set<String> used = new HashSet<>();
+            boolean duplicate = false;
+            for (int i = 0; i < 4; i++) {
+                keys[i] = ((PadChoice) choosers[i].getSelectedItem()).key();
+                connected[i] = i == 0 || checks[i].isSelected();
+                if (keys[i] != null && !keys[i].isEmpty() && !used.add(keys[i])) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (duplicate) {
+                JOptionPane.showMessageDialog(this, UiText.text("Escolha um controle diferente para cada jogador."));
+            } else {
+                controls.assignGameCubePorts(keys, connected);
                 return;
             }
         }
@@ -2129,7 +2188,7 @@ final class EmulatorWindow extends JFrame {
                     + summary.culprit().headline() + "\n"
                     + "Diagnóstico: " + summary.culprit().recommendation() + "\n\n"
                     + "Para reproduzir no benchmark sem interface:\n"
-                    + "java -jar ui/target/ui-0.1.0-jar-with-dependencies.jar --benchmark-scene \""
+                    + "java -jar ui/target/ui-1.0.0-jar-with-dependencies.jar --benchmark-scene \""
                     + savedDir.toAbsolutePath() + "\" --frames 300";
             JOptionPane.showMessageDialog(this, msg, UiText.text("Cena problemática salva"),
                     JOptionPane.INFORMATION_MESSAGE);
@@ -2536,7 +2595,7 @@ final class EmulatorWindow extends JFrame {
         if (console == null) {
             qualityMenu.setEnabled(false);
             qualityMenu.setToolTipText(UiText.text(
-                    "Abra uma ROM para configurar (disponível em GBA, GBC e NES; DS e N64 seguem experimentais)."));
+                    "Abra uma ROM para configurar (disponível em GBA, GBC e NES; DS, N64, GameCube e 3DS seguem em desenvolvimento)."));
             activeQuality = null;
             display.setQuality(null);
             return;
@@ -2640,11 +2699,15 @@ final class EmulatorWindow extends JFrame {
         } else if (console instanceof N64Console n64 && qualityPolicyFor(ConsoleType.N64).enabled()) {
             boolean perfMode = settings.flag("performance.mode", false);
             int scale = perfMode ? 1 : next.internalScale3d();
+            boolean wideActive = next.widescreenN64() || settings.flag("n64.wide", false);
             synchronized (emulation) {
                 n64.setGraphicsQuality(scale, next.textureFiltering3d(), !perfMode && next.antiAliasing3d(),
-                        next.widescreenN64());
+                        wideActive);
             }
-            display.setN64Widescreen(next.widescreenN64());
+            if (n64WideItem != null) {
+                n64WideItem.setSelected(wideActive);
+            }
+            display.setN64Widescreen(wideActive);
         } else if (console instanceof GameCubeConsole gc && qualityPolicyFor(ConsoleType.GAMECUBE).enabled()) {
             boolean perfMode = settings.flag("performance.mode", false);
             int scale = perfMode ? 1 : next.internalScale3d();

@@ -89,6 +89,7 @@ public final class N64Console extends ExperimentalConsole {
 
     @Override
     public void close() {
+        cpu.closeJit();
         memory.attachGlBackend(null);
     }
 
@@ -97,7 +98,17 @@ public final class N64Console extends ExperimentalConsole {
     public void setBlockCacheEnabled(boolean enabled) { cpu.setBlockCacheEnabled(enabled); }
     public int jitCompiledBlocks() { return cpu.jitCompiledBlocks(); }
     public long jitExecutions() { return cpu.jitExecutions(); }
+    public void setJitCodeBudgetBytes(long maxBytes) { cpu.setJitCodeBudgetBytes(maxBytes); }
+    public void setJitAsyncEnabled(boolean enabled) { cpu.setJitAsyncEnabled(enabled); }
+    public void setJitCompileThreshold(int threshold) { cpu.setJitCompileThreshold(threshold); }
+    public boolean awaitJitIdle(long timeoutMs) { return cpu.awaitJitIdle(timeoutMs); }
+    public String lastJitCompileThreadName() { return cpu.lastJitCompileThreadName(); }
     public org.emu.core.JitStats.Snapshot jitStats() { return cpu.jitStats(); }
+
+    @Override
+    public long effectiveCycleCount() {
+        return cpu.executedCycles();
+    }
 
     @Override public int width() { return memory.video.width(); }
     @Override public int height() { return memory.video.height(); }

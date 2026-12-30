@@ -54,12 +54,19 @@ final class ArmCpu {
     private final int[] sp = new int[32], lr = new int[32], spsr = new int[32], fiq = new int[5];
     private int control;
     private int directIrqs;
-    private boolean thumb, n, z, c, v, q, shiftCarry;
+    boolean thumb, n, z, c, v, q, shiftCarry;
     private boolean idleLoop;
+    private boolean intrWaitActive;
+    private int intrWaitFlags;
     private final ArmJit jit;
     private boolean blockCacheEnabled = true;
+    private long executedCycles;
 
     ArmCpu(DsMemory bus, int core) {
+        this(bus, core, null);
+    }
+
+    ArmCpu(DsMemory bus, int core, org.emu.core.JitAsyncCompiler sharedCompiler) {
         this.bus = bus;
         this.mainRam = bus.mainRam();
         this.arm7Ram = bus.arm7Ram();
@@ -69,7 +76,7 @@ final class ArmCpu {
         this.busPending = bus.pending;
         this.busHalted = bus.halted;
         this.core = core;
-        this.jit = new ArmJit(bus, core);
+        this.jit = new ArmJit(bus, core, sharedCompiler);
     }
 
     boolean isJitEnabled() { return jit.isJitEnabled(); }
@@ -80,18 +87,28 @@ final class ArmCpu {
     long jitExecutions() { return jit.jitExecutions(); }
     org.emu.core.JitStats.Snapshot jitStats() { return jit.statsSnapshot(); }
     void recordIdleSkip(int cycles) { jit.stats().recordIdleSkip(cycles); }
+    void setJitCodeBudgetBytes(long bytes) { jit.setCodeBudgetBytes(bytes); }
+    void setJitAsyncEnabled(boolean enabled) { jit.setAsyncEnabled(enabled); }
+    void setJitCompileThreshold(int threshold) { jit.setCompileThreshold(threshold); }
+    boolean awaitJitIdle(long timeoutMs) { return jit.awaitIdle(timeoutMs); }
+    String lastJitCompileThreadName() { return jit.lastCompileThreadName(); }
+    long executedCycles() { return executedCycles; }
+    void closeJit() { jit.close(); }
 
     void reset(int entry) {
         for (int[] bank : new int[][] {r, sp, lr, spsr, fiq}) Arrays.fill(bank, 0);
         control = 31;
         directIrqs = 0;
         idleLoop = false;
+        intrWaitActive = false;
+        intrWaitFlags = 0;
         n = z = c = v = q = false;
         r[13] = core == 0 ? 0x03002f7c : 0x0380fd80;
         sp[18] = core == 0 ? 0x03003f80 : 0x0380ff80;
         sp[19] = core == 0 ? 0x03003fc0 : 0x0380ffc0;
         r[14] = r[12] = entry;
         exchange(entry);
+        executedCycles = 0L;
         jit.clear();
     }
 
@@ -108,25 +125,40 @@ final class ArmCpu {
         Arm9Cache dcache = dataCache;
         int ran = 0;
         ArmJit.CachedBlock prevBlock = null;
+        boolean tryJitThisSlice = blockCacheEnabled;
         while (ran < maxSteps) {
             if (directIrqs > 0 || pendingArr[cIdx] || haltedArr[cIdx] || idleLoop) {
                 break;
             }
             int pc = regs[15];
-            if (!thumb && blockCacheEnabled) {
-                ArmJit.CachedBlock block = jit.lookupLinkedOrDecode(prevBlock, pc);
-                if (block != null && ran + block.length <= maxSteps) {
-                    ran += jit.executeBlock(block, this, regs);
-                    prevBlock = block;
-                    if (cIdx == 0) {
-                        int stalls = icache.stalls + dcache.stalls;
-                        if (stalls != 0) {
-                            ran += stalls;
-                            icache.stalls = dcache.stalls = 0;
+            if (!thumb && tryJitThisSlice) {
+                int remaining = maxSteps - ran;
+                if (remaining >= 2) {
+                    ArmJit.CachedBlock block = jit.lookupLinkedOrDecode(prevBlock, pc);
+                    if (block != null) {
+                        if (block.length <= remaining) {
+                            int stepRan = jit.executeBlock(block, this, regs, remaining);
+                            ran += stepRan;
+                            prevBlock = jit.lastChainedBlock();
+                            if (cIdx == 0) {
+                                int stalls = icache.stalls + dcache.stalls;
+                                if (stalls != 0) {
+                                    ran += stalls;
+                                    icache.stalls = dcache.stalls = 0;
+                                }
+                            }
+                            if (bus.syncEvent) break;
+                            continue;
                         }
+                        // Avoid decoding/allocating suffix blocks one instruction at a time at slice tails:
+                        // return to the scheduler if we already made progress, or interpret the tiny remainder directly.
+                        if (ran >= 2) {
+                            break;
+                        }
+                        tryJitThisSlice = false;
                     }
-                    if (bus.syncEvent) break;
-                    continue;
+                } else {
+                    tryJitThisSlice = false;
                 }
             }
             prevBlock = null;
@@ -176,6 +208,7 @@ final class ArmCpu {
                 break;
             }
         }
+        executedCycles += ran;
         return ran;
     }
 
@@ -234,6 +267,7 @@ final class ArmCpu {
             r[15] = pc + 2;
             executeThumb(instruction, pc);
         }
+        executedCycles++;
         return 1;
     }
 
@@ -717,10 +751,39 @@ final class ArmCpu {
     }
 
     private void swi(int number) {
-        if (bus.hasBios(core)) exception(19, 8, r[15]);
-        else if (number == 3) r[0] = 0;
-        else if (number == 6) bus.halted[core] = true;
-        else if (number == 9 && r[1] != 0) {
+        if (bus.hasBios(core)) {
+            exception(19, 8, r[15]);
+            return;
+        }
+        if (number == 3) {
+            r[0] = 0;
+        } else if (number == 4 || number == 5) {
+            // HLE IntrWait (4) / VBlankIntrWait (5) when BIOS7/BIOS9 is absent (GBATEK).
+            int discard = number == 5 ? 1 : r[0];
+            int flags = number == 5 ? 1 : r[1];
+            bus.enableMasterIrq(core);
+            int cur = bus.readIntrCheck(core);
+            if (!intrWaitActive) {
+                if (discard != 0) {
+                    cur &= ~flags;
+                    bus.writeIntrCheck(core, cur);
+                }
+                intrWaitActive = true;
+                intrWaitFlags = flags;
+            }
+            if ((cur & intrWaitFlags) != 0) {
+                bus.writeIntrCheck(core, cur & ~intrWaitFlags);
+                intrWaitActive = false;
+                intrWaitFlags = 0;
+            } else {
+                r[15] -= thumb ? 2 : 4;
+                bus.halted[core] = true;
+                bus.syncEvent = true;
+            }
+        } else if (number == 6) {
+            bus.halted[core] = true;
+            bus.syncEvent = true;
+        } else if (number == 9 && r[1] != 0) {
             int a = r[0];
             r[0] = a / r[1];
             r[1] = a % r[1];
@@ -734,8 +797,9 @@ final class ArmCpu {
                 if (!fill) from += size;
                 to += size;
             }
-        } else if (number == 13) r[0] = (int) Math.sqrt(Integer.toUnsignedLong(r[0]));
-        else if (number == 14) {
+        } else if (number == 13) {
+            r[0] = (int) Math.sqrt(Integer.toUnsignedLong(r[0]));
+        } else if (number == 14) {
             if (r[2] < 0 || r[2] > 16 * 1024 * 1024) throw unsupported(14, r[15]);
             int crc = r[0] & 65535;
             for (int i = 0; i < (r[2] & ~1); i++) {
@@ -743,8 +807,138 @@ final class ArmCpu {
                 for (int b = 0; b < 8; b++) crc = (crc >>> 1) ^ ((crc & 1) != 0 ? 0xa001 : 0);
             }
             r[0] = crc;
-        } else if (number == 15) r[0] = 0; // Retail hardware, no debugger.
-        else throw new UnsupportedOperationException("Serviço do DS requer a BIOS ARM" + (core == 0 ? 9 : 7) + " (SWI " + number + ").");
+        } else if (number == 15) {
+            r[0] = 0; // Retail hardware, no debugger.
+        } else if (number == 0x10) {
+            swiBitUnPack(r[0], r[1], r[2]);
+        } else if (number == 0x11 || number == 0x12) {
+            swiLz77UnComp(r[0], r[1], number == 0x12);
+        } else if (number == 0x14 || number == 0x15) {
+            swiRlUnComp(r[0], r[1], number == 0x15);
+        } else if (number == 0x16 || number == 0x18) {
+            swiDiffUnFilter(r[0], r[1], number == 0x18);
+        } else {
+            throw new UnsupportedOperationException("Serviço do DS requer a BIOS ARM" + (core == 0 ? 9 : 7) + " (SWI " + number + ").");
+        }
+    }
+
+    private void swiBitUnPack(int src, int dst, int infoPtr) {
+        int srcLen = bus.read(core, infoPtr, 2);
+        int srcWidth = bus.read(core, infoPtr + 2, 1);
+        int dstWidth = bus.read(core, infoPtr + 3, 1);
+        int dataOffset = bus.read(core, infoPtr + 4, 4);
+        boolean zeroDataFlag = (dataOffset & 0x80000000) != 0;
+        int offset = dataOffset & 0x7fffffff;
+        if (srcWidth == 0 || dstWidth == 0 || srcWidth > 8 || dstWidth > 32) return;
+        int srcMask = (1 << srcWidth) - 1;
+        int acc = 0, bitPos = 0;
+        for (int i = 0; i < srcLen; i++) {
+            int b = bus.read(core, src + i, 1);
+            for (int sb = 0; sb < 8; sb += srcWidth) {
+                int val = (b >>> sb) & srcMask;
+                if (val != 0 || zeroDataFlag) val += offset;
+                acc |= val << bitPos;
+                bitPos += dstWidth;
+                if (bitPos >= 32) {
+                    bus.write(core, dst, 4, acc);
+                    dst += 4;
+                    acc = 0;
+                    bitPos = 0;
+                }
+            }
+        }
+    }
+
+    private void swiLz77UnComp(int src, int dst, boolean vram16) {
+        int header = bus.read(core, src, 4);
+        int size = header >>> 8;
+        if (size <= 0 || size > 4 * 1024 * 1024) return;
+        src += 4;
+        int written = 0;
+        int halfBuf = 0;
+        int halfCount = 0;
+        while (written < size) {
+            int flags = bus.read(core, src++, 1);
+            for (int bit = 7; bit >= 0 && written < size; bit--) {
+                if ((flags & (1 << bit)) == 0) {
+                    int b = bus.read(core, src++, 1);
+                    if (vram16) {
+                        halfBuf |= b << (halfCount * 8);
+                        if (++halfCount == 2) {
+                            bus.write(core, dst + written - 1, 2, halfBuf);
+                            halfBuf = 0;
+                            halfCount = 0;
+                        }
+                    } else {
+                        bus.write(core, dst + written, 1, b);
+                    }
+                    written++;
+                } else {
+                    int b1 = bus.read(core, src++, 1);
+                    int b2 = bus.read(core, src++, 1);
+                    int len = ((b1 >>> 4) & 15) + 3;
+                    int disp = (((b1 & 15) << 8) | b2) + 1;
+                    for (int k = 0; k < len && written < size; k++) {
+                        int ref = written - disp;
+                        int val = ref >= 0 ? bus.read(core, dst + ref, 1) : 0;
+                        if (vram16) {
+                            halfBuf |= val << (halfCount * 8);
+                            if (++halfCount == 2) {
+                                bus.write(core, dst + written - 1, 2, halfBuf);
+                                halfBuf = 0;
+                                halfCount = 0;
+                            }
+                        } else {
+                            bus.write(core, dst + written, 1, val);
+                        }
+                        written++;
+                    }
+                }
+            }
+        }
+    }
+
+    private void swiRlUnComp(int src, int dst, boolean vram16) {
+        int header = bus.read(core, src, 4);
+        int size = header >>> 8;
+        if (size <= 0 || size > 4 * 1024 * 1024) return;
+        src += 4;
+        int written = 0;
+        int halfBuf = 0;
+        int halfCount = 0;
+        while (written < size) {
+            int flag = bus.read(core, src++, 1);
+            boolean compressed = (flag & 0x80) != 0;
+            int len = compressed ? (flag & 0x7f) + 3 : (flag & 0x7f) + 1;
+            int rep = compressed ? bus.read(core, src++, 1) : 0;
+            for (int k = 0; k < len && written < size; k++) {
+                int b = compressed ? rep : bus.read(core, src++, 1);
+                if (vram16) {
+                    halfBuf |= b << (halfCount * 8);
+                    if (++halfCount == 2) {
+                        bus.write(core, dst + written - 1, 2, halfBuf);
+                        halfBuf = 0;
+                        halfCount = 0;
+                    }
+                } else {
+                    bus.write(core, dst + written, 1, b);
+                }
+                written++;
+            }
+        }
+    }
+
+    private void swiDiffUnFilter(int src, int dst, boolean bits16) {
+        int header = bus.read(core, src, 4);
+        int size = header >>> 8;
+        if (size <= 0 || size > 4 * 1024 * 1024) return;
+        src += 4;
+        int step = bits16 ? 2 : 1;
+        int acc = 0;
+        for (int off = 0; off < size; off += step) {
+            acc = (acc + bus.read(core, src + off, step)) & (bits16 ? 0xffff : 0xff);
+            bus.write(core, dst + off, step, acc);
+        }
     }
 
     private void flags(int value) { n = value < 0; z = value == 0; }
@@ -796,10 +990,16 @@ final class ArmCpu {
         q = in.readBoolean();
         shiftCarry = in.readBoolean();
         idleLoop = in.readBoolean();
+        intrWaitActive = false;
+        intrWaitFlags = 0;
         jit.clear();
     }
 
     // ---- JIT helpers (package-private for hidden bytecode classes) ----
+
+    boolean canContinueSlice() {
+        return !thumb && directIrqs == 0 && !busPending[core] && !busHalted[core] && !idleLoop;
+    }
 
     void execDecodedArm(int instruction, int pc) {
         int cond = instruction >>> 28;
@@ -810,9 +1010,31 @@ final class ArmCpu {
     void jitCmp(int a, int b) {
         int nb = ~b;
         int result = a + nb + 1;
-        flags(result);
+        n = result < 0;
+        z = result == 0;
         c = Integer.toUnsignedLong(a) + Integer.toUnsignedLong(nb) + 1 > 0xffffffffL;
         v = ((a ^ result) & (nb ^ result)) < 0;
+    }
+
+    void jitCmn(int a, int b) {
+        int result = a + b;
+        n = result < 0;
+        z = result == 0;
+        c = Integer.toUnsignedLong(a) + Integer.toUnsignedLong(b) > 0xffffffffL;
+        v = ((a ^ result) & (b ^ result)) < 0;
+    }
+
+    void jitNz(int val) {
+        n = val < 0;
+        z = val == 0;
+    }
+
+    boolean jitCond(int cond) {
+        return condition(cond);
+    }
+
+    void jitExchange(int address) {
+        exchange(address);
     }
 
     int jitLdr32(int addr) {
@@ -828,16 +1050,42 @@ final class ArmCpu {
                 && (core != 0 || ((cacheAttrs[(addr >>> 12) & 4095] & 2) == 0 && !bus.inDtcm(addr)))) {
             int idx = addr & 0x3ffffc;
             DsMemory.LE_INT.set(mainRam, idx, value);
-            bus.mainCodePages().onWrite(idx);
+            bus.mainCodePages().onWriteFast(idx);
             return;
         }
         bus.write(core, addr & ~3, 4, value);
     }
 
+    int jitLdr8(int addr) {
+        if ((addr >>> 24) == 2
+                && (core != 0 || ((cacheAttrs[(addr >>> 12) & 4095] & 2) == 0 && !bus.inDtcm(addr)))) {
+            return mainRam[addr & 0x3fffff] & 255;
+        }
+        return load(addr, 1);
+    }
+
+    void jitStr8(int addr, int value) {
+        if ((addr >>> 24) == 2
+                && (core != 0 || ((cacheAttrs[(addr >>> 12) & 4095] & 2) == 0 && !bus.inDtcm(addr)))) {
+            int idx = addr & 0x3fffff;
+            mainRam[idx] = (byte) value;
+            bus.mainCodePages().onWriteFast(idx);
+            return;
+        }
+        bus.write(core, addr, 1, value);
+    }
+
     boolean canContinueBlock(boolean inMainRam, int startPage, int endPage, int startVer, int endVer, int globalVer) {
-        if (bus.syncEvent) return false;
+        if (bus.syncEvent || busHalted[core] || busPending[core]) return false;
         if (core == 0 && (codeCache.stalls | dataCache.stalls) != 0) return false;
         return (inMainRam ? bus.mainCodePages() : bus.arm7CodePages())
-                .isValid(startPage, endPage, startVer, endVer, globalVer);
+                .isValidFast(startPage, endPage, startVer, endVer, globalVer);
+    }
+
+    boolean canContinueBlockPages(boolean inMainRam, int[] pages, int[] vers, int globalVer) {
+        if (bus.syncEvent || busHalted[core] || busPending[core]) return false;
+        if (core == 0 && (codeCache.stalls | dataCache.stalls) != 0) return false;
+        return (inMainRam ? bus.mainCodePages() : bus.arm7CodePages())
+                .isValidPages(pages, vers, globalVer);
     }
 }

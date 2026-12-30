@@ -34,9 +34,10 @@ public final class FlipperGpu {
     private final int[] arrayStride = new int[16];
 
     // XF (Transform Unit) state: matrix RAM (256 floats), normal matrices (0x0400..0x04FF),
-    // light RAM (0x0600..0x067F), and control regs (0x1000..0x105F)
+    // dual-tex post-transform matrices (0x0500..0x05FF), light RAM (0x0600..0x067F), and control regs (0x1000..0x105F)
     private final float[] xfMatMem = new float[256];
     private final float[] xfNormalMatMem = new float[256];
+    private final float[] xfDualTexMatMem = new float[256];
     private final int[] xfLightMem = new int[128];
     private final int[] xfRegs = new int[96];
 
@@ -45,9 +46,13 @@ public final class FlipperGpu {
     private int bpMask = 0x00FF_FFFF;
     private final byte[] tmemTlut = new byte[512 * 1024];
     private final boolean[] suSizeWritten = new boolean[8];
+    private boolean cmode0Written;
+    private final int[] kselPairWriteMask = new int[4];
     private int texInvalidationGen;
-    // TEV color registers PREV(0), C0(1), C1(2), C2(3) and KONST K0..K3
+    private int tlutGen;
+    // TEV color registers PREV(0), C0(1), C1(2), C2(3) (clamped ARGB + exact signed 11-bit RGBA) and KONST K0..K3
     private final int[] tevRegArgb = new int[4];
+    private final int[] tevRegSigned = new int[16]; // [reg*4 + {0=R,1=G,2=B,3=A}] in [-1024, +1023]
     private final int[] tevKonstArgb = new int[4];
 
     // Scratch vertex assembly buffers
@@ -56,6 +61,7 @@ public final class FlipperGpu {
     private final float[] vy = new float[MAX_VERTS];
     private final float[] vz = new float[MAX_VERTS];
     private final int[] vcol = new int[MAX_VERTS];
+    private final int[] vcol1 = new int[MAX_VERTS];
     private final float[] vu = new float[MAX_VERTS];
     private final float[] vv = new float[MAX_VERTS];
 
@@ -107,23 +113,25 @@ public final class FlipperGpu {
     }
 
     private static boolean isHandledBpReg(int reg) {
-        // Implemented BP registers: GENMODE(0x00), IND_IMASK(0x0F), SCISSOR(0x20-0x21), SU_LPSIZE(0x22),
-        // IREF(0x27), TREF(0x28-0x2F), SU_SSIZE/TSIZE(0x30-0x3F), PE_ZMODE(0x40), PE_CMODE0/1(0x41-0x42),
-        // PE_DONE/TOKEN(0x45,0x47-0x48), COPY(0x49-0x52), SCISSOR_OFF(0x59), TLUT/INVAL(0x64-0x66),
-        // TX0..7(0x80-0xBB), TEV color/alpha(0xC0-0xDF), TEV regs/KONST(0xE0-0xE7), FOG(0xEE-0xF2),
-        // ALPHACOMP(0xF3), KSEL(0xF6-0xFD), MASK(0xFE)
-        return reg == 0x00 || reg == 0x0F || (reg >= 0x20 && reg <= 0x22)
+        // Implemented & harmless BP registers per YAGCD:
+        // GENMODE(0x00), MSAA/copy-filter taps(0x01-0x04, harmless), IND_IMASK(0x0F),
+        // SCISSOR(0x20-0x21), SU_LPSIZE(0x22), IREF(0x27), TREF(0x28-0x2F), SU_SSIZE/TSIZE(0x30-0x3F),
+        // PE_ZMODE(0x40), PE_CMODE0/1(0x41-0x42), PE_CONTROL/FIELD_MASK(0x43-0x44), PE_DONE/TOKEN(0x45,0x47-0x48),
+        // COPY(0x49-0x52), COPY_FILTER_0/1(0x53-0x54, harmless), SCISSOR_OFF(0x59), TLUT/INVAL(0x64-0x66),
+        // TX0..7(0x80-0xBB), TEV color/alpha(0xC0-0xDF), TEV regs/KONST(0xE0-0xE7),
+        // FOG_RANGE_ADJ/FOG(0xE8-0xF2), ALPHACOMP(0xF3), KSEL(0xF6-0xFD), MASK(0xFE)
+        return (reg >= 0x00 && reg <= 0x04) || reg == 0x0F || (reg >= 0x20 && reg <= 0x22)
                 || (reg >= 0x27 && reg <= 0x3F)
-                || (reg >= 0x40 && reg <= 0x52)
+                || (reg >= 0x40 && reg <= 0x54)
                 || reg == 0x59
                 || (reg >= 0x64 && reg <= 0x66)
                 || (reg >= 0x80 && reg <= 0xBB)
-                || (reg >= 0xC0 && reg <= 0xE7)
-                || (reg >= 0xEE && reg <= 0xF3)
+                || (reg >= 0xC0 && reg <= 0xF3)
                 || (reg >= 0xF6 && reg <= 0xFE);
     }
 
     public static int texMode0Reg(int map)  { return (map < 4 ? 0x80 : 0xA0) + (map & 3); }
+    public static int texMode1Reg(int map)  { return (map < 4 ? 0x84 : 0xA4) + (map & 3); }
     public static int texImage0Reg(int map) { return (map < 4 ? 0x88 : 0xA8) + (map & 3); }
     public static int texImage3Reg(int map) { return (map < 4 ? 0x94 : 0xB4) + (map & 3); }
     public static int texTlutReg(int map)   { return (map < 4 ? 0x98 : 0xB8) + (map & 3); }
@@ -170,8 +178,12 @@ public final class FlipperGpu {
         xfMatMem[245] = 1.0f;
         xfMatMem[250] = 1.0f;
         Arrays.fill(xfNormalMatMem, 0.0f);
+        Arrays.fill(xfDualTexMatMem, 0.0f);
         Arrays.fill(xfLightMem, 0);
         Arrays.fill(xfRegs, 0);
+        // Default MATIDX_REG_A/B: pos=0, tex0..7 = GX_IDENTITY (60)
+        xfRegs[0x18] = (60 << 6) | (60 << 12) | (60 << 18) | (60 << 24);
+        xfRegs[0x19] = 60 | (60 << 6) | (60 << 12) | (60 << 18);
         // Default XF color/alpha channels: vertex color source (matSrc = 1), white material/ambient
         xfRegs[0x0A] = 0xFFFF_FFFF; // AMBIENT0
         xfRegs[0x0B] = 0xFFFF_FFFF; // AMBIENT1
@@ -197,12 +209,23 @@ public final class FlipperGpu {
         setXfFloat(0x25, 0.0f);
         xfRegs[0x26] = 1; // 1 = orthographic, 0 = perspective
         Arrays.fill(bpRegs, 0);
+        bpRegs[0x41] = 0x0000_0018; // PE_CMODE0: COLOR_UPDATE=1, ALPHA_UPDATE=1
+        bpRegs[0x43] = 0x0000_0040; // PE_CONTROL: ZCOMPLOC=1 (early Z default)
         bpRegs[0xF3] = (7 << 16) | (7 << 19); // ALPHACOMPARE: ALWAYS AND ALWAYS
+        // Initialize all 4 TEV swap tables (BP 0xF6..0xFD) to identity RGBA (R=0,G=1,B=2,A=3)
+        for (int t = 0; t < 4; t++) {
+            bpRegs[0xF6 + t * 2] = 0x04;     // R=0, G=1
+            bpRegs[0xF6 + t * 2 + 1] = 0x0E; // B=2, A=3
+        }
         bpMask = 0x00FF_FFFF;
         Arrays.fill(tmemTlut, (byte) 0);
         Arrays.fill(suSizeWritten, false);
+        cmode0Written = false;
+        Arrays.fill(kselPairWriteMask, 0);
         texInvalidationGen = 0;
+        tlutGen = 0;
         Arrays.fill(tevRegArgb, 0xFFFF_FFFF);
+        Arrays.fill(tevRegSigned, 255);
         Arrays.fill(tevKonstArgb, 0xFFFF_FFFF);
         drawCallCount = 0;
         trianglesDrawn = 0;
@@ -429,6 +452,8 @@ public final class FlipperGpu {
             xfMatMem[addr] = Float.intBitsToFloat(val);
         } else if (addr >= 0x0400 && addr < 0x0400 + xfNormalMatMem.length) {
             xfNormalMatMem[addr - 0x0400] = Float.intBitsToFloat(val);
+        } else if (addr >= 0x0500 && addr < 0x0500 + xfDualTexMatMem.length) {
+            xfDualTexMatMem[addr - 0x0500] = Float.intBitsToFloat(val);
         } else if (addr >= 0x0600 && addr < 0x0600 + xfLightMem.length) {
             xfLightMem[addr - 0x0600] = val;
         } else if (addr >= 0x1000 && addr < 0x1000 + xfRegs.length) {
@@ -447,6 +472,7 @@ public final class FlipperGpu {
             bpRegs[0xFE] = bpMask;
             return;
         }
+        int usedMask = bpMask;
         int masked = (bpRegs[reg] & ~bpMask) | (val24 & bpMask);
         bpMask = 0x00FF_FFFF;
         bpRegs[reg] = masked;
@@ -458,6 +484,17 @@ public final class FlipperGpu {
         }
         if (reg >= 0x30 && reg <= 0x3F) {
             suSizeWritten[(reg - 0x30) >>> 1] = true;
+        } else if (reg == 0x41) {
+            cmode0Written = true;
+        } else if (reg >= 0xF6 && reg <= 0xFD) {
+            int pair = (reg - 0xF6) >>> 1;
+            int halfBit = 1 << ((reg - 0xF6) & 1);
+            if ((usedMask & 0xF) != 0) {
+                kselPairWriteMask[pair] |= halfBit;
+                if (usedMask == 0x0000_000F) {
+                    kselPairWriteMask[pair] = 3; // Explicit masked GXSetTevSwapModeTable write
+                }
+            }
         } else if (reg == 0x45) { // PE_DONE -> signal PE finish interrupt
             mem.signalPeFinish();
         } else if (reg == 0x47) { // PE_TOKEN (no interrupt)
@@ -476,12 +513,24 @@ public final class FlipperGpu {
             boolean isKonst = (val24 & 0x80_0000) != 0;
             int[] target = isKonst ? tevKonstArgb : tevRegArgb;
             if ((reg & 1) == 0) { // L: R (bits 0..10), A (bits 12..22)
-                int r = isKonst ? (val24 & 0xFF) : clamp255(signExtend11(val24 & 0x7FF));
-                int a = isKonst ? ((val24 >>> 12) & 0xFF) : clamp255(signExtend11((val24 >>> 12) & 0x7FF));
+                int rRaw = isKonst ? (val24 & 0xFF) : signExtend11(val24 & 0x7FF);
+                int aRaw = isKonst ? ((val24 >>> 12) & 0xFF) : signExtend11((val24 >>> 12) & 0x7FF);
+                if (!isKonst) {
+                    tevRegSigned[idx * 4] = rRaw;
+                    tevRegSigned[idx * 4 + 3] = aRaw;
+                }
+                int r = clamp255(rRaw);
+                int a = clamp255(aRaw);
                 target[idx] = (target[idx] & 0x0000_FFFF) | (a << 24) | (r << 16);
             } else { // H: B (bits 0..10), G (bits 12..22)
-                int b = isKonst ? (val24 & 0xFF) : clamp255(signExtend11(val24 & 0x7FF));
-                int g = isKonst ? ((val24 >>> 12) & 0xFF) : clamp255(signExtend11((val24 >>> 12) & 0x7FF));
+                int bRaw = isKonst ? (val24 & 0xFF) : signExtend11(val24 & 0x7FF);
+                int gRaw = isKonst ? ((val24 >>> 12) & 0xFF) : signExtend11((val24 >>> 12) & 0x7FF);
+                if (!isKonst) {
+                    tevRegSigned[idx * 4 + 2] = bRaw;
+                    tevRegSigned[idx * 4 + 1] = gRaw;
+                }
+                int b = clamp255(bRaw);
+                int g = clamp255(gRaw);
                 target[idx] = (target[idx] & 0xFFFF_0000) | (g << 8) | b;
             }
         }
@@ -490,16 +539,109 @@ public final class FlipperGpu {
     private void loadTlutFromMem1(int loadTlut1) {
         int srcPhys = (bpRegs[0x64] & 0x00FF_FFFF) << 5;
         int tmemOff = (loadTlut1 & 0x3FF) << 9; // 512-byte TLUT bank blocks
-        int countBlocks = (loadTlut1 >>> 10) & 0x3FF; // 16 entries (32 bytes) per block
+        int countBlocks = (loadTlut1 >>> 10) & 0x7FF; // 11-bit count (up to 1024 blocks = 16384 CI14X2 entries)
         int byteLen = countBlocks * 32;
         byte[] mem1 = mem.mem1Raw();
         if (srcPhys < 0 || srcPhys >= mem1.length || byteLen <= 0 || tmemOff >= tmemTlut.length) return;
         int copyLen = Math.min(byteLen, Math.min(mem1.length - srcPhys, tmemTlut.length - tmemOff));
         System.arraycopy(mem1, srcPhys, tmemTlut, tmemOff, copyLen);
         texInvalidationGen++;
+        tlutGen++;
     }
 
     public int texInvalidationGen() { return texInvalidationGen; }
+    public int texMemWriteGen() { return mem.texMemWriteGen(); }
+    public int tlutGen() { return tlutGen; }
+    public boolean hasWrittenCmode0() { return cmode0Written; }
+    public boolean hasWrittenKsel() {
+        return kselPairWriteMask[0] == 3 || kselPairWriteMask[1] == 3
+                || kselPairWriteMask[2] == 3 || kselPairWriteMask[3] == 3;
+    }
+    public int[] tevRegSigned() { return tevRegSigned; }
+
+    /** Normalizes any unconfigured TEV swap table pair in {@code bp} to identity RGBA (0x04 / 0x0E). */
+    public void normalizeKselSwaps(int[] bp) {
+        for (int t = 0; t < 4; t++) {
+            if (kselPairWriteMask[t] != 3) {
+                int i0 = 0xF6 + t * 2;
+                int i1 = i0 + 1;
+                bp[i0] = (bp[i0] & ~0xF) | 0x04;
+                bp[i1] = (bp[i1] & ~0xF) | 0x0E;
+            }
+        }
+    }
+
+    /** Ensures uninitialized swap nibbles in raw test BP snapshots default to identity RGBA (0x04 / 0x0E). */
+    public static void normalizeKselSwaps(int[] bp, boolean kselExplicitlyWritten) {
+        if (kselExplicitlyWritten) return;
+        for (int t = 0; t < 4; t++) {
+            int i0 = 0xF6 + t * 2;
+            int i1 = i0 + 1;
+            if ((bp[i0] & 0xF) == 0 && (bp[i1] & 0xF) == 0) {
+                bp[i0] |= 0x04;
+                bp[i1] |= 0x0E;
+            }
+        }
+    }
+
+    /** Returns active mipmap level count (1..11) for Flipper texture unit {@code map} from TX_SETMODE0/1. */
+    public static int mipLevelCount(int map, int[] bpSnapshot) {
+        int m = map & 7;
+        int img0 = bpSnapshot[texImage0Reg(m)];
+        int w = (img0 & 0x3FF) + 1;
+        int h = ((img0 >>> 10) & 0x3FF) + 1;
+        int mode0 = bpSnapshot[texMode0Reg(m)];
+        int minFilter = (mode0 >>> 5) & 7;
+        boolean mipFilter = minFilter == 1 || minFilter == 2 || minFilter == 5 || minFilter == 6;
+        if (!mipFilter) return 1;
+        int mode1 = bpSnapshot[texMode1Reg(m)];
+        int maxLodFixed = (mode1 >>> 8) & 0xFF; // u4.4
+        if (maxLodFixed == 0) return 1;
+        int requestedLevels = Math.min(11, ((maxLodFixed + 15) >>> 4) + 1);
+        int maxDim = Math.max(w, h);
+        int maxGeomLevels = 1;
+        while ((maxDim >>> maxGeomLevels) > 0 && maxGeomLevels < 11) maxGeomLevels++;
+        return Math.max(1, Math.min(requestedLevels, maxGeomLevels));
+    }
+
+    /** Returns byte offset from base texture address to mipmap level {@code level} (0 = base). */
+    public static int mipLevelOffset(int w, int h, int fmt, int level) {
+        int off = 0;
+        for (int l = 0; l < level; l++) {
+            off += textureByteLength(Math.max(1, w >>> l), Math.max(1, h >>> l), fmt);
+        }
+        return off;
+    }
+
+    /** Returns total tile-aligned byte length across {@code levels} consecutive Flipper mipmap levels. */
+    public static int textureChainByteLength(int w, int h, int fmt, int levels) {
+        int total = 0;
+        int lvls = Math.max(1, levels);
+        for (int l = 0; l < lvls; l++) {
+            total += textureByteLength(Math.max(1, w >>> l), Math.max(1, h >>> l), fmt);
+        }
+        return total;
+    }
+
+    /** Tracks MEM1 pages of texture {@code map} (all active mip levels) and returns a fast O(pages) version tag. */
+    public long textureMemoryVersion(int map, int[] bpSnapshot) {
+        int m = map & 7;
+        int img0 = bpSnapshot[texImage0Reg(m)];
+        int img3 = bpSnapshot[texImage3Reg(m)];
+        if (img3 == 0) return 0L;
+        int w = (img0 & 0x3FF) + 1;
+        int h = ((img0 >>> 10) & 0x3FF) + 1;
+        int fmt = (img0 >>> 20) & 0xF;
+        int phys = (img3 & 0x00FF_FFFF) << 5;
+        int levels = mipLevelCount(m, bpSnapshot);
+        int byteLen = textureChainByteLength(w, h, fmt, levels);
+        long ver = mem.textureRangeVersion(phys, byteLen);
+        if (fmt == 0x8 || fmt == 0x9 || fmt == 0xA) {
+            ver ^= ((long) tlutGen << 40) ^ ((long) bpSnapshot[texTlutReg(m)] << 16);
+        }
+        ver ^= ((long) levels << 56);
+        return ver == 0L ? 1L : ver;
+    }
 
     public float uvScaleS(int map, int coord, int[] bp) {
         int c = coord & 7;
@@ -688,7 +830,8 @@ public final class FlipperGpu {
         }
         int n = Math.min(MAX_VERTS, count);
         boolean hasPnMtx = (vcdLo & 1) != 0;
-        int extraMtxBytes = Integer.bitCount(vcdLo & 0x1FE);
+        boolean hasTex0Mtx = (vcdLo & 2) != 0;
+        int extraMtxAfterTex0 = Integer.bitCount(vcdLo & 0x1FC);
         int posDesc = (vcdLo >>> 9) & 3;
         int nrmDesc = (vcdLo >>> 11) & 3;
         boolean nbt = ((vatA[vat] >>> 9) & 1) != 0;
@@ -703,6 +846,7 @@ public final class FlipperGpu {
         int posFmt = (vatA[vat] >>> 1) & 7;
         int posFrac = (vatA[vat] >>> 4) & 31;
         int col0Fmt = (vatA[vat] >>> 14) & 7;
+        int col1Fmt = (vatA[vat] >>> 18) & 7;
         int tex0Elems = ((vatA[vat] >>> 21) & 1) == 0 ? 1 : 2;
         int tex0Fmt = (vatA[vat] >>> 22) & 7;
         int tex0Frac = (vatA[vat] >>> 25) & 31;
@@ -715,6 +859,8 @@ public final class FlipperGpu {
         float vpOffZ = xfFloat(0x1F);
 
         int defaultMvIdx = (xfRegs[0x18] & 0x3F) * 4;
+        int defaultTex0MtxSlot = (xfRegs[0x18] >>> 6) & 0x3F;
+        int xfTex0Info = xfRegs[0x40]; // XF_TEX0 (0x1040)
         float p0 = xfFloat(0x20), p1 = xfFloat(0x21), p2 = xfFloat(0x22), p3 = xfFloat(0x23), p4 = xfFloat(0x24), p5 = xfFloat(0x25);
         boolean ortho = xfRegs[0x26] == 1;
 
@@ -724,7 +870,11 @@ public final class FlipperGpu {
             if (hasPnMtx) {
                 mvIdx = (buf[p++] & 0x3F) * 4;
             }
-            p += extraMtxBytes;
+            int tex0MtxSlot = defaultTex0MtxSlot;
+            if (hasTex0Mtx) {
+                tex0MtxSlot = buf[p++] & 0x3F;
+            }
+            p += extraMtxAfterTex0;
             if (mvIdx + 11 >= xfMatMem.length) mvIdx = 0;
             float m00 = xfMatMem[mvIdx], m01 = xfMatMem[mvIdx + 1], m02 = xfMatMem[mvIdx + 2], m03 = xfMatMem[mvIdx + 3];
             float m10 = xfMatMem[mvIdx + 4], m11 = xfMatMem[mvIdx + 5], m12 = xfMatMem[mvIdx + 6], m13 = xfMatMem[mvIdx + 7];
@@ -757,8 +907,19 @@ public final class FlipperGpu {
                 int addr = 0x8000_0000 | (arrayBase[2] + idx * Math.max(1, arrayStride[2]));
                 vtxArgb = readMemColor(addr, col0Fmt);
             }
-            int argb = evaluateXfChannel0(vtxArgb);
-            p += colorStreamBytes(col1Desc, (vatA[vat] >>> 18) & 7);
+            int argb = evaluateXfChannel(0, vtxArgb);
+            // Color1
+            int vtxArgb1 = 0xFFFF_FFFF;
+            if (col1Desc == 1) {
+                vtxArgb1 = readBufColor(buf, p, col1Fmt);
+                p += colorStreamBytes(1, col1Fmt);
+            } else if (col1Desc == 2 || col1Desc == 3) {
+                int idx = col1Desc == 2 ? (buf[p++] & 0xFF) : (readBe16(buf, p) & 0xFFFF);
+                if (col1Desc == 3) p += 2;
+                int addr = 0x8000_0000 | (arrayBase[3] + idx * Math.max(1, arrayStride[3]));
+                vtxArgb1 = readMemColor(addr, col1Fmt);
+            }
+            int argb1 = evaluateXfChannel(1, vtxArgb1);
             // TexCoord0
             float u = 0, v = 0;
             if (tex0Desc == 1) {
@@ -769,6 +930,31 @@ public final class FlipperGpu {
                 int addr = 0x8000_0000 | (arrayBase[4] + idx * Math.max(1, arrayStride[4]));
                 u = readMemAttr(addr, tex0Fmt, tex0Frac, 0);
                 v = tex0Elems >= 2 ? readMemAttr(addr, tex0Fmt, tex0Frac, 1) : 0.0f;
+            }
+            // Optional XF TexCoord0 matrix transform (XF 0x1040) when non-identity matrix is bound
+            if (xfTex0Info != 0 && ((xfTex0Info >>> 4) & 7) == 0 && tex0MtxSlot != 60) {
+                int srcRow = (xfTex0Info >>> 7) & 0x1F;
+                float txIn, tyIn, tzIn;
+                if (srcRow == 0) { // Geom position
+                    txIn = px; tyIn = py; tzIn = pz;
+                } else {
+                    txIn = u; tyIn = v; tzIn = 1.0f;
+                }
+                int tmIdx = tex0MtxSlot * 4;
+                boolean stq = ((xfTex0Info >>> 1) & 1) != 0;
+                if (tmIdx >= 0 && tmIdx + (stq ? 11 : 7) < xfMatMem.length) {
+                    float tu = xfMatMem[tmIdx] * txIn + xfMatMem[tmIdx + 1] * tyIn + xfMatMem[tmIdx + 2] * tzIn + xfMatMem[tmIdx + 3];
+                    float tv = xfMatMem[tmIdx + 4] * txIn + xfMatMem[tmIdx + 5] * tyIn + xfMatMem[tmIdx + 6] * tzIn + xfMatMem[tmIdx + 7];
+                    if (stq) {
+                        float tq = xfMatMem[tmIdx + 8] * txIn + xfMatMem[tmIdx + 9] * tyIn + xfMatMem[tmIdx + 10] * tzIn + xfMatMem[tmIdx + 11];
+                        if (Math.abs(tq) > 1e-6f) {
+                            tu /= tq;
+                            tv /= tq;
+                        }
+                    }
+                    u = tu;
+                    v = tv;
+                }
             }
 
             // XF ModelView + Projection
@@ -786,7 +972,7 @@ public final class FlipperGpu {
                 cy = ey * p2 + ez * p3;
                 cz = ez * p4 + p5;
                 cw = -ez;
-                if (Math.abs(cw) < 1e-5f) cw = 1.0f;
+                if (cw < 1e-4f) cw = 1e-4f; // Prevent behind-camera sign flip stretching across viewport
             }
             float invW = 1.0f / cw;
             // Per YAGCD XF_VIEWPORT (0x101D/0x101E), Flipper hardware adds a +342.0 pixel origin bias to viewport offsets.
@@ -796,6 +982,7 @@ public final class FlipperGpu {
             vy[i] = oy + cy * invW * vpScaleY;
             vz[i] = Math.max(0.0f, Math.min(1.0f, (vpOffZ + cz * invW * vpScaleZ) / 16777215.0f));
             vcol[i] = argb;
+            vcol1[i] = argb1;
             vu[i] = u;
             vv[i] = v;
         }
@@ -831,10 +1018,10 @@ public final class FlipperGpu {
         }
     }
 
-    private int evaluateXfChannel0(int vtxArgb) {
-        int colCtrl = xfRegs[0x0E];
-        int alpCtrl = xfRegs[0x10];
-        int mat = xfRegs[0x0C]; // RGBA8 big-endian: R[31:24] G[23:16] B[15:8] A[7:0]
+    private int evaluateXfChannel(int ch, int vtxArgb) {
+        int colCtrl = xfRegs[0x0E + (ch & 1)];
+        int alpCtrl = xfRegs[0x10 + (ch & 1)];
+        int mat = xfRegs[0x0C + (ch & 1)]; // RGBA8 big-endian: R[31:24] G[23:16] B[15:8] A[7:0]
         int matR = (mat >>> 24) & 0xFF, matG = (mat >>> 16) & 0xFF, matB = (mat >>> 8) & 0xFF, matA = mat & 0xFF;
 
         int r, g, b;
@@ -848,7 +1035,7 @@ public final class FlipperGpu {
             b = matB;
         }
         if ((colCtrl & 2) != 0) { // Lighting enabled on RGB
-            int amb = xfRegs[0x0A];
+            int amb = xfRegs[0x0A + (ch & 1)];
             int ar = (colCtrl & 0x40) != 0 ? ((vtxArgb >>> 16) & 0xFF) : ((amb >>> 24) & 0xFF);
             int ag = (colCtrl & 0x40) != 0 ? ((vtxArgb >>> 8) & 0xFF) : ((amb >>> 16) & 0xFF);
             int ab = (colCtrl & 0x40) != 0 ? (vtxArgb & 0xFF) : ((amb >>> 8) & 0xFF);
@@ -873,7 +1060,7 @@ public final class FlipperGpu {
 
         int a = (alpCtrl & 1) != 0 ? ((vtxArgb >>> 24) & 0xFF) : matA;
         if ((alpCtrl & 2) != 0) { // Lighting enabled on Alpha
-            int amb = xfRegs[0x0A];
+            int amb = xfRegs[0x0A + (ch & 1)];
             int aa = (alpCtrl & 0x40) != 0 ? ((vtxArgb >>> 24) & 0xFF) : (amb & 0xFF);
             int lightMask = ((alpCtrl >>> 2) & 0xF) | (((alpCtrl >>> 11) & 0xF) << 4);
             int la = aa;
@@ -895,7 +1082,17 @@ public final class FlipperGpu {
         float x2 = vx[i2], y2 = vy[i2];
         float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
         if (Math.abs(area) < 1e-4f) return;
+        // Canonicalize to positive signed area so top-left fill rule guarantees water-tight edges (no double-blend seams)
+        if (area < 0.0f) {
+            int tmp = i1; i1 = i2; i2 = tmp;
+            float tx = x1; x1 = x2; x2 = tx;
+            float ty = y1; y1 = y2; y2 = ty;
+            area = -area;
+        }
         float invArea = 1.0f / area;
+        boolean tl0 = (y2 < y1) || (y2 == y1 && x2 < x1);
+        boolean tl1 = (y0 < y2) || (y0 == y2 && x0 < x2);
+        boolean tl2 = (y1 < y0) || (y1 == y0 && x1 < x0);
 
         int clipX0 = 0, clipY0 = 0, clipX1 = EFB_WIDTH, clipY1 = EFB_HEIGHT;
         if (computeScissorRect(bpRegs, scissorScratch)) {
@@ -915,7 +1112,14 @@ public final class FlipperGpu {
         boolean zEnable = (zMode & 1) != 0;
         int zFunc = (zMode >>> 1) & 7;
         boolean zUpdate = (zMode & 16) != 0;
-        boolean blendEnable = (bpRegs[0x41] & 1) != 0;
+        boolean earlyZ = (bpRegs[0x43] & 0x40) != 0; // PE_CONTROL.ZCOMPLOC
+        int cmode0 = bpRegs[0x41];
+        boolean blendEnable = (cmode0 & 1) != 0;
+        boolean colorUpdate = !cmode0Written || (cmode0 & 8) != 0;
+        boolean alphaUpdate = !cmode0Written || (cmode0 & 16) != 0;
+        int srcFactor = (cmode0 >>> 8) & 7;
+        int dstFactor = (cmode0 >>> 5) & 7;
+        boolean blendSub = (cmode0 & (1 << 11)) != 0;
         int alphaComp = bpRegs[0xF3];
         int numStages = Math.max(1, Math.min(16, ((bpRegs[0x00] >>> 10) & 0xF) + 1));
 
@@ -932,11 +1136,15 @@ public final class FlipperGpu {
                 float w0 = ((x1 - cx) * (y2 - cy) - (x2 - cx) * (y1 - cy)) * invArea;
                 float w1 = ((x2 - cx) * (y0 - cy) - (x0 - cx) * (y2 - cy)) * invArea;
                 float w2 = 1.0f - w0 - w1;
-                if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) continue;
+                if ((tl0 ? (w0 < 0.0f) : (w0 <= 0.0f))
+                        || (tl1 ? (w1 < 0.0f) : (w1 <= 0.0f))
+                        || (tl2 ? (w2 < 0.0f) : (w2 <= 0.0f))) continue;
 
                 int idx = rowOff + px;
                 int zVal = (int) ((w0 * vz[i0] + w1 * vz[i1] + w2 * vz[i2]) * 0x00FF_FFFF);
-                if (zEnable && !compareDepth(zVal, efbDepth[idx], zFunc)) continue;
+                if (zEnable && earlyZ) {
+                    if (!compareDepth(zVal, efbDepth[idx], zFunc)) continue;
+                }
 
                 int ra = clamp255((int) (w0 * a0 + w1 * a1 + w2 * a2));
                 int rr = clamp255((int) (w0 * r0 + w1 * r1 + w2 * r2));
@@ -946,13 +1154,17 @@ public final class FlipperGpu {
 
                 float u = w0 * vu[i0] + w1 * vu[i1] + w2 * vu[i2];
                 float v = w0 * vv[i0] + w1 * vv[i1] + w2 * vv[i2];
-                int outArgb = evaluateTevStages(numStages, rasColor, u, v);
+                int outArgb = evaluateTevStages(numStages, rasColor, vcol1[i0], u, v);
                 if (!passAlphaCompare((outArgb >>> 24) & 0xFF, alphaComp)) continue;
+                if (zEnable && !earlyZ && !compareDepth(zVal, efbDepth[idx], zFunc)) continue;
                 if (zEnable && zUpdate) efbDepth[idx] = zVal;
+                int dst = efbColor[idx];
                 if (blendEnable) {
-                    outArgb = blendAlpha(outArgb, efbColor[idx]);
+                    outArgb = blendFlipper(outArgb, dst, srcFactor, dstFactor, blendSub);
                 }
-                efbColor[idx] = outArgb;
+                int finalRgb = colorUpdate ? (outArgb & 0x00FF_FFFF) : (dst & 0x00FF_FFFF);
+                int finalA = alphaUpdate ? (outArgb & 0xFF00_0000) : (dst & 0xFF00_0000);
+                efbColor[idx] = finalA | finalRgb;
             }
         }
     }
@@ -973,9 +1185,11 @@ public final class FlipperGpu {
         };
     }
 
-    /** Evaluates Flipper's programmable 16-stage TEV pipeline (BP 0xC0..0xDF). */
-    private int evaluateTevStages(int numStages, int vtxRasColor, float u, float v) {
-        int prev = tevRegArgb[0];
+    private final int[] tevStageRegs = new int[16]; // signed 11-bit scratch [reg*4 + {R,G,B,A}]
+
+    /** Evaluates Flipper's programmable 16-stage TEV pipeline (BP 0xC0..0xDF) with signed 11-bit registers & swap tables. */
+    private int evaluateTevStages(int numStages, int vtxRas0, int vtxRas1, float u, float v) {
+        System.arraycopy(tevRegSigned, 0, tevStageRegs, 0, 16);
         boolean anyConfigured = false;
         for (int s = 0; s < numStages; s++) {
             int colEnv = bpRegs[0xC0 + s * 2];
@@ -986,13 +1200,15 @@ public final class FlipperGpu {
             int tref = bpRegs[0x28 + (s >>> 1)];
             int trefHalf = (s & 1) == 0 ? (tref & 0xFFF) : ((tref >>> 12) & 0xFFF);
             int rasChan = (trefHalf >>> 7) & 7;
-            int rasColor = rasChan == 7 ? 0 : vtxRasColor;
+            int rasColor = rasChan == 7 ? 0 : (rasChan == 1 ? vtxRas1 : vtxRas0);
             boolean texEnabled = (trefHalf & 0x40) != 0;
             int texMap = trefHalf & 7;
             int texCoord = (trefHalf >>> 3) & 7;
             int texColor = texEnabled
                     ? sampleFlipperTexture(texMap, u * uvScaleS(texMap, texCoord, bpRegs), v * uvScaleT(texMap, texCoord, bpRegs))
                     : 0xFFFF_FFFF;
+            rasColor = applyTevSwapArgb(rasColor, alpEnv & 3);
+            texColor = applyTevSwapArgb(texColor, (alpEnv >>> 2) & 3);
 
             int inD = colEnv & 0xF;
             int inC = (colEnv >>> 4) & 0xF;
@@ -1004,14 +1220,38 @@ public final class FlipperGpu {
             int shift = (colEnv >>> 20) & 3;
             int dest = (colEnv >>> 22) & 3;
 
-            int ca = tevColorInput(inA, prev, texColor, rasColor, s);
-            int cb = tevColorInput(inB, prev, texColor, rasColor, s);
-            int cc = tevColorInput(inC, prev, texColor, rasColor, s);
-            int cd = tevColorInput(inD, prev, texColor, rasColor, s);
+            int ar = tevColorComp(inA, 0, texColor, rasColor, s);
+            int ag = tevColorComp(inA, 1, texColor, rasColor, s);
+            int ab = tevColorComp(inA, 2, texColor, rasColor, s);
+            int br = tevColorComp(inB, 0, texColor, rasColor, s);
+            int bg = tevColorComp(inB, 1, texColor, rasColor, s);
+            int bb = tevColorComp(inB, 2, texColor, rasColor, s);
+            int cr = tevColorComp(inC, 0, texColor, rasColor, s);
+            int cg = tevColorComp(inC, 1, texColor, rasColor, s);
+            int cb = tevColorComp(inC, 2, texColor, rasColor, s);
+            int dr = tevColorComp(inD, 0, texColor, rasColor, s);
+            int dg = tevColorComp(inD, 1, texColor, rasColor, s);
+            int db = tevColorComp(inD, 2, texColor, rasColor, s);
 
-            int outR = tevFormula((ca >>> 16) & 0xFF, (cb >>> 16) & 0xFF, (cc >>> 16) & 0xFF, (cd >>> 16) & 0xFF, bias, sub, shift, clamp);
-            int outG = tevFormula((ca >>> 8) & 0xFF, (cb >>> 8) & 0xFF, (cc >>> 8) & 0xFF, (cd >>> 8) & 0xFF, bias, sub, shift, clamp);
-            int outB = tevFormula(ca & 0xFF, cb & 0xFF, cc & 0xFF, cd & 0xFF, bias, sub, shift, clamp);
+            int outR, outG, outB;
+            if (bias == 3) {
+                if (shift == 3) {
+                    int air = clamp255(ar), aig = clamp255(ag), aib = clamp255(ab);
+                    int bir = clamp255(br), big = clamp255(bg), bib = clamp255(bb);
+                    outR = clampTev(dr + ((sub ? (air == bir) : (air > bir)) ? cr : 0), clamp);
+                    outG = clampTev(dg + ((sub ? (aig == big) : (aig > big)) ? cg : 0), clamp);
+                    outB = clampTev(db + ((sub ? (aib == bib) : (aib > bib)) ? cb : 0), clamp);
+                } else {
+                    boolean pass = evalTevCompare(ar, ag, ab, br, bg, bb, shift, sub);
+                    outR = clampTev(dr + (pass ? cr : 0), clamp);
+                    outG = clampTev(dg + (pass ? cg : 0), clamp);
+                    outB = clampTev(db + (pass ? cb : 0), clamp);
+                }
+            } else {
+                outR = tevFormula(ar, br, cr, dr, bias, sub, shift, clamp);
+                outG = tevFormula(ag, bg, cg, dg, bias, sub, shift, clamp);
+                outB = tevFormula(ab, bb, cb, db, bias, sub, shift, clamp);
+            }
 
             int aInD = (alpEnv >>> 4) & 7;
             int aInC = (alpEnv >>> 7) & 7;
@@ -1025,62 +1265,113 @@ public final class FlipperGpu {
 
             int outA;
             if (alpEnv != 0) {
-                int aa = tevAlphaInput(aInA, prev, texColor, rasColor, s);
-                int ab = tevAlphaInput(aInB, prev, texColor, rasColor, s);
-                int ac = tevAlphaInput(aInC, prev, texColor, rasColor, s);
-                int ad = tevAlphaInput(aInD, prev, texColor, rasColor, s);
-                outA = tevFormula(aa, ab, ac, ad, aBias, aSub, aShift, aClamp);
+                int aa = tevAlphaInputSigned(aInA, texColor, rasColor, s);
+                int abv = tevAlphaInputSigned(aInB, texColor, rasColor, s);
+                int ac = tevAlphaInputSigned(aInC, texColor, rasColor, s);
+                int ad = tevAlphaInputSigned(aInD, texColor, rasColor, s);
+                if (aBias == 3) {
+                    boolean pass;
+                    if (aShift == 3) {
+                        int aai = clamp255(aa), abi = clamp255(abv);
+                        pass = aSub ? (aai == abi) : (aai > abi);
+                    } else {
+                        pass = evalTevCompare(ar, ag, ab, br, bg, bb, aShift, aSub);
+                    }
+                    outA = clampTev(ad + (pass ? ac : 0), aClamp);
+                } else {
+                    outA = tevFormula(aa, abv, ac, ad, aBias, aSub, aShift, aClamp);
+                }
             } else {
                 outA = (rasColor >>> 24) & 0xFF;
             }
 
-            if (dest == aDest) {
-                int result = (outA << 24) | (outR << 16) | (outG << 8) | outB;
-                if (dest == 0) prev = result;
-                else tevRegArgb[dest] = result;
-            } else {
-                int rgb = (outR << 16) | (outG << 8) | outB;
-                if (dest == 0) prev = (prev & 0xFF00_0000) | rgb;
-                else tevRegArgb[dest] = (tevRegArgb[dest] & 0xFF00_0000) | rgb;
-                if (aDest == 0) prev = (prev & 0x00FF_FFFF) | (outA << 24);
-                else tevRegArgb[aDest] = (tevRegArgb[aDest] & 0x00FF_FFFF) | (outA << 24);
-            }
+            tevStageRegs[dest * 4] = outR;
+            tevStageRegs[dest * 4 + 1] = outG;
+            tevStageRegs[dest * 4 + 2] = outB;
+            tevStageRegs[aDest * 4 + 3] = outA;
         }
-        return anyConfigured ? prev : vtxRasColor;
+        if (!anyConfigured) return vtxRas0;
+        return (clamp255(tevStageRegs[3]) << 24)
+                | (clamp255(tevStageRegs[0]) << 16)
+                | (clamp255(tevStageRegs[1]) << 8)
+                | clamp255(tevStageRegs[2]);
     }
 
-    private int tevColorInput(int sel, int prev, int tex, int ras, int stage) {
-        return switch (sel) {
-            case 0 -> prev;
-            case 1 -> expandAlpha(prev);
-            case 2 -> tevRegArgb[1];
-            case 3 -> expandAlpha(tevRegArgb[1]);
-            case 4 -> tevRegArgb[2];
-            case 5 -> expandAlpha(tevRegArgb[2]);
-            case 6 -> tevRegArgb[3];
-            case 7 -> expandAlpha(tevRegArgb[3]);
-            case 8 -> tex;
-            case 9 -> expandAlpha(tex);
-            case 10 -> ras;
-            case 11 -> expandAlpha(ras);
-            case 12 -> 0xFFFF_FFFF; // ONE
-            case 13 -> 0xFF80_8080; // HALF
-            case 14 -> konstColorForStage(stage); // KONST
-            default -> 0xFF00_0000; // ZERO
+    private int applyTevSwapArgb(int argb, int tableIdx) {
+        if (kselPairWriteMask[tableIdx] != 3) return argb;
+        int k0 = bpRegs[0xF6 + tableIdx * 2];
+        int k1 = bpRegs[0xF6 + tableIdx * 2 + 1];
+        int sr = k0 & 3;
+        int sg = (k0 >>> 2) & 3;
+        int sb = k1 & 3;
+        int sa = (k1 >>> 2) & 3;
+        if (sr == 0 && sg == 1 && sb == 2 && sa == 3) return argb;
+        int r = (argb >>> 16) & 0xFF, g = (argb >>> 8) & 0xFF, b = argb & 0xFF, a = (argb >>> 24) & 0xFF;
+        int nr = sr == 0 ? r : (sr == 1 ? g : (sr == 2 ? b : a));
+        int ng = sg == 0 ? r : (sg == 1 ? g : (sg == 2 ? b : a));
+        int nb = sb == 0 ? r : (sb == 1 ? g : (sb == 2 ? b : a));
+        int na = sa == 0 ? r : (sa == 1 ? g : (sa == 2 ? b : a));
+        return (na << 24) | (nr << 16) | (ng << 8) | nb;
+    }
+
+    private static boolean evalTevCompare(int ar, int ag, int ab, int br, int bg, int bb, int cmpMode, boolean eq) {
+        int air = clamp255(ar), aig = clamp255(ag), aib = clamp255(ab);
+        int bir = clamp255(br), big = clamp255(bg), bib = clamp255(bb);
+        return switch (cmpMode) {
+            case 0 -> eq ? (air == bir) : (air > bir);
+            case 1 -> {
+                int av = (aig << 8) | air;
+                int bv = (big << 8) | bir;
+                yield eq ? (av == bv) : (av > bv);
+            }
+            default -> {
+                int av = (aib << 16) | (aig << 8) | air;
+                int bv = (bib << 16) | (big << 8) | bir;
+                yield eq ? (av == bv) : (av > bv);
+            }
         };
     }
 
-    private int tevAlphaInput(int sel, int prev, int tex, int ras, int stage) {
+    private int tevColorComp(int sel, int comp, int tex, int ras, int stage) {
         return switch (sel) {
-            case 0 -> (prev >>> 24) & 0xFF;
-            case 1 -> (tevRegArgb[1] >>> 24) & 0xFF;
-            case 2 -> (tevRegArgb[2] >>> 24) & 0xFF;
-            case 3 -> (tevRegArgb[3] >>> 24) & 0xFF;
+            case 0 -> tevStageRegs[comp];
+            case 1 -> tevStageRegs[3];
+            case 2 -> tevStageRegs[4 + comp];
+            case 3 -> tevStageRegs[7];
+            case 4 -> tevStageRegs[8 + comp];
+            case 5 -> tevStageRegs[11];
+            case 6 -> tevStageRegs[12 + comp];
+            case 7 -> tevStageRegs[15];
+            case 8 -> comp == 0 ? ((tex >>> 16) & 0xFF) : (comp == 1 ? ((tex >>> 8) & 0xFF) : (tex & 0xFF));
+            case 9 -> (tex >>> 24) & 0xFF;
+            case 10 -> comp == 0 ? ((ras >>> 16) & 0xFF) : (comp == 1 ? ((ras >>> 8) & 0xFF) : (ras & 0xFF));
+            case 11 -> (ras >>> 24) & 0xFF;
+            case 12 -> 255; // ONE
+            case 13 -> 128; // HALF
+            case 14 -> {
+                int kc = konstColorForStage(stage);
+                yield comp == 0 ? ((kc >>> 16) & 0xFF) : (comp == 1 ? ((kc >>> 8) & 0xFF) : (kc & 0xFF));
+            }
+            default -> 0; // ZERO
+        };
+    }
+
+    private int tevAlphaInputSigned(int sel, int tex, int ras, int stage) {
+        return switch (sel) {
+            case 0 -> tevStageRegs[3];
+            case 1 -> tevStageRegs[7];
+            case 2 -> tevStageRegs[11];
+            case 3 -> tevStageRegs[15];
             case 4 -> (tex >>> 24) & 0xFF;
             case 5 -> (ras >>> 24) & 0xFF;
             case 6 -> konstAlphaForStage(stage);
             default -> 0;
         };
+    }
+
+    private static int clampTev(int val, boolean clamp) {
+        if (clamp) return clamp255(val);
+        return Math.max(-1024, Math.min(1023, val));
     }
 
     private int konstColorForStage(int stage) {
@@ -1131,7 +1422,7 @@ public final class FlipperGpu {
                 default -> val;
             };
         }
-        return clamp ? clamp255(val) : (val & 0xFF);
+        return clampTev(val, clamp);
     }
 
     /** Exact tile-aligned byte size of a Flipper base-level texture for every format per YAGCD. */
@@ -1151,18 +1442,44 @@ public final class FlipperGpu {
     }
 
     public int decodeTextureToArgb(int map, int[] bpSnapshot, int[] outArgb) {
+        return decodeTextureMipLevel(map, 0, bpSnapshot, outArgb);
+    }
+
+    /** Decodes a single Flipper mipmap level ({@code level = 0} for base) into linear ARGB8888. */
+    public int decodeTextureMipLevel(int map, int level, int[] bpSnapshot, int[] outArgb) {
         int m = map & 7;
         int img0 = bpSnapshot[texImage0Reg(m)];
         int img3 = bpSnapshot[texImage3Reg(m)];
         if (img3 == 0) return 0;
-        int w = (img0 & 0x3FF) + 1;
-        int h = ((img0 >>> 10) & 0x3FF) + 1;
+        int baseW = (img0 & 0x3FF) + 1;
+        int baseH = ((img0 >>> 10) & 0x3FF) + 1;
         int fmt = (img0 >>> 20) & 0xF;
-        int phys = (img3 & 0x00FF_FFFF) << 5;
+        int phys = ((img3 & 0x00FF_FFFF) << 5) + mipLevelOffset(baseW, baseH, fmt, level);
+        int w = Math.max(1, baseW >>> level);
+        int h = Math.max(1, baseH >>> level);
         int tlutReg = bpSnapshot[texTlutReg(m)];
         int tlutOff = (tlutReg & 0x3FF) << 9;
         int tlutFmt = (tlutReg >>> 10) & 3;
         return decodeTextureBytes(mem.mem1Raw(), phys, w, h, fmt, tmemTlut, tlutOff, tlutFmt, outArgb);
+    }
+
+    /**
+     * Independent clean-room CPU reference decoder for all 11 Flipper texture formats
+     * ({@code I4, I8, IA4, IA8, RGB565, RGB5A3, RGBA8, CI4, CI8, CI14X2, CMPR}) + 3 TLUT formats
+     * ({@code IA8, RGB565, RGB5A3}), computing every texel directly from YAGCD addressing equations.
+     */
+    public static int decodeTextureReferenceCpu(byte[] src, int srcPhys, int w, int h, int fmt,
+                                                byte[] tlutMem, int tlutOff, int tlutFmt, int[] outArgb) {
+        if (src == null || w <= 0 || h <= 0 || srcPhys < 0 || srcPhys >= src.length) return 0;
+        int count = w * h;
+        if (outArgb == null || outArgb.length < count) return 0;
+        for (int ty = 0; ty < h; ty++) {
+            int row = ty * w;
+            for (int tx = 0; tx < w; tx++) {
+                outArgb[row + tx] = sampleFlipperTexelBytes(src, srcPhys, w, fmt, tx, ty, tlutMem, tlutOff, tlutFmt);
+            }
+        }
+        return count;
     }
 
     private static final int[] LUT5 = new int[32];
@@ -1197,6 +1514,7 @@ public final class FlipperGpu {
                 case 0x3 -> { decodeIa8Tiled(src, srcPhys, w, h, outArgb); return count; }
                 case 0x8 -> { decodeCi4Tiled(src, srcPhys, w, h, tlutMem, tlutOff, tlutFmt, outArgb); return count; }
                 case 0x9 -> { decodeCi8Tiled(src, srcPhys, w, h, tlutMem, tlutOff, tlutFmt, outArgb); return count; }
+                case 0xA -> { decodeCi14x2Tiled(src, srcPhys, w, h, tlutMem, tlutOff, tlutFmt, outArgb); return count; }
                 default -> { }
             }
         }
@@ -1441,6 +1759,30 @@ public final class FlipperGpu {
         }
     }
 
+    private static void decodeCi14x2Tiled(byte[] src, int base, int w, int h,
+                                          byte[] tlutMem, int tlutOff, int tlutFmt, int[] out) {
+        int tilesX = (w + 3) >>> 2;
+        int tilesY = (h + 3) >>> 2;
+        int off = base;
+        for (int ty = 0; ty < tilesY; ty++) {
+            int py0 = ty << 2;
+            int maxY = Math.min(4, h - py0);
+            for (int tx = 0; tx < tilesX; tx++) {
+                int px0 = tx << 2;
+                int maxX = Math.min(4, w - px0);
+                for (int ly = 0; ly < maxY; ly++) {
+                    int dstRow = (py0 + ly) * w + px0;
+                    int rOff = off + (ly << 3);
+                    for (int lx = 0; lx < maxX; lx++) {
+                        int idx = (((src[rOff + (lx << 1)] & 0xFF) << 8) | (src[rOff + (lx << 1) + 1] & 0xFF)) & 0x3FFF;
+                        out[dstRow + lx] = decodeTlutEntry(tlutMem, tlutOff, tlutFmt, idx);
+                    }
+                }
+                off += 32;
+            }
+        }
+    }
+
     private static void decodeCmprTiled(byte[] src, int base, int w, int h, int[] out) {
         int tilesX = (w + 7) >>> 3;
         int tilesY = (h + 7) >>> 3;
@@ -1505,8 +1847,10 @@ public final class FlipperGpu {
         int phys = (img3 & 0x00FF_FFFF) << 5;
         byte[] mem1 = mem.mem1Raw();
         if (phys < 0 || phys >= mem1.length) return 0;
-        int byteLen = Math.min(mem1.length - phys, Math.max(32, textureByteLength(w, h, fmt)));
-        long seed = ((long) img0 << 32) ^ Integer.toUnsignedLong(img3);
+        int levels = mipLevelCount(m, bpSnapshot);
+        int chainBytes = textureChainByteLength(w, h, fmt, levels);
+        int byteLen = Math.min(mem1.length - phys, Math.max(32, chainBytes));
+        long seed = ((long) img0 << 32) ^ Integer.toUnsignedLong(img3) ^ ((long) levels << 56);
         int hash = FastHash.hashBytes32(mem1, phys, byteLen, seed);
         if (fmt == 0x8 || fmt == 0x9 || fmt == 0xA) {
             int tlutReg = bpSnapshot[texTlutReg(m)];
@@ -1771,7 +2115,11 @@ public final class FlipperGpu {
                 glBackend.readEfbArgb(efbColor, EFB_WIDTH, EFB_HEIGHT);
                 glEfbDirty = false;
             }
-            encodeEfbToTexture(dstPhys, sx, sy, sw, sh, copyFmt, halfScale);
+            boolean intensityFmt = (copyCtrl & (1 << 15)) != 0;
+            int writtenBytes = encodeEfbToTexture(dstPhys, sx, sy, sw, sh, copyFmt, intensityFmt, halfScale);
+            if (writtenBytes > 0) {
+                mem.notifyBulkMem1Write(dstPhys, writtenBytes);
+            }
             efbToTexCopies++;
             texInvalidationGen++;
         }
@@ -1806,64 +2154,94 @@ public final class FlipperGpu {
         efbCopyNanos += System.nanoTime() - copyStartNs;
     }
 
-    /** Encodes a rectangular EFB region into Flipper tiled texture layout in MEM1 (BP 0x52 EFB_TO_TEX). */
-    private void encodeEfbToTexture(int dstPhys, int sx, int sy, int sw, int sh, int copyFmt, boolean halfScale) {
+    /**
+     * Encodes a rectangular EFB region into Flipper tiled texture layout in MEM1 (BP 0x52 EFB_TO_TEX),
+     * supporting all 13 GX_TF/GX_CTF formats (0x0..0xC), intensity conversion (bit 15), 2×2 box downscale
+     * (bit 10), and custom destination tile-row stride (BP 0x4D). Returns bytes spanned in MEM1.
+     */
+    private int encodeEfbToTexture(int dstPhys, int sx, int sy, int sw, int sh,
+                                   int copyFmt, boolean intensityFmt, boolean halfScale) {
         int outW = halfScale ? Math.max(1, sw >>> 1) : sw;
         int outH = halfScale ? Math.max(1, sh >>> 1) : sh;
         int step = halfScale ? 2 : 1;
         byte[] mem1 = mem.mem1Raw();
-        int texFmt = copyFmt & 7;
+        int tileW, tileH, tileBytes;
+        switch (copyFmt) {
+            case 0x0 -> { tileW = 8; tileH = 8; tileBytes = 32; } // R4 / I4
+            case 0x1, 0x2, 0x7, 0x8, 0x9, 0xA -> { tileW = 8; tileH = 4; tileBytes = 32; } // I8, IA4, A8, R8, G8, B8
+            case 0x6 -> { tileW = 4; tileH = 4; tileBytes = 64; } // RGBA8
+            default -> { tileW = 4; tileH = 4; tileBytes = 32; }  // IA8, RGB565, RGB5A3, RG8, GB8
+        }
+        int tilesX = (outW + tileW - 1) / tileW;
+        int tilesY = (outH + tileH - 1) / tileH;
+        int minRowStride = tilesX * tileBytes;
+        int bpStride = (bpRegs[0x4D] & 0x3FF) * 32;
+        int rowStride = bpStride >= minRowStride ? bpStride : minRowStride;
+
         for (int ty = 0; ty < outH; ty++) {
-            int ey = Math.min(EFB_HEIGHT - 1, sy + ty * step);
-            int efbRow = ey * EFB_WIDTH;
+            int ey0 = Math.min(EFB_HEIGHT - 1, sy + ty * step);
+            int ey1 = halfScale ? Math.min(EFB_HEIGHT - 1, ey0 + 1) : ey0;
+            int efbRow0 = ey0 * EFB_WIDTH;
+            int efbRow1 = ey1 * EFB_WIDTH;
+            int tileRowBase = dstPhys + (ty / tileH) * rowStride;
+            int ly = ty & (tileH - 1);
             for (int tx = 0; tx < outW; tx++) {
-                int ex = Math.min(EFB_WIDTH - 1, sx + tx * step);
-                int argb = efbColor[efbRow + ex];
-                int a = (argb >>> 24) & 0xFF;
-                int r = (argb >>> 16) & 0xFF;
-                int g = (argb >>> 8) & 0xFF;
-                int b = argb & 0xFF;
-                int lum = (77 * r + 150 * g + 29 * b) >>> 8;
-                switch (texFmt) {
-                    case 0 -> { // I4 / R4 (8×8 tiles, 32 B/tile)
-                        int v = ((copyFmt == 8 ? r : lum) >>> 4) & 0xF;
-                        int tile = (ty / 8) * ((outW + 7) / 8) + (tx / 8);
-                        int off = dstPhys + tile * 32 + (ty & 7) * 4 + ((tx & 7) >>> 1);
+                int ex0 = Math.min(EFB_WIDTH - 1, sx + tx * step);
+                int a, r, g, b;
+                if (halfScale) {
+                    int ex1 = Math.min(EFB_WIDTH - 1, ex0 + 1);
+                    int p00 = efbColor[efbRow0 + ex0];
+                    int p10 = efbColor[efbRow0 + ex1];
+                    int p01 = efbColor[efbRow1 + ex0];
+                    int p11 = efbColor[efbRow1 + ex1];
+                    a = (((p00 >>> 24) & 0xFF) + ((p10 >>> 24) & 0xFF) + ((p01 >>> 24) & 0xFF) + ((p11 >>> 24) & 0xFF) + 2) >>> 2;
+                    r = (((p00 >>> 16) & 0xFF) + ((p10 >>> 16) & 0xFF) + ((p01 >>> 16) & 0xFF) + ((p11 >>> 16) & 0xFF) + 2) >>> 2;
+                    g = (((p00 >>> 8) & 0xFF) + ((p10 >>> 8) & 0xFF) + ((p01 >>> 8) & 0xFF) + ((p11 >>> 8) & 0xFF) + 2) >>> 2;
+                    b = ((p00 & 0xFF) + (p10 & 0xFF) + (p01 & 0xFF) + (p11 & 0xFF) + 2) >>> 2;
+                } else {
+                    int argb = efbColor[efbRow0 + ex0];
+                    a = (argb >>> 24) & 0xFF;
+                    r = (argb >>> 16) & 0xFF;
+                    g = (argb >>> 8) & 0xFF;
+                    b = argb & 0xFF;
+                }
+                int lum = (66 * r + 129 * g + 25 * b + 128) >>> 8;
+                int tileOff = tileRowBase + (tx / tileW) * tileBytes;
+                int lx = tx & (tileW - 1);
+                switch (copyFmt) {
+                    case 0x0 -> { // R4 / I4 (8×8, 32 B)
+                        int v = ((intensityFmt ? lum : r) >>> 4) & 0xF;
+                        int off = tileOff + (ly << 2) + (lx >>> 1);
                         if (off < mem1.length) {
                             int cur = mem1[off] & 0xFF;
-                            mem1[off] = (byte) ((tx & 1) == 0 ? ((v << 4) | (cur & 0xF)) : ((cur & 0xF0) | v));
+                            mem1[off] = (byte) ((lx & 1) == 0 ? ((v << 4) | (cur & 0xF)) : ((cur & 0xF0) | v));
                         }
                     }
-                    case 1 -> { // I8 / R8/G8/B8/A8 (8×4 tiles, 32 B/tile)
-                        int tile = (ty / 4) * ((outW + 7) / 8) + (tx / 8);
-                        int off = dstPhys + tile * 32 + (ty & 3) * 8 + (tx & 7);
-                        if (off < mem1.length) mem1[off] = (byte) lum;
+                    case 0x1 -> { // R8_1 / I8 (8×4, 32 B)
+                        int off = tileOff + (ly << 3) + lx;
+                        if (off < mem1.length) mem1[off] = (byte) (intensityFmt ? lum : r);
                     }
-                    case 2 -> { // IA4 (8×4 tiles, 32 B/tile)
-                        int tile = (ty / 4) * ((outW + 7) / 8) + (tx / 8);
-                        int off = dstPhys + tile * 32 + (ty & 3) * 8 + (tx & 7);
-                        if (off < mem1.length) mem1[off] = (byte) (((a >>> 4) << 4) | (lum >>> 4));
+                    case 0x2 -> { // RA4 / IA4 (8×4, 32 B)
+                        int off = tileOff + (ly << 3) + lx;
+                        if (off < mem1.length) mem1[off] = (byte) (((a >>> 4) << 4) | (((intensityFmt ? lum : r) >>> 4) & 0xF));
                     }
-                    case 3 -> { // IA8 (4×4 tiles, 32 B/tile)
-                        int tile = (ty / 4) * ((outW + 3) / 4) + (tx / 4);
-                        int off = dstPhys + tile * 32 + ((ty & 3) * 4 + (tx & 3)) * 2;
+                    case 0x3 -> { // RA8 / IA8 (4×4, 32 B)
+                        int off = tileOff + ((ly << 2) + lx) * 2;
                         if (off + 1 < mem1.length) {
                             mem1[off] = (byte) a;
-                            mem1[off + 1] = (byte) lum;
+                            mem1[off + 1] = (byte) (intensityFmt ? lum : r);
                         }
                     }
-                    case 4 -> { // RGB565 (4×4 tiles, 32 B/tile)
-                        int tile = (ty / 4) * ((outW + 3) / 4) + (tx / 4);
-                        int off = dstPhys + tile * 32 + ((ty & 3) * 4 + (tx & 3)) * 2;
+                    case 0x4 -> { // RGB565 (4×4, 32 B)
+                        int off = tileOff + ((ly << 2) + lx) * 2;
                         int p = ((r >>> 3) << 11) | ((g >>> 2) << 5) | (b >>> 3);
                         if (off + 1 < mem1.length) {
                             mem1[off] = (byte) (p >>> 8);
                             mem1[off + 1] = (byte) p;
                         }
                     }
-                    case 5 -> { // RGB5A3 (4×4 tiles, 32 B/tile)
-                        int tile = (ty / 4) * ((outW + 3) / 4) + (tx / 4);
-                        int off = dstPhys + tile * 32 + ((ty & 3) * 4 + (tx & 3)) * 2;
+                    case 0x5 -> { // RGB5A3 (4×4, 32 B)
+                        int off = tileOff + ((ly << 2) + lx) * 2;
                         int p = (a >= 0xE0)
                                 ? (0x8000 | ((r >>> 3) << 10) | ((g >>> 3) << 5) | (b >>> 3))
                                 : (((a >>> 5) << 12) | ((r >>> 4) << 8) | ((g >>> 4) << 4) | (b >>> 4));
@@ -1872,10 +2250,47 @@ public final class FlipperGpu {
                             mem1[off + 1] = (byte) p;
                         }
                     }
-                    default -> { // RGBA8 (4×4 tiles, 64 B/tile: 32 B AR + 32 B GB)
-                        int tile = (ty / 4) * ((outW + 3) / 4) + (tx / 4);
-                        int tileOff = dstPhys + tile * 64;
-                        int inTile = ((ty & 3) * 4 + (tx & 3)) * 2;
+                    case 0x6 -> { // RGBA8 (4×4, 64 B: 32 B AR + 32 B GB)
+                        int inTile = ((ly << 2) + lx) * 2;
+                        if (tileOff + 32 + inTile + 1 < mem1.length) {
+                            mem1[tileOff + inTile] = (byte) a;
+                            mem1[tileOff + inTile + 1] = (byte) r;
+                            mem1[tileOff + 32 + inTile] = (byte) g;
+                            mem1[tileOff + 32 + inTile + 1] = (byte) b;
+                        }
+                    }
+                    case 0x7 -> { // A8 (8×4, 32 B)
+                        int off = tileOff + (ly << 3) + lx;
+                        if (off < mem1.length) mem1[off] = (byte) a;
+                    }
+                    case 0x8 -> { // R8 (8×4, 32 B)
+                        int off = tileOff + (ly << 3) + lx;
+                        if (off < mem1.length) mem1[off] = (byte) r;
+                    }
+                    case 0x9 -> { // G8 (8×4, 32 B)
+                        int off = tileOff + (ly << 3) + lx;
+                        if (off < mem1.length) mem1[off] = (byte) g;
+                    }
+                    case 0xA -> { // B8 (8×4, 32 B)
+                        int off = tileOff + (ly << 3) + lx;
+                        if (off < mem1.length) mem1[off] = (byte) b;
+                    }
+                    case 0xB -> { // RG8 (4×4, 32 B: byte0=R, byte1=G)
+                        int off = tileOff + ((ly << 2) + lx) * 2;
+                        if (off + 1 < mem1.length) {
+                            mem1[off] = (byte) r;
+                            mem1[off + 1] = (byte) g;
+                        }
+                    }
+                    case 0xC -> { // GB8 (4×4, 32 B: byte0=G, byte1=B)
+                        int off = tileOff + ((ly << 2) + lx) * 2;
+                        if (off + 1 < mem1.length) {
+                            mem1[off] = (byte) g;
+                            mem1[off + 1] = (byte) b;
+                        }
+                    }
+                    default -> { // Fallback RGBA8
+                        int inTile = ((ly << 2) + lx) * 2;
                         if (tileOff + 32 + inTile + 1 < mem1.length) {
                             mem1[tileOff + inTile] = (byte) a;
                             mem1[tileOff + inTile + 1] = (byte) r;
@@ -1886,6 +2301,7 @@ public final class FlipperGpu {
                 }
             }
         }
+        return tilesY * rowStride;
     }
 
     // ---- Low-level decoding helpers ----
@@ -1962,13 +2378,36 @@ public final class FlipperGpu {
         };
     }
 
-    private static int blendAlpha(int src, int dst) {
-        int a = (src >>> 24) & 0xFF;
-        int inv = 255 - a;
-        int r = (((src >>> 16) & 0xFF) * a + ((dst >>> 16) & 0xFF) * inv) / 255;
-        int g = (((src >>> 8) & 0xFF) * a + ((dst >>> 8) & 0xFF) * inv) / 255;
-        int b = ((src & 0xFF) * a + (dst & 0xFF) * inv) / 255;
-        return 0xFF00_0000 | (r << 16) | (g << 8) | b;
+    private static int blendFlipper(int src, int dst, int srcFactor, int dstFactor, boolean subtract) {
+        int sa = (src >>> 24) & 0xFF, sr = (src >>> 16) & 0xFF, sg = (src >>> 8) & 0xFF, sb = src & 0xFF;
+        int da = (dst >>> 24) & 0xFF, dr = (dst >>> 16) & 0xFF, dg = (dst >>> 8) & 0xFF, db = dst & 0xFF;
+        int sfr = blendFactorComp(srcFactor, true, sr, sg, sb, sa, dr, dg, db, da, 0);
+        int sfg = blendFactorComp(srcFactor, true, sr, sg, sb, sa, dr, dg, db, da, 1);
+        int sfb = blendFactorComp(srcFactor, true, sr, sg, sb, sa, dr, dg, db, da, 2);
+        int dfr = blendFactorComp(dstFactor, false, sr, sg, sb, sa, dr, dg, db, da, 0);
+        int dfg = blendFactorComp(dstFactor, false, sr, sg, sb, sa, dr, dg, db, da, 1);
+        int dfb = blendFactorComp(dstFactor, false, sr, sg, sb, sa, dr, dg, db, da, 2);
+        int tr = (sr * sfr) / 255, tg = (sg * sfg) / 255, tb = (sb * sfb) / 255;
+        int ur = (dr * dfr) / 255, ug = (dg * dfg) / 255, ub = (db * dfb) / 255;
+        int r = clamp255(subtract ? (ur - tr) : (tr + ur));
+        int g = clamp255(subtract ? (ug - tg) : (tg + ug));
+        int b = clamp255(subtract ? (ub - tb) : (tb + ub));
+        return (sa << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private static int blendFactorComp(int code, boolean isSrc,
+                                       int sr, int sg, int sb, int sa,
+                                       int dr, int dg, int db, int da, int ch) {
+        return switch (code & 7) {
+            case 0 -> 0;
+            case 1 -> 255;
+            case 2 -> isSrc ? (ch == 0 ? dr : (ch == 1 ? dg : db)) : (ch == 0 ? sr : (ch == 1 ? sg : sb));
+            case 3 -> 255 - (isSrc ? (ch == 0 ? dr : (ch == 1 ? dg : db)) : (ch == 0 ? sr : (ch == 1 ? sg : sb)));
+            case 4 -> sa;
+            case 5 -> 255 - sa;
+            case 6 -> da;
+            default -> 255 - da;
+        };
     }
 
     private static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }

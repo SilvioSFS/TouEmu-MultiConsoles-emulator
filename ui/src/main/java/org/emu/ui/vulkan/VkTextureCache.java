@@ -28,15 +28,17 @@ public final class VkTextureCache implements AutoCloseable {
         public final long key;
         public final int width;
         public final int height;
+        public final int mipLevels;
         public long contentHash;
         public final long image;
         public final long alloc;
         public final long view;
 
-        TexEntry(long key, int width, int height, long contentHash, long image, long alloc, long view) {
+        TexEntry(long key, int width, int height, int mipLevels, long contentHash, long image, long alloc, long view) {
             this.key = key;
             this.width = width;
             this.height = height;
+            this.mipLevels = mipLevels;
             this.contentHash = contentHash;
             this.image = image;
             this.alloc = alloc;
@@ -95,8 +97,13 @@ public final class VkTextureCache implements AutoCloseable {
     }
 
     public TexEntry getIfPresent(long key, int width, int height, long contentHash) {
+        return getIfPresent(key, width, height, 1, contentHash);
+    }
+
+    public TexEntry getIfPresent(long key, int width, int height, int mipLevels, long contentHash) {
+        int lvls = Math.max(1, mipLevels);
         TexEntry e = lru.get(key);
-        if (e != null && e.width == width && e.height == height && e.contentHash == contentHash) {
+        if (e != null && e.width == width && e.height == height && e.mipLevels == lvls && e.contentHash == contentHash) {
             hits++;
             return e;
         }
@@ -106,14 +113,15 @@ public final class VkTextureCache implements AutoCloseable {
     /** Uploads or updates a cached 2D texture asynchronously via {@code staging}. */
     public TexEntry getOrUpload(long key, int width, int height, long contentHash, int[] argb, VkStagingRing staging) {
         TexEntry existing = lru.get(key);
-        if (existing != null && existing.width == width && existing.height == height && existing.contentHash == contentHash) {
+        if (existing != null && existing.width == width && existing.height == height && existing.mipLevels == 1
+                && existing.contentHash == contentHash) {
             hits++;
             return existing;
         }
         misses++;
         long t0 = System.nanoTime();
         // Fast path: reuse existing VkImage + VkImageView in-place when dimensions match (eliminates VMA churn on dynamic textures!)
-        if (existing != null && existing.width == width && existing.height == height) {
+        if (existing != null && existing.width == width && existing.height == height && existing.mipLevels == 1) {
             if (uploadIntoExisting(existing, argb, staging)) {
                 existing.contentHash = contentHash;
                 ctx.recordTextureUploadNanos(System.nanoTime() - t0);
@@ -130,6 +138,146 @@ public final class VkTextureCache implements AutoCloseable {
         }
         ctx.recordTextureUploadNanos(System.nanoTime() - t0);
         return created != null ? created : dummyWhite;
+    }
+
+    /** Uploads or updates a cached multi-level mipmapped 2D texture asynchronously via {@code staging}. */
+    public TexEntry getOrUploadMipmaps(long key, int width, int height, int mipLevels, long contentHash,
+                                       int[][] mipPixels, VkStagingRing staging) {
+        int lvls = Math.max(1, mipLevels);
+        if (lvls == 1) {
+            return getOrUpload(key, width, height, contentHash, mipPixels != null ? mipPixels[0] : null, staging);
+        }
+        TexEntry existing = lru.get(key);
+        if (existing != null && existing.width == width && existing.height == height && existing.mipLevels == lvls
+                && existing.contentHash == contentHash) {
+            hits++;
+            return existing;
+        }
+        misses++;
+        long t0 = System.nanoTime();
+        if (existing != null && existing.width == width && existing.height == height && existing.mipLevels == lvls) {
+            if (uploadMipmapsIntoImage(existing.image, width, height, lvls, mipPixels, staging, false)) {
+                existing.contentHash = contentHash;
+                ctx.recordTextureUploadNanos(System.nanoTime() - t0);
+                return existing;
+            }
+        }
+        if (existing != null) {
+            lru.remove(key);
+            retireLater(existing);
+        }
+        TexEntry created = createAndUploadMipmaps(key, width, height, lvls, contentHash, mipPixels, staging);
+        if (created != null) {
+            lru.put(key, created);
+        }
+        ctx.recordTextureUploadNanos(System.nanoTime() - t0);
+        return created != null ? created : dummyWhite;
+    }
+
+    private TexEntry createAndUploadMipmaps(long key, int width, int height, int mipLevels, long contentHash,
+                                            int[][] mipPixels, VkStagingRing staging) {
+        int w = Math.max(1, width);
+        int h = Math.max(1, height);
+        int lvls = Math.max(1, mipLevels);
+        if (mipPixels == null || mipPixels.length < lvls || mipPixels[0] == null) return null;
+
+        long image, alloc, view;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageCreateInfo ci = VkImageCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
+                    .imageType(VK10.VK_IMAGE_TYPE_2D)
+                    .format(VkImageTarget.COLOR_FORMAT)
+                    .mipLevels(lvls)
+                    .arrayLayers(1)
+                    .samples(VK10.VK_SAMPLE_COUNT_1_BIT)
+                    .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
+                    .usage(VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK10.VK_IMAGE_USAGE_SAMPLED_BIT)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE)
+                    .initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+            ci.extent().set(w, h, 1);
+
+            VmaAllocationCreateInfo ai = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
+            LongBuffer pImg = stack.mallocLong(1);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            VkContext.check(Vma.vmaCreateImage(ctx.vmaAllocator(), ci, ai, pImg, pAlloc, null),
+                    "vmaCreateImage(texMip)");
+            image = pImg.get(0);
+            alloc = pAlloc.get(0);
+
+            VkImageViewCreateInfo vi = VkImageViewCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
+                    .image(image)
+                    .viewType(VK10.VK_IMAGE_VIEW_TYPE_2D)
+                    .format(VkImageTarget.COLOR_FORMAT);
+            vi.subresourceRange()
+                    .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .baseMipLevel(0).levelCount(lvls)
+                    .baseArrayLayer(0).layerCount(1);
+            LongBuffer pView = stack.mallocLong(1);
+            VkContext.check(VK10.vkCreateImageView(ctx.device(), vi, null, pView), "vkCreateImageView(texMip)");
+            view = pView.get(0);
+        }
+        TexEntry entry = new TexEntry(key, w, h, lvls, contentHash, image, alloc, view);
+        if (!uploadMipmapsIntoImage(image, w, h, lvls, mipPixels, staging, true)) {
+            destroyEntry(entry);
+            return null;
+        }
+        return entry;
+    }
+
+    private boolean uploadMipmapsIntoImage(long image, int width, int height, int mipLevels,
+                                           int[][] mipPixels, VkStagingRing staging, boolean isInitialUndefined) {
+        long[] offsets = new long[mipLevels];
+        int slot = ctx.currentFrameSlot();
+        for (int l = 0; l < mipLevels; l++) {
+            int mw = Math.max(1, width >>> l);
+            int mh = Math.max(1, height >>> l);
+            int pixels = mw * mh;
+            int[] src = mipPixels[l];
+            if (src == null || src.length < pixels) return false;
+            long off = staging.writeArgbAsRgbaBytes(slot, src, pixels, 16);
+            if (off < 0L) {
+                ctx.submitCurrentFrame(true);
+                slot = ctx.currentFrameSlot();
+                staging.resetSlot(slot);
+                // Re-stage all levels into the fresh frame slot
+                for (int k = 0; k <= l; k++) {
+                    int kw = Math.max(1, width >>> k);
+                    int kh = Math.max(1, height >>> k);
+                    offsets[k] = staging.writeArgbAsRgbaBytes(slot, mipPixels[k], kw * kh, 16);
+                    if (offsets[k] < 0L) return false;
+                }
+            } else {
+                offsets[l] = off;
+            }
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkCommandBuffer cmd = ctx.ensureRecording();
+            VkImageTarget.transitionImage(cmd, image, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
+                    isInitialUndefined ? VK10.VK_IMAGE_LAYOUT_UNDEFINED : VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, mipLevels);
+            VkBufferImageCopy.Buffer regions = VkBufferImageCopy.calloc(mipLevels, stack);
+            for (int l = 0; l < mipLevels; l++) {
+                int mw = Math.max(1, width >>> l);
+                int mh = Math.max(1, height >>> l);
+                VkBufferImageCopy r = regions.get(l)
+                        .bufferOffset(offsets[l])
+                        .bufferRowLength(0)
+                        .bufferImageHeight(0);
+                r.imageSubresource()
+                        .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                        .mipLevel(l).baseArrayLayer(0).layerCount(1);
+                r.imageOffset().set(0, 0, 0);
+                r.imageExtent().set(mw, mh, 1);
+            }
+            VK10.vkCmdCopyBufferToImage(cmd, staging.buffer(), image,
+                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, regions);
+            VkImageTarget.transitionImage(cmd, image, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
+                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, mipLevels);
+        }
+        return true;
     }
 
     private boolean uploadIntoExisting(TexEntry entry, int[] argb, VkStagingRing staging) {
@@ -235,7 +383,7 @@ public final class VkTextureCache implements AutoCloseable {
             VkImageTarget.transitionImage(cmd, image, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
                     VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
-        return new TexEntry(key, w, h, contentHash, image, alloc, view);
+        return new TexEntry(key, w, h, 1, contentHash, image, alloc, view);
     }
 
     /**
@@ -243,20 +391,36 @@ public final class VkTextureCache implements AutoCloseable {
      * Wrap codes: {@code 0 = CLAMP_TO_EDGE}, {@code 1 = REPEAT}, {@code 2 = MIRRORED_REPEAT}.
      */
     public long sampler(boolean linear, int wrapS, int wrapT) {
-        int key = (linear ? 1 : 0) | ((wrapS & 3) << 1) | ((wrapT & 3) << 3);
+        return sampler(linear, linear, false, wrapS, wrapT, 0.0f, 0.0f);
+    }
+
+    /**
+     * Returns a cached {@code VkSampler} with full mag/min/mipmap filtering, wrap modes and LOD clamping.
+     */
+    public long sampler(boolean magLinear, boolean minLinear, boolean mipLinear,
+                        int wrapS, int wrapT, float minLod, float maxLod) {
+        int minQ = Math.max(0, Math.min(160, Math.round(minLod * 16.0f)));
+        int maxQ = Math.max(minQ, Math.min(160, Math.round(maxLod * 16.0f)));
+        int key = (magLinear ? 1 : 0)
+                | (minLinear ? 2 : 0)
+                | (mipLinear ? 4 : 0)
+                | ((wrapS & 3) << 3)
+                | ((wrapT & 3) << 5)
+                | (minQ << 7)
+                | (maxQ << 15);
         Long existing = samplers.get(key);
         if (existing != null) return existing;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            int filter = linear ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST;
             VkSamplerCreateInfo si = VkSamplerCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
-                    .magFilter(filter)
-                    .minFilter(filter)
-                    .mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                    .magFilter(magLinear ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST)
+                    .minFilter(minLinear ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST)
+                    .mipmapMode(mipLinear ? VK10.VK_SAMPLER_MIPMAP_MODE_LINEAR : VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
                     .addressModeU(mapAddressMode(wrapS))
                     .addressModeV(mapAddressMode(wrapT))
                     .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                    .maxLod(0.0f);
+                    .minLod(minQ / 16.0f)
+                    .maxLod(maxQ / 16.0f);
             LongBuffer pSamp = stack.mallocLong(1);
             VkContext.check(VK10.vkCreateSampler(ctx.device(), si, null, pSamp), "vkCreateSampler");
             long h = pSamp.get(0);

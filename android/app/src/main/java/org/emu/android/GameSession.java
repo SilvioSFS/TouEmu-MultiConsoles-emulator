@@ -92,6 +92,11 @@ final class GameSession {
     private final Preview.Point[] playerSticks = {
             Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER
     };
+    private final Preview.Point[] playerCSticks = {
+            Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER
+    };
+    private final float[] playerLeftTriggers = new float[4];
+    private final float[] playerRightTriggers = new float[4];
     private final Preview preview = new Preview();
     private volatile boolean turboA;
     private volatile boolean turboB;
@@ -166,6 +171,14 @@ final class GameSession {
     void setPlayerStick(int playerIndex, Preview.Point position) {
         if (playerIndex >= 0 && playerIndex < 4) {
             playerSticks[playerIndex] = position == null ? Preview.Point.CENTER : position;
+        }
+    }
+
+    void setPlayerAnalogExtras(int playerIndex, Preview.Point cStick, float leftTrigger, float rightTrigger) {
+        if (playerIndex >= 0 && playerIndex < 4) {
+            playerCSticks[playerIndex] = cStick == null ? Preview.Point.CENTER : cStick;
+            playerLeftTriggers[playerIndex] = Math.max(0f, Math.min(1f, leftTrigger));
+            playerRightTriggers[playerIndex] = Math.max(0f, Math.min(1f, rightTrigger));
         }
     }
 
@@ -1146,16 +1159,27 @@ final class GameSession {
             }
         } else if (console instanceof N3dsConsole n3ds) {
             preview.applyInput(n3ds, surface.stylus(), playerSticks[0], surface.horizontal());
+            Preview.Point cs = playerCSticks[0];
+            n3ds.n3dsInput().setCStickNormalized(cs.x() / 80.0f, cs.y() / 80.0f);
+            float trig = settings.number("controls.triggerThreshold", 35, 10, 80) / 100f;
+            n3ds.n3dsInput().setZl(playerLeftTriggers[0] >= trig);
+            n3ds.n3dsInput().setZr(playerRightTriggers[0] >= trig);
         } else if (console instanceof GameCubeConsole gc) {
             for (int p = 1; p <= 4; p++) {
                 int mask = p == 1 ? p1 : p == 2 ? p2 : playerButtons[p - 1];
                 Preview.Point st = playerSticks[p - 1];
+                Preview.Point cs = playerCSticks[p - 1];
+                float lt = playerLeftTriggers[p - 1];
+                float rt = playerRightTriggers[p - 1];
                 var port = gc.port(p);
-                if (p > 1 && (mask != 0 || !st.equals(Preview.Point.CENTER))) {
+                if (p > 1 && (mask != 0 || !st.equals(Preview.Point.CENTER) || !cs.equals(Preview.Point.CENTER)
+                        || lt > 0.05f || rt > 0.05f)) {
                     port.setConnected(true);
                 }
                 applyMask(port, mask);
                 port.setMainStickNormalized(st.x() / 80.0f, st.y() / 80.0f);
+                port.setCStickNormalized(cs.x() / 80.0f, cs.y() / 80.0f);
+                port.setTriggersNormalized(lt, rt);
             }
         }
     }

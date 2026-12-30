@@ -192,14 +192,15 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                 int alphaTest = floatBitsToInt(ubo.uFbAndFlags.w);
                 if ((alphaTest & 1) != 0) {
                     int fn = (alphaTest >> 4) & 7;
-                    float ref = float((alphaTest >> 8) & 255) / 255.0;
+                    int aByte = int(clamp(outCol.a, 0.0, 1.0) * 255.0 + 0.5);
+                    int ref = (alphaTest >> 8) & 255;
                     bool pass = (fn == 1)
-                            || (fn == 2 && abs(outCol.a - ref) < 0.004)
-                            || (fn == 3 && abs(outCol.a - ref) >= 0.004)
-                            || (fn == 4 && outCol.a < ref)
-                            || (fn == 5 && outCol.a <= ref)
-                            || (fn == 6 && outCol.a > ref)
-                            || (fn == 7 && outCol.a >= ref);
+                            || (fn == 2 && aByte == ref)
+                            || (fn == 3 && aByte != ref)
+                            || (fn == 4 && aByte < ref)
+                            || (fn == 5 && aByte <= ref)
+                            || (fn == 6 && aByte > ref)
+                            || (fn == 7 && aByte >= ref);
                     if (!pass) discard;
                 }
                 fragColor = outCol;
@@ -405,7 +406,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
 
             long t0 = System.nanoTime();
             h[8]  = VkShaderCompiler.createShaderModule(ctx, shaderCompiler.compileGlslToSpirv("3ds", "vk_pica_vs_v1", Shaderc.shaderc_glsl_vertex_shader, VK_PICA_VS));
-            h[9]  = VkShaderCompiler.createShaderModule(ctx, shaderCompiler.compileGlslToSpirv("3ds", "vk_pica_uber_fs_v1", Shaderc.shaderc_glsl_fragment_shader, VK_PICA_UBER_FS));
+            h[9]  = VkShaderCompiler.createShaderModule(ctx, shaderCompiler.compileGlslToSpirv("3ds", "vk_pica_uber_fs_v2", Shaderc.shaderc_glsl_fragment_shader, VK_PICA_UBER_FS));
             h[10] = VkShaderCompiler.createShaderModule(ctx, shaderCompiler.compileGlslToSpirv("3ds", "vk_quad_vs_v1", Shaderc.shaderc_glsl_vertex_shader, VK_QUAD_VS));
             h[11] = VkShaderCompiler.createShaderModule(ctx, shaderCompiler.compileGlslToSpirv("3ds", "vk_blit_fs_v1", Shaderc.shaderc_glsl_fragment_shader, VK_BLIT_FS));
             h[12] = VkShaderCompiler.createShaderModule(ctx, shaderCompiler.compileGlslToSpirv("3ds", "vk_stereo_fs_v1", Shaderc.shaderc_glsl_fragment_shader, VK_STEREO_FS));
@@ -462,8 +463,18 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
         this.stereoPipeline = h[14];
         this.descriptorPools = poolsBox[0];
         this.descPoolUsed = new int[ctx.framesInFlight()];
+        ctx.setFrameSlotBeginListener(this::onFrameSlotBeginOnVkThread);
         for (int i = 0; i < ASYNC_SLOTS; i++) asyncPackets[i] = new PicaPacket();
         precompileCommonPicaTevAsync();
+    }
+
+    private void onFrameSlotBeginOnVkThread(int slot) {
+        vertexRing.resetSlot(slot);
+        uboRing.resetSlot(slot);
+        texStagingRing.resetSlot(slot);
+        texCache.collectRetired(slot);
+        VK10.vkResetDescriptorPool(ctx.device(), descriptorPools[slot], 0);
+        descPoolUsed[slot] = 0;
     }
 
     /** Pre-compiles common PICA200 TEV variants to SPIR-V on the low-priority background worker. */
@@ -489,7 +500,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
         shaderCompiler.submitBackground(() -> {
             try {
                 String glsl450 = PicaShaderGen.specializedVulkanFragmentShader(copy);
-                byte[] spv = shaderCompiler.compileGlslToSpirv("3ds", "spec_v1_" + specKey,
+                byte[] spv = shaderCompiler.compileGlslToSpirv("3ds", "spec_v2_" + specKey,
                         Shaderc.shaderc_glsl_fragment_shader, glsl450);
                 ctx.submitAsync(() -> {
                     if (!closed && !specializedFragModules.containsKey(specKey)) {
@@ -735,7 +746,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
             default -> VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         };
         String key = "p3d_" + shaderTag + "_t" + topo + "_z" + (depthTest ? 1 : 0) + depthFunc + (depthWrite ? 1 : 0)
-                + "_b" + (blendEnable ? Integer.toHexString(bf) : "0");
+                + "_b" + (blendEnable ? ("1_" + Integer.toHexString(bf)) : "0");
         long cached = pipelineStore.getPipeline(key);
         if (cached != VK10.VK_NULL_HANDLE) return cached;
 
@@ -804,18 +815,15 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
 
     private void ensureFrameStartedOnVkThread() {
         if (!ctx.isFrameRecording()) {
-            int slot = ctx.currentFrameSlot();
             ctx.ensureRecording();
-            vertexRing.resetSlot(slot);
-            uboRing.resetSlot(slot);
-            texStagingRing.resetSlot(slot);
-            texCache.collectRetired(slot);
-            VK10.vkResetDescriptorPool(ctx.device(), descriptorPools[slot], 0);
-            descPoolUsed[slot] = 0;
         }
     }
 
     private Surface getOrCreateSurface(int colorAddr, int w, int h) {
+        return getOrCreateSurface(colorAddr, w, h, true);
+    }
+
+    private Surface getOrCreateSurface(int colorAddr, int w, int h, boolean initialClear) {
         Surface s = surfaces.get(colorAddr);
         int sw = Math.max(1, w) * internalScale;
         int sh = Math.max(1, h) * internalScale;
@@ -829,7 +837,9 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                 s.height = h;
                 s.target = new VkImageTarget(ctx, sw, sh, true, drawRenderPass);
                 ensureFrameStartedOnVkThread();
-                s.target.clear(ctx.ensureRecording(), 0xFF00_0000, 1.0f);
+                if (initialClear) {
+                    s.target.clear(ctx.ensureRecording(), 0xFF00_0000, 1.0f);
+                }
             }
             return s;
         }
@@ -846,7 +856,9 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
         closeDrawRenderPassIfOpen();
         VkImageTarget t = new VkImageTarget(ctx, sw, sh, true, drawRenderPass);
         ensureFrameStartedOnVkThread();
-        t.clear(ctx.ensureRecording(), 0xFF00_0000, 1.0f);
+        if (initialClear) {
+            t.clear(ctx.ensureRecording(), 0xFF00_0000, 1.0f);
+        }
         s = new Surface(colorAddr, w, h, t);
         surfaces.put(colorAddr, s);
         return s;
@@ -992,8 +1004,9 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
         ctx.submitAsync(() -> {
             ensureFrameStartedOnVkThread();
             closeDrawRenderPassIfOpen();
-            Surface s = getOrCreateSurface(colorAddr, w, h);
-            s.target.clear(ctx.ensureRecording(), clearArgb, 1.0f);
+            boolean existed = surfaces.containsKey(colorAddr);
+            Surface s = getOrCreateSurface(colorAddr, w, h, false);
+            s.target.clear(ctx.ensureRecording(), clearArgb, 1.0f, clearDepth || !existed);
         });
     }
 
@@ -1076,19 +1089,13 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
     private void drawOnVkThread(float[] verts, int colorAddr, int fbW, int fbH, int primMode, int n,
                                 int[] regs, Pica200Gpu gpu) {
         ensureFrameStartedOnVkThread();
-        int slot = ctx.currentFrameSlot();
-        if (descPoolUsed[slot] >= MAX_DESC_SETS_PER_FRAME - 4) {
-            closeDrawRenderPassIfOpen();
-            ctx.submitCurrentFrame(true);
-            ensureFrameStartedOnVkThread();
-            slot = ctx.currentFrameSlot();
-        }
         Surface s = getOrCreateSurface(colorAddr, fbW, fbH);
 
         // Texture unit 0 (Morton 8x8 decoded via Pica200Gpu concurrent memory reader)
-        boolean tex0Enabled = (regs[0x080] & 1) != 0;
+        boolean tex0Enabled = (regs[0x080] & 1) != 0 && regs[0x085] != 0;
         VkTextureCache.TexEntry texEntry = texCache.dummyWhite();
         int wrapS = 0, wrapT = 0;
+        boolean texLinear = textureFiltering;
         if (tex0Enabled) {
             int texAddr = Pica200Gpu.picaPhysToVirtual(regs[0x085] << 3);
             int dim = regs[0x082];
@@ -1099,6 +1106,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                 int param = regs[0x083];
                 wrapT = mapPicaWrap((param >>> 8) & 7);
                 wrapS = mapPicaWrap((param >>> 12) & 7);
+                texLinear = textureFiltering || ((param & 0x06) != 0);
                 long key = (((long) texAddr) << 24) ^ (((long) tw) << 12) ^ th ^ ((long) fmt << 56);
                 long hash = gpu.textureContentHash(texAddr, tw, th, fmt);
                 VkTextureCache.TexEntry cached = texCache.getIfPresent(key, tw, th, hash);
@@ -1113,6 +1121,16 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
             } else {
                 tex0Enabled = false;
             }
+        }
+
+        // Refresh frame slot AFTER getOrCreateSurface / texture upload (either may have submitted & advanced the slot)
+        ensureFrameStartedOnVkThread();
+        int slot = ctx.currentFrameSlot();
+        if (descPoolUsed[slot] >= MAX_DESC_SETS_PER_FRAME - 4) {
+            closeDrawRenderPassIfOpen();
+            ctx.submitCurrentFrame(true);
+            ensureFrameStartedOnVkThread();
+            slot = ctx.currentFrameSlot();
         }
 
         long vboOff = vertexRing.writeFloats(slot, verts, n * FLOATS_PER_VERTEX, 16);
@@ -1190,7 +1208,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
             VkDescriptorBufferInfo.Buffer bufInfo = VkDescriptorBufferInfo.calloc(1, stack)
                     .buffer(uboRing.buffer()).offset(uboOff).range(UBO_SIZE_BYTES);
             VkDescriptorImageInfo.Buffer imgInfo = VkDescriptorImageInfo.calloc(1, stack)
-                    .sampler(texCache.sampler(textureFiltering, wrapS, wrapT))
+                    .sampler(texCache.sampler(texLinear, wrapS, wrapT))
                     .imageView(texEntry.view)
                     .imageLayout(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             VkWriteDescriptorSet.Buffer w = VkWriteDescriptorSet.calloc(2, stack);
@@ -1242,6 +1260,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
             closeDrawRenderPassIfOpen();
             Surface src = findContainingSurface(inAddr);
             if (src == null) return;
+            Surface dst = getOrCreateSurface(outAddr, dstW, dstH);
             ensureFrameStartedOnVkThread();
             int slot = ctx.currentFrameSlot();
             if (descPoolUsed[slot] >= MAX_DESC_SETS_PER_FRAME - 4) {
@@ -1249,7 +1268,6 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                 ensureFrameStartedOnVkThread();
                 slot = ctx.currentFrameSlot();
             }
-            Surface dst = getOrCreateSurface(outAddr, dstW, dstH);
 
             int byteOffset = Math.max(0, inAddr - src.baseAddr);
             int rowStride = Math.max(1, src.width) * src.bpp;
@@ -1557,6 +1575,7 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
         if (closed) return;
         flushBatch();
         closed = true;
+        shaderCompiler.close();
         try {
             ctx.runSync(() -> {
                 closeDrawRenderPassIfOpen();
@@ -1595,7 +1614,6 @@ public final class N3dsVulkanBackend implements Pica200GlBackend, GraphicsBacken
                 if (drawRenderPass != VK10.VK_NULL_HANDLE) VK10.vkDestroyRenderPass(ctx.device(), drawRenderPass, null);
                 if (blitRenderPass != VK10.VK_NULL_HANDLE) VK10.vkDestroyRenderPass(ctx.device(), blitRenderPass, null);
             });
-            shaderCompiler.close();
             ctx.close();
         } catch (Throwable ignored) { }
     }

@@ -6,13 +6,16 @@ import org.emu.core.ConsoleType;
 import org.emu.n64.N64Console;
 import org.emu.n64.N64Controller;
 
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JComboBox;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.MenuSelectionManager;
 import javax.swing.Timer;
+import java.awt.Component;
 import java.awt.GridLayout;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
@@ -143,6 +146,15 @@ final class ExperimentalControls implements AutoCloseable {
         }
     }
 
+    static String n64AccessoryLabel(N64Controller.Accessory accessory) {
+        if (accessory == null) return "Nenhum";
+        return switch (accessory) {
+            case NONE -> "Nenhum";
+            case CONTROLLER_PAK -> "Controller Pak (32 KiB)";
+            case RUMBLE_PAK -> "Rumble Pak";
+        };
+    }
+
     boolean fast() { return fast; }
 
     void assign() {
@@ -175,6 +187,17 @@ final class ExperimentalControls implements AutoCloseable {
             if (port.input instanceof N64Controller n64) {
                 var check = new JCheckBox("Conectado", n64.connected());
                 var accessory = new JComboBox<>(N64Controller.Accessory.values());
+                accessory.setRenderer(new DefaultListCellRenderer() {
+                    @Override
+                    public Component getListCellRendererComponent(JList<?> list, Object value, int idx,
+                                                                  boolean isSelected, boolean cellHasFocus) {
+                        super.getListCellRendererComponent(list, value, idx, isSelected, cellHasFocus);
+                        if (value instanceof N64Controller.Accessory acc) {
+                            setText(n64AccessoryLabel(acc));
+                        }
+                        return this;
+                    }
+                });
                 accessory.setSelectedItem(n64.accessory());
                 connected.add(check);
                 accessories.add(accessory);

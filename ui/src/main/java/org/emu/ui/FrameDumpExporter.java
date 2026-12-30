@@ -188,8 +188,18 @@ public final class FrameDumpExporter {
             }
             BufferedImage img = new BufferedImage(fb.width(), fb.height(), BufferedImage.TYPE_INT_ARGB);
             int[] dst = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
-            System.arraycopy(fb.argb(), 0, dst, 0, fb.width() * fb.height());
+            int len = fb.width() * fb.height();
             String name = fb.fileName() != null && !fb.fileName().isBlank() ? fb.fileName() : "framebuffer.png";
+            // Display outputs (XFB / LCD screens) are opaque hardware scanouts; force 0xFF alpha so viewers never show transparent black.
+            boolean opaqueDisplay = "xfb.png".equals(name) || "tela_superior.png".equals(name) || "tela_inferior.png".equals(name);
+            int[] src = fb.argb();
+            if (opaqueDisplay) {
+                for (int i = 0; i < len; i++) {
+                    dst[i] = src[i] | 0xFF00_0000;
+                }
+            } else {
+                System.arraycopy(src, 0, dst, 0, len);
+            }
             Path out = outDir.resolve(name);
             ImageIO.write(img, "png", out.toFile());
             written.add(out);

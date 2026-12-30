@@ -13,6 +13,7 @@ import org.lwjgl.util.vma.VmaAllocatorCreateInfo;
 import org.lwjgl.util.vma.VmaBudget;
 import org.lwjgl.util.vma.VmaStatistics;
 import org.lwjgl.util.vma.VmaVulkanFunctions;
+import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.KHRSurface;
 import org.lwjgl.vulkan.KHRSwapchain;
 import org.lwjgl.vulkan.VK10;
@@ -22,6 +23,9 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
 import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
 import org.lwjgl.vulkan.VkCommandPoolCreateInfo;
+import org.lwjgl.vulkan.VkDebugUtilsMessengerCallbackDataEXT;
+import org.lwjgl.vulkan.VkDebugUtilsMessengerCallbackEXT;
+import org.lwjgl.vulkan.VkDebugUtilsMessengerCreateInfoEXT;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkDeviceCreateInfo;
 import org.lwjgl.vulkan.VkDeviceQueueCreateInfo;
@@ -46,13 +50,16 @@ import java.nio.LongBuffer;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 import javax.swing.SwingUtilities;
 
 /**
@@ -92,6 +99,12 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
 
     public static final boolean DEBUG_VALIDATION =
             Boolean.getBoolean("touemu.vk.validation") || Boolean.getBoolean("touemu.gl.debug");
+
+    public static boolean isDebugValidationRequested() {
+        return DEBUG_VALIDATION
+                || Boolean.getBoolean("touemu.vk.validation")
+                || Boolean.getBoolean("touemu.gl.debug");
+    }
     private static final long FENCE_TIMEOUT_NANOS =
             Long.getLong("touemu.vk.waitTimeoutMs", 2_000L) * 1_000_000L;
     private static final long SYNC_TIMEOUT_MS =
@@ -105,9 +118,15 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
 
     private final Thread vkThread;
     private final boolean surfaceRequested;
+    private final boolean validationRequested;
     private final int framesInFlight;
 
     private volatile VkInstance instance;
+    private volatile long debugMessenger = VK10.VK_NULL_HANDLE;
+    private VkDebugUtilsMessengerCallbackEXT debugCallback;
+    private final CopyOnWriteArrayList<String> validationErrors = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<String> validationWarnings = new CopyOnWriteArrayList<>();
+    private volatile IntConsumer frameSlotBeginListener;
     private volatile VkPhysicalDevice physicalDevice;
     private volatile VkDevice device;
     private volatile VkQueue graphicsQueue;
@@ -165,8 +184,9 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
     private volatile boolean deviceLost;
     private volatile String activeOperation = "IDLE";
 
-    private VkContext(boolean surfaceRequested, int framesInFlight) {
+    private VkContext(boolean surfaceRequested, int framesInFlight, boolean validationRequested) {
         this.surfaceRequested = surfaceRequested;
+        this.validationRequested = validationRequested;
         this.framesInFlight = Math.max(2, Math.min(3, framesInFlight));
         int id = THREAD_SEQ.getAndIncrement();
         this.vkThread = new Thread(this::vkThreadMain, "TouEmu-VK-" + id);
@@ -191,8 +211,12 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
     }
 
     public static VkContext tryCreate(boolean withSurface) {
+        return tryCreate(withSurface, isDebugValidationRequested());
+    }
+
+    public static VkContext tryCreate(boolean withSurface, boolean enableValidation) {
         try {
-            VkContext ctx = new VkContext(withSurface, defaultFramesInFlight());
+            VkContext ctx = new VkContext(withSurface, defaultFramesInFlight(), enableValidation);
             if (ctx.initError != null || ctx.device == null) {
                 String msg = ctx.initError != null ? ctx.initError.getMessage() : "dispositivo Vulkan nulo";
                 lastFailureReason = msg != null && !msg.isBlank() ? msg : "falha ao inicializar Vulkan";
@@ -316,7 +340,7 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             recordVulkanError(VK10.VK_ERROR_OUT_OF_HOST_MEMORY, "JVM_OOM(" + phase + ")");
             deviceLost = true;
             fatalGpuError = oom;
-        } else if (DEBUG_VALIDATION) {
+        } else if (validationRequested || isDebugValidationRequested()) {
             System.err.println("[TouEmu-VK " + phase + " error] " + t);
             t.printStackTrace(System.err);
         }
@@ -347,13 +371,31 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             }
 
             List<String> enabledLayers = new ArrayList<>();
-            if (DEBUG_VALIDATION && availableLayers.contains("VK_LAYER_KHRONOS_validation")) {
+            if (validationRequested && availableLayers.contains("VK_LAYER_KHRONOS_validation")) {
                 enabledLayers.add("VK_LAYER_KHRONOS_validation");
                 validationActive = true;
             }
 
+            // Enumerate available instance extensions
+            Set<String> availableInstExts = new HashSet<>();
+            IntBuffer pExtCount = stack.mallocInt(1);
+            if (VK10.vkEnumerateInstanceExtensionProperties((ByteBuffer) null, pExtCount, null) == VK10.VK_SUCCESS
+                    && pExtCount.get(0) > 0) {
+                VkExtensionProperties.Buffer exts = VkExtensionProperties.malloc(pExtCount.get(0), stack);
+                if (VK10.vkEnumerateInstanceExtensionProperties((ByteBuffer) null, pExtCount, exts) == VK10.VK_SUCCESS) {
+                    for (int i = 0; i < exts.capacity(); i++) {
+                        availableInstExts.add(exts.get(i).extensionNameString());
+                    }
+                }
+            }
+
             // Instance extensions (add GLFW surface extensions when direct window is requested and available)
             List<String> enabledExts = new ArrayList<>();
+            boolean enableDebugUtils = validationActive
+                    && availableInstExts.contains(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            if (enableDebugUtils) {
+                enabledExts.add(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            }
             if (surfaceRequested && !java.awt.GraphicsEnvironment.isHeadless()) {
                 try {
                     if (GLFW.glfwInit()) {
@@ -362,7 +404,10 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
                             PointerBuffer req = GLFWVulkan.glfwGetRequiredInstanceExtensions();
                             if (req != null) {
                                 for (int i = 0; i < req.remaining(); i++) {
-                                    enabledExts.add(req.getStringUTF8(i));
+                                    String ext = req.getStringUTF8(i);
+                                    if (!enabledExts.contains(ext)) {
+                                        enabledExts.add(ext);
+                                    }
                                 }
                             }
                         }
@@ -391,11 +436,44 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
                 ppExts.flip();
             }
 
+            VkDebugUtilsMessengerCreateInfoEXT dbgInfo = null;
+            if (enableDebugUtils) {
+                debugCallback = VkDebugUtilsMessengerCallbackEXT.create((severity, types, pCallbackData, pUserData) -> {
+                    VkDebugUtilsMessengerCallbackDataEXT data = VkDebugUtilsMessengerCallbackDataEXT.create(pCallbackData);
+                    String idName = data.pMessageIdNameString();
+                    String msg = data.pMessageString();
+                    String formatted = (idName != null ? "[" + idName + "] " : "") + (msg != null ? msg : "");
+                    if ((severity & EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) {
+                        if (validationErrors.size() < 256) {
+                            validationErrors.add(formatted);
+                        }
+                        System.err.println("[TouEmu-VK-Validation ERROR] " + formatted);
+                    } else if ((severity & EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0) {
+                        if (validationWarnings.size() < 256) {
+                            validationWarnings.add(formatted);
+                        }
+                        System.err.println("[TouEmu-VK-Validation WARN] " + formatted);
+                    }
+                    return VK10.VK_FALSE;
+                });
+                dbgInfo = VkDebugUtilsMessengerCreateInfoEXT.calloc(stack)
+                        .sType(EXTDebugUtils.VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT)
+                        .messageSeverity(EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT
+                                | EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+                        .messageType(EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT
+                                | EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT
+                                | EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT)
+                        .pfnUserCallback(debugCallback);
+            }
+
             VkInstanceCreateInfo instInfo = VkInstanceCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)
                     .pApplicationInfo(appInfo)
                     .ppEnabledLayerNames(ppLayers)
                     .ppEnabledExtensionNames(ppExts);
+            if (dbgInfo != null) {
+                instInfo.pNext(dbgInfo.address());
+            }
 
             PointerBuffer pInst = stack.mallocPointer(1);
             int ci = VK10.vkCreateInstance(instInfo, null, pInst);
@@ -403,6 +481,13 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
                 throw new IllegalStateException("vkCreateInstance falhou (código " + ci + ")");
             }
             instance = new VkInstance(pInst.get(0), instInfo);
+
+            if (dbgInfo != null && instance.getCapabilities().VK_EXT_debug_utils) {
+                LongBuffer pMessenger = stack.mallocLong(1);
+                if (EXTDebugUtils.vkCreateDebugUtilsMessengerEXT(instance, dbgInfo, null, pMessenger) == VK10.VK_SUCCESS) {
+                    debugMessenger = pMessenger.get(0);
+                }
+            }
 
             // Pick best physical device (discrete GPU first, e.g. RX 580)
             IntBuffer pDevCount = stack.mallocInt(1);
@@ -470,10 +555,11 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             transferQueueFamily = findDedicatedTransferQueueFamily(physicalDevice, stack);
             if (transferQueueFamily < 0) transferQueueFamily = graphicsQueueFamily;
 
-            // Check device extensions (VK_KHR_swapchain)
+            // Check device extensions (enable VK_KHR_swapchain ONLY when VK_KHR_surface is enabled on the instance — VUID-vkCreateDevice-ppEnabledExtensionNames-01387)
+            boolean surfaceExtEnabled = enabledExts.contains(KHRSurface.VK_KHR_SURFACE_EXTENSION_NAME);
             Set<String> devExts = enumerateDeviceExtensions(physicalDevice, stack);
             List<String> reqDevExts = new ArrayList<>();
-            if (devExts.contains(KHRSwapchain.VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
+            if (surfaceExtEnabled && devExts.contains(KHRSwapchain.VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
                 reqDevExts.add(KHRSwapchain.VK_KHR_SWAPCHAIN_EXTENSION_NAME);
                 swapchainExtensionEnabled = true;
             }
@@ -691,7 +777,16 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
             VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestampQueryPool, slot * 2);
         }
         frameRecording = true;
+        IntConsumer listener = frameSlotBeginListener;
+        if (listener != null) {
+            listener.accept(slot);
+        }
         return cmd;
+    }
+
+    /** Registers a Vulkan-thread callback invoked immediately whenever a fresh frame-in-flight slot begins recording. */
+    public void setFrameSlotBeginListener(IntConsumer listener) {
+        this.frameSlotBeginListener = listener;
     }
 
     /** Submits the currently recorded command buffer and advances to the next frame-in-flight slot. */
@@ -933,6 +1028,10 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
     public int depthFormat() { return depthFormat; }
     public boolean isSwapchainExtensionEnabled() { return swapchainExtensionEnabled; }
     public boolean isValidationActive() { return validationActive; }
+    public int validationErrorCount() { return validationErrors.size(); }
+    public int validationWarningCount() { return validationWarnings.size(); }
+    public List<String> validationErrors() { return Collections.unmodifiableList(validationErrors); }
+    public List<String> validationWarnings() { return Collections.unmodifiableList(validationWarnings); }
     public boolean isClosed() { return shutdown; }
     public boolean isDeviceLost() { return deviceLost; }
     public GraphicsBackend.GpuError lastVulkanError() { return lastVulkanError; }
@@ -1093,8 +1192,16 @@ public final class VkContext implements AutoCloseable, GraphicsBackend.TimingSou
                 device = null;
             }
             if (instance != null) {
+                if (debugMessenger != VK10.VK_NULL_HANDLE) {
+                    EXTDebugUtils.vkDestroyDebugUtilsMessengerEXT(instance, debugMessenger, null);
+                    debugMessenger = VK10.VK_NULL_HANDLE;
+                }
                 VK10.vkDestroyInstance(instance, null);
                 instance = null;
+            }
+            if (debugCallback != null) {
+                debugCallback.free();
+                debugCallback = null;
             }
             if (glfwInitializedHere) {
                 glfwInitializedHere = false;

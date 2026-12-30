@@ -33,6 +33,14 @@ final class DsVideo implements Video {
     private final int[] paletteArgb = new int[1024];
     private final int[] engineA = new int[WIDTH * HEIGHT];
     private final int[] engineB = new int[WIDTH * HEIGHT];
+    private int[][] bgLayerScratch;
+    private byte[] winMaskScratch;
+    private byte[] objWinMaskScratch;
+    private final int[] bgPrioScratch = new int[4];
+    private final boolean[] bgEnabledScratch = new boolean[4];
+    private final int[][] activeBgBufScratch = new int[4][];
+    private final int[] activeBgBitScratch = new int[4];
+    private final int[] activeBgPrioScratch = new int[4];
     private final DsGeometry geometry = new DsGeometry(this);
     private boolean rendered;
     private boolean renderedAOnTop;
@@ -229,39 +237,79 @@ final class DsVideo implements Video {
         }
         boolean enabled = (display & 0x80) == 0;
         if (enabled && mode == 1) {
-            Arrays.fill(pixels, paletteArgb[engine * 512]);
             boolean objects = (display & 4096) != 0;
-            int spriteMask = objects ? drawSprites(engine, display) : 0;
+            boolean winActive = (display & 0xe000) != 0;
+            boolean objWinEnabled = (display & 0x8000) != 0;
+            int spriteMask = objects ? drawSprites(engine, display, objWinEnabled) : 0;
+            boolean hasSemiTransSprite = (spriteMask & 0x10) != 0;
             int bgMode = display & 7;
-            for (int priority = 3; priority >= 0; priority--) {
-                for (int bg = 3; bg >= 0; bg--) {
-                    int control = memory.videoRegister(base + 8 + bg * 2, 2);
-                    if ((control & 3) != priority || (display & (0x100 << bg)) == 0) continue;
-                    if (engine == 0 && bg == 0 && (display & 8) != 0) geometry.overlay(pixels);
-                    else if (bg < 2 || bgMode == 0 || (bg == 2 && (bgMode == 1 || bgMode == 3))) {
-                        drawText(engine, bg, display, control, pixels);
-                    } else drawAffine(engine, bg, display, control, pixels, bgMode >= 3 && (bg == 3 || bgMode == 5));
-                }
-                if ((spriteMask & (1 << priority)) != 0) {
-                    for (int i = 0; i < pixels.length; i++) {
-                        if (spritePriority[i] == priority) pixels[i] = spriteColor[i];
+            boolean bg0Is3d = engine == 0 && (display & 8) != 0;
+            int blend = memory.videoRegister(base + 0x50, 2);
+            int blendMode = (blend >>> 6) & 3;
+            int target1 = blend & 0x3f;
+            int target2 = (blend >>> 8) & 0x3f;
+            int bldAlpha = memory.videoRegister(base + 0x52, 2);
+            int eva = Math.min(16, bldAlpha & 31);
+            int evb = Math.min(16, (bldAlpha >>> 8) & 31);
+            int evy = Math.min(16, memory.videoRegister(base + 0x54, 2) & 31);
+            // Per GBATEK: 3D BG0 uses its own 3D pixel alpha instead of BLDALPHA in Mode 1.
+            int effective2dTarget1 = bg0Is3d ? (target1 & ~1) : target1;
+            int activeBgMask = (display >>> 8) & 0x0f;
+            int enabledLayerMask = 32 | activeBgMask | ((spriteMask & 0x0f) != 0 ? 16 : 0);
+            int enabled2ndMask = 32 | activeBgMask;
+            boolean mode1Effective = blendMode == 1 && effective2dTarget1 != 0 && target2 != 0 && !(eva == 16 && evb == 0);
+            boolean fadeEffective = (blendMode == 2 || blendMode == 3) && evy > 0 && (target1 & enabledLayerMask) != 0;
+            boolean fullScreenFade = !winActive && fadeEffective && (target1 & enabledLayerMask) == enabledLayerMask;
+            boolean semiTransEffective = hasSemiTransSprite && (target2 & enabled2ndMask) != 0;
+            boolean semiTransFast = !winActive && !mode1Effective && !fadeEffective && semiTransEffective
+                    && (target2 & enabled2ndMask) == enabled2ndMask;
+            boolean complexComposite = winActive || (semiTransEffective && !semiTransFast) || mode1Effective || (fadeEffective && !fullScreenFade);
+
+            if (fullScreenFade && evy >= 16 && !complexComposite) {
+                // Full white/black flash (e.g. lightning explosions): skip all 2D/3D layer composition
+                Arrays.fill(pixels, blendMode == 2 ? WHITE : BLACK);
+            } else if (!complexComposite) {
+                Arrays.fill(pixels, paletteArgb[engine * 512]);
+                for (int priority = 3; priority >= 0; priority--) {
+                    for (int bg = 3; bg >= 0; bg--) {
+                        int control = memory.videoRegister(base + 8 + bg * 2, 2);
+                        if ((control & 3) != priority || (display & (0x100 << bg)) == 0) continue;
+                        if (engine == 0 && bg == 0 && bg0Is3d) geometry.overlay(pixels);
+                        else if (bg < 2 || bgMode == 0 || (bg == 2 && (bgMode == 1 || bgMode == 3))) {
+                            drawText(engine, bg, display, control, pixels);
+                        } else drawAffine(engine, bg, display, control, pixels, bgMode >= 3 && (bg == 3 || bgMode == 5));
+                    }
+                    if ((spriteMask & (1 << priority)) != 0) {
+                        if (!semiTransFast) {
+                            for (int i = 0; i < pixels.length; i++) {
+                                if ((spritePriority[i] & 7) == priority) pixels[i] = spriteColor[i];
+                            }
+                        } else {
+                            byte[] sprPrio = spritePriority;
+                            int[] sprCol = spriteColor;
+                            for (int i = 0; i < pixels.length; i++) {
+                                int raw = sprPrio[i] & 0xff;
+                                if ((raw & 7) == priority) {
+                                    pixels[i] = (raw & 0x10) != 0
+                                            ? alphaBlendPixel(sprCol[i], pixels[i], eva, evb)
+                                            : sprCol[i];
+                                }
+                            }
+                        }
                     }
                 }
+                if (fullScreenFade) {
+                    applyBrightness(pixels, blendMode == 2, evy);
+                }
+            } else {
+                drawEngineComplex(engine, base, display, bgMode, bg0Is3d, spriteMask,
+                        blendMode, target1, target2, eva, evb, evy, winActive, objWinEnabled, pixels);
             }
+
             int brighten = memory.videoRegister(base + 0x6c, 2);
-            int blend = memory.videoRegister(base + 0x50, 2);
-            if ((brighten & 0xc000) == 0 && (blend & 63) == 63 && (blend & 128) != 0) {
-                brighten = ((blend & 64) == 0 ? 0x4000 : 0x8000) | (memory.videoRegister(base + 0x54, 2) & 31);
-            }
             int factor = Math.min(16, brighten & 31);
             if (factor > 0 && (brighten & 0xc000) != 0) {
-                boolean white = (brighten & 0x4000) != 0;
-                for (int i = 0; i < pixels.length; i++) {
-                    int bgr = white ? ~pixels[i] : pixels[i];
-                    int rgb = (((bgr & 0xff00ff) * (16 - factor) >>> 4) & 0xff00ff)
-                            | (((bgr & 0xff00) * (16 - factor) >>> 4) & 0xff00);
-                    pixels[i] = BLACK | (white ? ~rgb : rgb);
-                }
+                applyBrightness(pixels, (brighten & 0x4000) != 0, factor);
             }
         } else if (enabled && mode == 2 && engine == 0) {
             int bank = (display >>> 18) & 3;
@@ -270,6 +318,250 @@ final class DsVideo implements Video {
                 for (int i = 0; i < pixels.length; i++) pixels[i] = color(rgb(banks[bank], i * 2));
             } else Arrays.fill(pixels, BLACK);
         } else Arrays.fill(pixels, WHITE);
+    }
+
+    private static void applyBrightness(int[] pixels, boolean white, int factor) {
+        int scale = 16 - factor;
+        for (int i = 0; i < pixels.length; i++) {
+            int bgr = white ? ~pixels[i] : pixels[i];
+            int rgb = (((bgr & 0xff00ff) * scale >>> 4) & 0xff00ff)
+                    | (((bgr & 0xff00) * scale >>> 4) & 0xff00);
+            pixels[i] = BLACK | (white ? ~rgb : rgb);
+        }
+    }
+
+    private static int applyBrightnessPixel(int argb, boolean white, int factor) {
+        int scale = 16 - factor;
+        int bgr = white ? ~argb : argb;
+        int rgb = (((bgr & 0xff00ff) * scale >>> 4) & 0xff00ff)
+                | (((bgr & 0xff00) * scale >>> 4) & 0xff00);
+        return BLACK | (white ? ~rgb : rgb);
+    }
+
+    private static int alphaBlendPixel(int top, int bot, int eva, int evb) {
+        int r = Math.min(255, (((top >>> 16) & 255) * eva + ((bot >>> 16) & 255) * evb) >>> 4);
+        int g = Math.min(255, (((top >>> 8) & 255) * eva + ((bot >>> 8) & 255) * evb) >>> 4);
+        int b = Math.min(255, ((top & 255) * eva + (bot & 255) * evb) >>> 4);
+        return BLACK | (r << 16) | (g << 8) | b;
+    }
+
+    private void drawEngineComplex(int engine, int base, int display, int bgMode, boolean bg0Is3d,
+                                   int spriteMask, int blendMode, int target1, int target2,
+                                   int eva, int evb, int evy, boolean winActive, boolean objWinEnabled,
+                                   int[] pixels) {
+        if (bgLayerScratch == null) {
+            bgLayerScratch = new int[4][WIDTH * HEIGHT];
+            winMaskScratch = new byte[WIDTH * HEIGHT];
+        }
+        int[] bgPrio = bgPrioScratch;
+        boolean[] bgEnabled = bgEnabledScratch;
+        for (int bg = 0; bg < 4; bg++) {
+            bgEnabled[bg] = false;
+            if ((display & (0x100 << bg)) == 0) continue;
+            int control = memory.videoRegister(base + 8 + bg * 2, 2);
+            bgPrio[bg] = control & 3;
+            bgEnabled[bg] = true;
+            if (bg == 0 && bg0Is3d) {
+                continue; // 3D front buffer read directly from geometry.frontBuffer()
+            }
+            int[] layer = bgLayerScratch[bg];
+            Arrays.fill(layer, 0);
+            if (bg < 2 || bgMode == 0 || (bg == 2 && (bgMode == 1 || bgMode == 3))) {
+                drawText(engine, bg, display, control, layer);
+            } else {
+                drawAffine(engine, bg, display, control, layer, bgMode >= 3 && (bg == 3 || bgMode == 5));
+            }
+        }
+
+        byte[] winMask = null;
+        if (winActive) {
+            winMask = winMaskScratch;
+            int winIn = memory.videoRegister(base + 0x48, 2);
+            int winOut = memory.videoRegister(base + 0x4a, 2);
+            byte outBits = (byte) (winOut & 0x3f);
+            Arrays.fill(winMask, outBits);
+            if (objWinEnabled && objWinMaskScratch != null && (spriteMask & 0x20) != 0) {
+                byte objWinBits = (byte) ((winOut >>> 8) & 0x3f);
+                byte[] objWin = objWinMaskScratch;
+                for (int i = 0; i < pixels.length; i++) {
+                    if (objWin[i] != 0) winMask[i] = objWinBits;
+                }
+            }
+            if ((display & 0x4000) != 0) {
+                fillWindowMask(winMask, memory.videoRegister(base + 0x42, 2),
+                        memory.videoRegister(base + 0x46, 2), (byte) ((winIn >>> 8) & 0x3f));
+            }
+            if ((display & 0x2000) != 0) {
+                fillWindowMask(winMask, memory.videoRegister(base + 0x40, 2),
+                        memory.videoRegister(base + 0x44, 2), (byte) (winIn & 0x3f));
+            }
+        }
+
+        int[] front3d = bg0Is3d ? geometry.frontBuffer() : null;
+        int backdrop = paletteArgb[engine * 512];
+        boolean hasSprites = (spriteMask & 0x0f) != 0;
+        byte[] sprPrio = spritePriority;
+        int[] sprCol = spriteColor;
+
+        // Precompute active BGs sorted front-to-back (priority 0..3, BG0..BG3) with direct buffer refs
+        int[][] activeBgBuf = activeBgBufScratch;
+        int[] activeBgBit = activeBgBitScratch;
+        int[] activeBgPrio = activeBgPrioScratch;
+        int activeBgs = 0;
+        for (int p = 0; p < 4; p++) {
+            for (int bg = 0; bg < 4; bg++) {
+                if (bgEnabled[bg] && bgPrio[bg] == p) {
+                    activeBgBuf[activeBgs] = (bg == 0 && bg0Is3d) ? front3d : bgLayerScratch[bg];
+                    activeBgBit[activeBgs] = 1 << bg;
+                    activeBgPrio[activeBgs] = p;
+                    activeBgs++;
+                }
+            }
+        }
+
+        // Hoist active BG buffers, bits and priorities into locals to eliminate 2D indirection in the pixel loop
+        int[] b0 = activeBgs > 0 ? activeBgBuf[0] : null;
+        int[] b1 = activeBgs > 1 ? activeBgBuf[1] : null;
+        int[] b2 = activeBgs > 2 ? activeBgBuf[2] : null;
+        int[] b3 = activeBgs > 3 ? activeBgBuf[3] : null;
+        int bit0 = activeBgs > 0 ? activeBgBit[0] : 0, pr0 = activeBgs > 0 ? activeBgPrio[0] : 4;
+        int bit1 = activeBgs > 1 ? activeBgBit[1] : 0, pr1 = activeBgs > 1 ? activeBgPrio[1] : 4;
+        int bit2 = activeBgs > 2 ? activeBgBit[2] : 0, pr2 = activeBgs > 2 ? activeBgPrio[2] : 4;
+        int bit3 = activeBgs > 3 ? activeBgBit[3] : 0, pr3 = activeBgs > 3 ? activeBgPrio[3] : 4;
+
+        for (int i = 0; i < pixels.length; i++) {
+            int allowed = winMask != null ? (winMask[i] & 0x3f) : 0x3f;
+            int topCol = backdrop;
+            int topBit = 32; // BD
+            boolean topSemiObj = false;
+            int botCol = backdrop;
+            int botBit = 32;
+            int found = 0;
+
+            int spRaw = hasSprites && (allowed & 16) != 0 ? (sprPrio[i] & 0xff) : 4;
+            int spP = spRaw & 7;
+            boolean spValid = spP < 4;
+
+            // Unrolled front-to-back scan over up to 4 active BGs + sprite layer
+            if (b0 != null) {
+                if (spValid && spP <= pr0) {
+                    spValid = false;
+                    topCol = sprCol[i];
+                    topBit = 16;
+                    topSemiObj = (spRaw & 0x10) != 0;
+                    found = 1;
+                }
+                if ((allowed & bit0) != 0) {
+                    int px = b0[i];
+                    if (px != 0) {
+                        if (found == 0) { topCol = px; topBit = bit0; found = 1; }
+                        else { botCol = px; botBit = bit0; found = 2; }
+                    }
+                }
+            }
+            if (found < 2 && b1 != null) {
+                if (spValid && spP <= pr1) {
+                    spValid = false;
+                    int sc = sprCol[i];
+                    if (found == 0) { topCol = sc; topBit = 16; topSemiObj = (spRaw & 0x10) != 0; found = 1; }
+                    else { botCol = sc; botBit = 16; found = 2; }
+                }
+                if (found < 2 && (allowed & bit1) != 0) {
+                    int px = b1[i];
+                    if (px != 0) {
+                        if (found == 0) { topCol = px; topBit = bit1; found = 1; }
+                        else { botCol = px; botBit = bit1; found = 2; }
+                    }
+                }
+            }
+            if (found < 2 && b2 != null) {
+                if (spValid && spP <= pr2) {
+                    spValid = false;
+                    int sc = sprCol[i];
+                    if (found == 0) { topCol = sc; topBit = 16; topSemiObj = (spRaw & 0x10) != 0; found = 1; }
+                    else { botCol = sc; botBit = 16; found = 2; }
+                }
+                if (found < 2 && (allowed & bit2) != 0) {
+                    int px = b2[i];
+                    if (px != 0) {
+                        if (found == 0) { topCol = px; topBit = bit2; found = 1; }
+                        else { botCol = px; botBit = bit2; found = 2; }
+                    }
+                }
+            }
+            if (found < 2 && b3 != null) {
+                if (spValid && spP <= pr3) {
+                    spValid = false;
+                    int sc = sprCol[i];
+                    if (found == 0) { topCol = sc; topBit = 16; topSemiObj = (spRaw & 0x10) != 0; found = 1; }
+                    else { botCol = sc; botBit = 16; found = 2; }
+                }
+                if (found < 2 && (allowed & bit3) != 0) {
+                    int px = b3[i];
+                    if (px != 0) {
+                        if (found == 0) { topCol = px; topBit = bit3; found = 1; }
+                        else { botCol = px; botBit = bit3; found = 2; }
+                    }
+                }
+            }
+            if (spValid && found < 2) {
+                int sc = sprCol[i];
+                if (found == 0) { topCol = sc; topBit = 16; topSemiObj = (spRaw & 0x10) != 0; }
+                else { botCol = sc; botBit = 16; }
+            }
+
+            // Per GBATEK: 3D BG0 blends using its own 3D pixel alpha against 2nd target (never BLDALPHA EVA/EVB).
+            boolean topIs3d = bg0Is3d && topBit == 1;
+            if (topIs3d) {
+                int a3d = topCol >>> 24;
+                if (a3d > 0 && a3d < 255) {
+                    int inv = 255 - a3d;
+                    int rt = ((topCol >>> 16) & 255) * a3d + ((botCol >>> 16) & 255) * inv + 128;
+                    int gt = ((topCol >>> 8) & 255) * a3d + ((botCol >>> 8) & 255) * inv + 128;
+                    int bt = (topCol & 255) * a3d + (botCol & 255) * inv + 128;
+                    int r = (rt + (rt >>> 8)) >>> 8;
+                    int g = (gt + (gt >>> 8)) >>> 8;
+                    int b = (bt + (bt >>> 8)) >>> 8;
+                    topCol = BLACK | (r << 16) | (g << 8) | b;
+                } else {
+                    topCol |= BLACK;
+                }
+            }
+
+            int result = topCol | BLACK;
+            boolean sfxAllowed = (allowed & 32) != 0;
+            if (topSemiObj && (target2 & botBit) != 0) {
+                result = alphaBlendPixel(result, botCol, eva, evb);
+            } else if (sfxAllowed && (target1 & topBit) != 0) {
+                if (blendMode == 1 && !topIs3d && (target2 & botBit) != 0) {
+                    result = alphaBlendPixel(result, botCol, eva, evb);
+                } else if (blendMode == 2 && evy > 0) {
+                    result = applyBrightnessPixel(result, true, evy);
+                } else if (blendMode == 3 && evy > 0) {
+                    result = applyBrightnessPixel(result, false, evy);
+                }
+            }
+            pixels[i] = result;
+        }
+    }
+
+    private static void fillWindowMask(byte[] mask, int winH, int winV, byte value) {
+        int x1 = (winH >>> 8) & 255;
+        int x2 = winH & 255;
+        int y1 = (winV >>> 8) & 255;
+        int y2 = winV & 255;
+        if (x1 == x2 || y1 == y2) return;
+        for (int y = 0; y < HEIGHT; y++) {
+            boolean inY = y1 < y2 ? (y >= y1 && y < y2) : (y >= y1 || y < y2);
+            if (!inY) continue;
+            int row = y * WIDTH;
+            if (x1 < x2) {
+                Arrays.fill(mask, row + x1, row + Math.min(WIDTH, x2), value);
+            } else {
+                Arrays.fill(mask, row + x1, row + WIDTH, value);
+                Arrays.fill(mask, row, row + Math.min(WIDTH, x2), value);
+            }
+        }
     }
 
     private void drawText(int engine, int bg, int display, int control, int[] pixels) {
@@ -475,8 +767,14 @@ final class DsVideo implements Video {
     private static final int[] WIDTHS = {8,16,32,64,16,32,32,64,8,8,16,32};
     private static final int[] HEIGHTS = {8,16,32,64,8,8,16,32,16,32,32,64};
 
-    private int drawSprites(int engine, int display) {
+    private int drawSprites(int engine, int display, boolean objWinEnabled) {
         Arrays.fill(spritePriority, (byte) 4);
+        byte[] objWin = null;
+        if (objWinEnabled) {
+            if (objWinMaskScratch == null) objWinMaskScratch = new byte[WIDTH * HEIGHT];
+            objWin = objWinMaskScratch;
+            Arrays.fill(objWin, (byte) 0);
+        }
         int base = engine * 1024;
         int priorityMask = 0;
         int pageBase = engine == 0 ? OBJ_A : OBJ_B;
@@ -498,7 +796,8 @@ final class DsVideo implements Video {
             int attr = rgb(oam, addr), pos = rgb(oam, addr + 2), tile = rgb(oam, addr + 4);
             int shape = (attr >>> 14) * 4 + (pos >>> 14);
             boolean affine = (attr & 256) != 0;
-            if (shape >= 12 || (attr & 768) == 512 || (attr & 3072) == 2048) continue;
+            boolean isObjWin = (attr & 3072) == 2048;
+            if (shape >= 12 || (attr & 768) == 512 || (isObjWin && !objWinEnabled)) continue;
             int w = WIDTHS[shape], h = HEIGHTS[shape];
             boolean doubled = affine && (attr & 512) != 0;
             int dw = doubled ? 2 * w : w, dh = doubled ? 2 * h : h;
@@ -508,6 +807,7 @@ final class DsVideo implements Video {
             int xMin = Math.max(0, -left), xMax = Math.min(dw, WIDTH - left);
             if (yMin >= yMax || xMin >= xMax) continue;
             boolean eight = (attr & 8192) != 0;
+            boolean semiTrans = (attr & 3072) == 1024;
             boolean bitmap = (attr & 3072) == 3072;
             if (bitmap && (tile >>> 12) == 0) continue;
             int first = (tile & 1023) << linearShift;
@@ -528,7 +828,7 @@ final class DsVideo implements Video {
                 int rowDest = (top + y) * WIDTH + left;
                 for (int x = xMin; x < xMax; x++) {
                     int dest = rowDest + x;
-                    if (sprPrio[dest] <= priority) continue;
+                    if (!isObjWin && (sprPrio[dest] & 7) <= priority) continue;
                     int u = x, v = y;
                     if (affine) {
                         u = ((a * (x - dw / 2) + b * (y - dh / 2)) >> 8) + w / 2;
@@ -566,12 +866,17 @@ final class DsVideo implements Video {
                         else index = objByte(engine, offset);
                         if (!eight) index = (index >>> ((px & 1) << 2)) & 15;
                         if (index == 0) continue;
+                        if (isObjWin) {
+                            objWin[dest] = 1;
+                            priorityMask |= 0x20;
+                            continue;
+                        }
                         if (extPal) pixel = extended(engine, 4, tile >>> 12, index);
                         else pixel = palArgb[palBaseIdx + index];
                     }
-                    sprPrio[dest] = (byte) priority;
+                    sprPrio[dest] = (byte) (priority | (semiTrans ? 0x10 : 0));
                     sprCol[dest] = pixel;
-                    priorityMask |= 1 << priority;
+                    priorityMask |= (1 << priority) | (semiTrans ? 0x10 : 0);
                 }
             }
         }

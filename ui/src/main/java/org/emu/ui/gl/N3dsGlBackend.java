@@ -249,6 +249,8 @@ public final class N3dsGlBackend implements Pica200GlBackend, GraphicsBackend {
         ctx.submitAsync(() -> {
             Surface s = getOrCreateSurface(colorAddr, Math.max(1, width), Math.max(1, height));
             s.fbo.bindForDraw();
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GL11.glColorMask(true, true, true, true);
             float a = ((clearArgb >>> 24) & 0xFF) / 255.0f;
             float r = ((clearArgb >>> 16) & 0xFF) / 255.0f;
             float g = ((clearArgb >>> 8) & 0xFF) / 255.0f;
@@ -319,7 +321,7 @@ public final class N3dsGlBackend implements Pica200GlBackend, GraphicsBackend {
             int eqA = bf == 0 ? GL14.GL_FUNC_ADD : mapBlendEq((bf >>> 8) & 7);
             int srcRgb = bf == 0 ? GL11.GL_SRC_ALPHA : mapBlendFactor((bf >>> 16) & 15);
             int dstRgb = bf == 0 ? GL11.GL_ONE_MINUS_SRC_ALPHA : mapBlendFactor((bf >>> 20) & 15);
-            int srcA = bf == 0 ? GL11.GL_SRC_ALPHA : mapBlendFactor((bf >>> 24) & 15);
+            int srcA = bf == 0 ? GL11.GL_ONE : mapBlendFactor((bf >>> 24) & 15);
             int dstA = bf == 0 ? GL11.GL_ONE_MINUS_SRC_ALPHA : mapBlendFactor((bf >>> 28) & 15);
             pipelineState.setBlend(true, srcRgb, dstRgb, eqRgb);
             GL14.glBlendFuncSeparate(srcRgb, dstRgb, srcA, dstA);

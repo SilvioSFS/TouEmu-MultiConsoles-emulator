@@ -99,8 +99,39 @@ final class GamepadBackend implements InputController.Gamepads {
     /** Identity fields used to deduplicate a controller seen simultaneously over USB and Bluetooth. */
     record Identity(String guid, String serial, String name, Connection connection) {}
 
-    private record Connected(int id, long joystick, long gamepad, ControlSettings.Device device, String guid, String serial,
-                             Model model, Connection connection) {
+    private static final class Connected {
+        final int id;
+        final long joystick;
+        final long gamepad;
+        final ControlSettings.Device device;
+        final String guid;
+        final String serial;
+        final Model model;
+        final Connection connection;
+        int observedTriggerMask;
+        final float[] observedTriggerRest = new float[32];
+        boolean firstRawSample = true;
+
+        Connected(int id, long joystick, long gamepad, ControlSettings.Device device, String guid, String serial,
+                  Model model, Connection connection) {
+            this.id = id;
+            this.joystick = joystick;
+            this.gamepad = gamepad;
+            this.device = device;
+            this.guid = guid;
+            this.serial = serial;
+            this.model = model;
+            this.connection = connection;
+        }
+
+        int id() { return id; }
+        long joystick() { return joystick; }
+        long gamepad() { return gamepad; }
+        ControlSettings.Device device() { return device; }
+        String guid() { return guid; }
+        Model model() { return model; }
+        Connection connection() { return connection; }
+
         Identity identity() {
             return new Identity(guid, serial, device.name(), connection);
         }
@@ -283,6 +314,44 @@ final class GamepadBackend implements InputController.Gamepads {
         return serial == null ? "" : serial.strip().toLowerCase(Locale.ROOT);
     }
 
+    /** Extracts little-endian 16-bit Vendor ID from an SDL 32-hex GUID, or 0 if unavailable. */
+    static int vendorId(String guid) {
+        return parseLe16(guid, 8);
+    }
+
+    /** Extracts little-endian 16-bit Product ID from an SDL 32-hex GUID, or 0 if unavailable. */
+    static int productId(String guid) {
+        return parseLe16(guid, 16);
+    }
+
+    /** Extracts little-endian 16-bit bus type from an SDL 32-hex GUID (0x0003=USB, 0x0005=Bluetooth). */
+    static int busType(String guid) {
+        return parseLe16(guid, 0);
+    }
+
+    /** Formats VID:PID as uppercase hex (e.g. "054C:09CC"), or "desconhecido" when absent. */
+    static String formatVidPid(String guid) {
+        int vid = vendorId(guid);
+        int pid = productId(guid);
+        if (vid == 0 && pid == 0) {
+            return "desconhecido";
+        }
+        return String.format(Locale.ROOT, "%04X:%04X", vid, pid);
+    }
+
+    private static int parseLe16(String guid, int offset) {
+        if (guid == null || guid.length() < offset + 4) {
+            return 0;
+        }
+        try {
+            int lo = Integer.parseInt(guid.substring(offset, offset + 2), 16);
+            int hi = Integer.parseInt(guid.substring(offset + 2, offset + 4), 16);
+            return (hi << 8) | lo;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
     /** Extracts VID:PID from an SDL 32-hex GUID (ignoring bus type), or falls back to normalized name. */
     static String hardwareSignature(String guid, String name) {
         if (guid != null && guid.length() == 32) {
@@ -339,12 +408,17 @@ final class GamepadBackend implements InputController.Gamepads {
         if (serial != null && !serial.isBlank()) {
             key += "-" + Base64.getUrlEncoder().withoutPadding().encodeToString(serial.getBytes(StandardCharsets.UTF_8));
         }
-        Model model = gamepad == 0 ? Model.GENERIC : classifyModel(SDL_GetGamepadType(gamepad), name);
+        int sdlType = gamepad == 0 ? SDL_GAMEPAD_TYPE_UNKNOWN : SDL_GetGamepadType(gamepad);
+        Model model = classifyModel(sdlType, name, guid, gamepad != 0);
         return new Connected(id, joystick, gamepad, new ControlSettings.Device(key, name), guid, serial,
                 model, connection(joystick));
     }
 
     static Model classifyModel(int type, String name) {
+        return classifyModel(type, name, null, true);
+    }
+
+    static Model classifyModel(int type, String name, String guid, boolean standardized) {
         Model fromType = switch (type) {
             case SDL_GAMEPAD_TYPE_XBOX360, SDL_GAMEPAD_TYPE_XBOXONE -> Model.XBOX;
             case SDL_GAMEPAD_TYPE_PS3, SDL_GAMEPAD_TYPE_PS4, SDL_GAMEPAD_TYPE_PS5 -> Model.PLAYSTATION;
@@ -352,21 +426,64 @@ final class GamepadBackend implements InputController.Gamepads {
                  SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR -> Model.SWITCH;
             default -> Model.GENERIC;
         };
-        if (fromType != Model.GENERIC || name == null) {
+        if (fromType != Model.GENERIC) {
             return fromType;
         }
-        String lower = name.toLowerCase(Locale.ROOT);
-        if (lower.contains("xbox") || lower.contains("x-box") || lower.contains("xinput")) {
-            return Model.XBOX;
-        }
-        if (lower.contains("dualshock") || lower.contains("dualsense")
-                || lower.contains("playstation") || lower.contains("ps4") || lower.contains("ps5")) {
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        int vid = vendorId(guid);
+        int bus = busType(guid);
+        if (vid == 0x054c || lower.contains("dualshock") || lower.contains("dualsense")
+                || lower.contains("playstation") || lower.contains("ps4") || lower.contains("ps5")
+                || lower.contains("wireless controller")) {
             return Model.PLAYSTATION;
         }
-        if (lower.contains("switch") || lower.contains("pro controller") || lower.contains("joy-con")) {
+        if (vid == 0x057e || lower.contains("switch") || lower.contains("pro controller")
+                || lower.contains("joy-con") || lower.contains("nintendo")) {
             return Model.SWITCH;
         }
+        if (vid == 0x045e || lower.contains("xbox") || lower.contains("x-box") || lower.contains("xinput")) {
+            return Model.XBOX;
+        }
+        if (vid == 0x3537 || lower.contains("gamesir") || lower.contains("nova lite")) {
+            if (lower.contains("android")) {
+                return Model.GENERIC;
+            }
+            if (bus == 0x0003) {
+                return Model.XBOX; // GameSir Nova Lite USB / 2.4 GHz receptor (XInput)
+            }
+            return Model.GENERIC; // Bluetooth Android / HID mode stays GENERIC without forcing Xbox
+        }
+        if (vid == 0x2dc8 || lower.contains("8bitdo")) {
+            return standardized ? Model.XBOX : Model.GENERIC;
+        }
         return Model.GENERIC;
+    }
+
+    /** Human-readable controller mode hint (covering GameSir Nova Lite's 4 modes and 8BitDo). */
+    static String modeHint(Gamepad pad) {
+        String lower = pad.device().name() == null ? "" : pad.device().name().toLowerCase(Locale.ROOT);
+        int vid = vendorId(pad.guid());
+        boolean gamesir = vid == 0x3537 || lower.contains("gamesir") || lower.contains("nova lite");
+        if (gamesir) {
+            if (pad.model() == Model.PLAYSTATION) return "GameSir Nova Lite — modo DS4 (PlayStation)";
+            if (pad.model() == Model.SWITCH) return "GameSir Nova Lite — modo Switch Pro";
+            if (pad.model() == Model.XBOX && pad.connection() != Connection.WIRELESS) {
+                return "GameSir Nova Lite — modo receptor 2,4 GHz / USB (XInput)";
+            }
+            if (pad.model() == Model.XBOX) return "GameSir Nova Lite — modo XInput / Bluetooth";
+            return "GameSir Nova Lite — modo Android / HID genérico";
+        }
+        if (vid == 0x2dc8 || lower.contains("8bitdo")) {
+            return "8BitDo — " + pad.family();
+        }
+        return switch (pad.model()) {
+            case PLAYSTATION -> lower.contains("wireless controller")
+                    ? "PlayStation / DualShock 4 (compatível com GameSir modo DS4)"
+                    : "PlayStation (DualShock / DualSense)";
+            case SWITCH -> "Nintendo Switch Pro / Joy-Con (compatível com GameSir modo Switch)";
+            case XBOX -> "Xbox / XInput (compatível com receptor GameSir)";
+            case GENERIC -> pad.standardized() ? "Genérico padronizado via SDL" : "Genérico bruto (use Mapear controle)";
+        };
     }
 
     private static Connection connection(long joystick) {
@@ -419,16 +536,33 @@ final class GamepadBackend implements InputController.Gamepads {
         int triggers = 0;
         ShortBuffer initial = stack.mallocShort(1);
         for (int i = 0; i < axes.length; i++) {
-            axes[i] = normalize(SDL_GetJoystickAxis(joystick, i));
-            // Some unmapped triggers rest at an endpoint instead of the middle.
-            if (i < Integer.SIZE && SDL_GetJoystickAxisInitialState(joystick, i, initial)) {
-                float rest = normalize(initial.get(0));
-                if (rest <= -0.95f || rest >= 0.95f) {
-                    axes[i] = normalizeTrigger(axes[i], rest);
+            float raw = normalize(SDL_GetJoystickAxis(joystick, i));
+            // Some unmapped Bluetooth/evdev triggers rest at -1 or +1 instead of 0, and on Linux/BlueZ
+            // SDL_GetJoystickAxisInitialState may omit the initial value: latch rest endpoint on first poll too.
+            if (i < Integer.SIZE) {
+                float rest = 0f;
+                boolean isTrigger = false;
+                if (SDL_GetJoystickAxisInitialState(joystick, i, initial)) {
+                    rest = normalize(initial.get(0));
+                    if (rest <= -0.95f || rest >= 0.95f) {
+                        isTrigger = true;
+                        device.observedTriggerMask |= 1 << i;
+                        device.observedTriggerRest[i] = rest;
+                    }
+                }
+                if (!isTrigger && device.firstRawSample && (raw <= -0.95f || raw >= 0.95f)) {
+                    device.observedTriggerMask |= 1 << i;
+                    device.observedTriggerRest[i] = raw;
+                }
+                if ((device.observedTriggerMask & (1 << i)) != 0) {
+                    rest = device.observedTriggerRest[i];
+                    raw = normalizeTrigger(raw, rest);
                     triggers |= 1 << i;
                 }
             }
+            axes[i] = raw;
         }
+        device.firstRawSample = false;
         return new Gamepad(device.id(), device.device(), device.guid(), device.model(), device.connection(),
                 false, rumble, battery, charging, digital, axes, triggers);
     }

@@ -108,6 +108,14 @@ final class InputController implements AutoCloseable {
     private Input secondTarget;
     private String firstKey;
     private String secondKey = "";
+    private final String[] gameCubeKeys = { null, "", "", "" };
+    private final boolean[] gameCubeConnected = { true, false, false, false };
+    private final EnumSet<Button> thirdSent = EnumSet.noneOf(Button.class);
+    private final EnumSet<Button> fourthSent = EnumSet.noneOf(Button.class);
+    private final TurboButtons thirdTurbo = new TurboButtons();
+    private final TurboButtons fourthTurbo = new TurboButtons();
+    private final Map<String, InputBindings> thirdProfiles = new HashMap<>();
+    private final Map<String, InputBindings> fourthProfiles = new HashMap<>();
     private ExperimentalControls n64Ports;
     private N3dsConsole n3dsTarget;
     private GameCubeConsole gameCubeTarget;
@@ -381,6 +389,9 @@ final class InputController implements AutoCloseable {
         attach(ConsoleType.GAMECUBE, console.input(), console.secondInput());
         synchronized (inputLock) {
             gameCubeTarget = console;
+            for (int p = 1; p <= 4; p++) {
+                console.port(p).setConnected(gameCubeConnected[p - 1]);
+            }
         }
     }
 
@@ -393,6 +404,10 @@ final class InputController implements AutoCloseable {
             gameCubeTarget = null;
             applyButtons(target, sent, Set.of());
             applyButtons(secondTarget, secondSent, Set.of());
+            if (gameCubeTarget != null) {
+                applyButtons(gameCubeTarget.port(3), thirdSent, Set.of());
+                applyButtons(gameCubeTarget.port(4), fourthSent, Set.of());
+            }
             target = input;
             secondTarget = secondInput;
             this.consoleType = consoleType;
@@ -403,6 +418,52 @@ final class InputController implements AutoCloseable {
         }
         if (previous != null) {
             previous.close();
+        }
+        refreshTarget();
+    }
+
+    boolean hasSavedProfile(GamepadBackend.Gamepad pad) {
+        return pad != null && savedDeviceKeys.contains(pad.device().key());
+    }
+
+    String assignedPlayerLabel(GamepadBackend.Gamepad pad) {
+        if (pad == null) return "";
+        String key = pad.device().key();
+        synchronized (inputLock) {
+            if (gameCubeTarget != null) {
+                for (int p = 0; p < 4; p++) {
+                    if (key.equals(gameCubeKeys[p])) return "GameCube Porta " + (p + 1);
+                }
+                if (gameCubeKeys[0] == null) return "GameCube Porta 1 (Automático)";
+                return "Não atribuído";
+            }
+            if (secondTarget != null && key.equals(secondKey)) return "Jogador 2";
+            if (key.equals(firstKey)) return "Jogador 1";
+            return firstKey == null ? "Jogador 1 (Automático)" : "Não atribuído";
+        }
+    }
+
+    String gameCubePortKey(int port) {
+        synchronized (inputLock) {
+            return gameCubeKeys[Math.max(0, Math.min(3, port - 1))];
+        }
+    }
+
+    boolean gameCubePortConnected(int port) {
+        synchronized (inputLock) {
+            return gameCubeConnected[Math.max(0, Math.min(3, port - 1))];
+        }
+    }
+
+    /** Assigns GameCube ports 1..4 by stable device key (GUID + serial) and connection flag. */
+    void assignGameCubePorts(String[] keys, boolean[] connected) {
+        synchronized (inputLock) {
+            for (int i = 0; i < 4; i++) {
+                gameCubeKeys[i] = keys[i];
+                gameCubeConnected[i] = i == 0 || connected[i];
+            }
+            firstKey = gameCubeKeys[0];
+            secondKey = gameCubeKeys[1] == null ? "" : gameCubeKeys[1];
         }
         refreshTarget();
     }
@@ -458,6 +519,8 @@ final class InputController implements AutoCloseable {
         secondKeyboard = settings.bindings(consoleType, 2, null);
         profiles.clear();
         secondProfiles.clear();
+        thirdProfiles.clear();
+        fourthProfiles.clear();
     }
 
     private boolean dispatchKey(KeyEvent event) {
@@ -546,53 +609,98 @@ final class InputController implements AutoCloseable {
                 boolean activeDelivery = gameplay || hasInjected;
                 applyButtons(target, sent, turbo.buttons(activeDelivery ? actions : Set.of(), now));
                 applyButtons(secondTarget, secondSent, secondTurbo.buttons(gameplay ? secondActions : Set.of(), now));
-                deliverNextGenAnalogsLocked(activeDelivery, actions);
+                deliverNextGenAnalogsLocked(activeDelivery, gameplay, actions, now);
                 return;
             }
         }
         ports.deliverBeforeFrame();
     }
 
-    private void deliverNextGenAnalogsLocked(boolean gameplay, EnumSet<ControlAction> actions) {
-        float kbStickX = (gameplay && actions.contains(STICK_RIGHT) ? 1f : 0f)
-                - (gameplay && actions.contains(STICK_LEFT) ? 1f : 0f);
-        float kbStickY = (gameplay && actions.contains(STICK_UP) ? 1f : 0f)
-                - (gameplay && actions.contains(STICK_DOWN) ? 1f : 0f);
+    private GamepadBackend.Gamepad resolvePadForKeyLocked(String assignedKey, Set<String> reservedKeys) {
+        if (assignedKey != null && assignedKey.isEmpty()) {
+            return null; // keyboard only
+        }
+        if (assignedKey != null) {
+            for (GamepadBackend.Gamepad pad : gamepads) {
+                if (pad.device().key().equals(assignedKey)) {
+                    return pad;
+                }
+            }
+            return null;
+        }
+        for (GamepadBackend.Gamepad pad : gamepads) {
+            if (!reservedKeys.contains(pad.device().key())) {
+                return pad;
+            }
+        }
+        return null;
+    }
+
+    private void deliverNextGenAnalogsLocked(boolean activeDelivery, boolean gameplay,
+                                             EnumSet<ControlAction> actions, long now) {
+        float kbStickX = (activeDelivery && actions.contains(STICK_RIGHT) ? 1f : 0f)
+                - (activeDelivery && actions.contains(STICK_LEFT) ? 1f : 0f);
+        float kbStickY = (activeDelivery && actions.contains(STICK_UP) ? 1f : 0f)
+                - (activeDelivery && actions.contains(STICK_DOWN) ? 1f : 0f);
         if (n3dsTarget != null) {
             var in = n3dsTarget.n3dsInput();
-            if (!gameplay) {
+            GamepadBackend.Gamepad pad = resolvePadForKeyLocked(firstKey, Set.of());
+            if (!activeDelivery) {
                 in.setCirclePad(0, 0);
                 in.setCStick(0, 0);
                 in.setZl(false);
                 in.setZr(false);
-            } else if (gamepads.isEmpty()) {
+            } else if (pad == null) {
                 in.setCirclePadNormalized(kbStickX, kbStickY);
                 in.setCStick(0, 0);
                 in.setZl(false);
                 in.setZr(false);
             } else {
-                GamepadBackend.Gamepad pad = gamepads.get(0);
+                InputBindings b = profiles.computeIfAbsent(pad.device().key(),
+                        ignored -> settings.bindings(consoleType, 1, pad.device()));
+                float dzL = b.deadZoneLeft() / 100f;
+                float dzR = b.deadZoneRight() / 100f;
+                float trig = b.triggerThreshold() / 100f;
                 float[] ax = pad.axes();
-                float lx = ax.length > 0 ? applyDeadZone(ax[0], 0.15f) : 0f;
-                float ly = ax.length > 1 ? -applyDeadZone(ax[1], 0.15f) : 0f;
+                float lx = ax.length > 0 ? applyDeadZone(ax[0], dzL) : 0f;
+                float ly = ax.length > 1 ? -applyDeadZone(ax[1], dzL) : 0f;
                 if (lx == 0f && ly == 0f) { lx = kbStickX; ly = kbStickY; }
-                float rx = ax.length > 2 ? applyDeadZone(ax[2], 0.15f) : 0f;
-                float ry = ax.length > 3 ? -applyDeadZone(ax[3], 0.15f) : 0f;
+                float rx = ax.length > 2 ? applyDeadZone(ax[2], dzR) : 0f;
+                float ry = ax.length > 3 ? -applyDeadZone(ax[3], dzR) : 0f;
                 in.setCirclePadNormalized(lx, ly);
                 in.setCStickNormalized(rx, ry);
-                in.setZl(ax.length > 4 && ax[4] > 0.35f);
-                in.setZr(ax.length > 5 && ax[5] > 0.35f);
+                in.setZl(ax.length > 4 && ax[4] >= trig);
+                in.setZr(ax.length > 5 && ax[5] >= trig);
             }
         } else if (gameCubeTarget != null) {
+            Set<String> reserved = new HashSet<>();
+            for (String k : gameCubeKeys) {
+                if (k != null && !k.isEmpty()) reserved.add(k);
+            }
             for (int p = 1; p <= 4; p++) {
                 GameCubeController port = gameCubeTarget.port(p);
-                boolean hasPad = p - 1 < gamepads.size();
-                port.setConnected(p == 1 || hasPad);
-                if (!gameplay) {
+                GamepadBackend.Gamepad pad = resolvePadForKeyLocked(gameCubeKeys[p - 1], reserved);
+                if (pad != null) reserved.add(pad.device().key());
+                boolean connected = p == 1 || gameCubeConnected[p - 1] || pad != null;
+                port.setConnected(connected);
+                if (p >= 3) {
+                    EnumSet<ControlAction> pActions = EnumSet.noneOf(ControlAction.class);
+                    if (gameplay && pad != null) {
+                        Map<String, InputBindings> map = p == 3 ? thirdProfiles : fourthProfiles;
+                        final int playerNum = p;
+                        map.computeIfAbsent(pad.device().key(),
+                                ignored -> settings.bindings(consoleType, playerNum, pad.device()))
+                                .collectPad(pad, pActions);
+                    }
+                    applyButtons(port, p == 3 ? thirdSent : fourthSent,
+                            (p == 3 ? thirdTurbo : fourthTurbo).buttons(gameplay ? pActions : Set.of(), now));
+                }
+                boolean deliver = p == 1 ? activeDelivery : gameplay;
+                if (!deliver) {
                     port.setMainStick(GameCubeController.CENTER, GameCubeController.CENTER);
                     port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
                     port.setTriggers(0, 0);
-                } else if (!hasPad) {
+                } else if (pad == null) {
                     if (p == 1) {
                         port.setMainStickNormalized(kbStickX, kbStickY);
                     } else {
@@ -601,13 +709,18 @@ final class InputController implements AutoCloseable {
                     port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
                     port.setTriggers(0, 0);
                 } else {
-                    GamepadBackend.Gamepad pad = gamepads.get(p - 1);
+                    final int playerNum = p;
+                    Map<String, InputBindings> map = p == 1 ? profiles : p == 2 ? secondProfiles : p == 3 ? thirdProfiles : fourthProfiles;
+                    InputBindings b = map.computeIfAbsent(pad.device().key(),
+                            ignored -> settings.bindings(consoleType, playerNum, pad.device()));
+                    float dzL = b.deadZoneLeft() / 100f;
+                    float dzR = b.deadZoneRight() / 100f;
                     float[] ax = pad.axes();
-                    float lx = ax.length > 0 ? applyDeadZone(ax[0], 0.15f) : 0f;
-                    float ly = ax.length > 1 ? -applyDeadZone(ax[1], 0.15f) : 0f;
+                    float lx = ax.length > 0 ? applyDeadZone(ax[0], dzL) : 0f;
+                    float ly = ax.length > 1 ? -applyDeadZone(ax[1], dzL) : 0f;
                     if (p == 1 && lx == 0f && ly == 0f) { lx = kbStickX; ly = kbStickY; }
-                    float rx = ax.length > 2 ? applyDeadZone(ax[2], 0.15f) : 0f;
-                    float ry = ax.length > 3 ? -applyDeadZone(ax[3], 0.15f) : 0f;
+                    float rx = ax.length > 2 ? applyDeadZone(ax[2], dzR) : 0f;
+                    float ry = ax.length > 3 ? -applyDeadZone(ax[3], dzR) : 0f;
                     float lt = ax.length > 4 ? Math.max(0f, ax[4]) : 0f;
                     float rt = ax.length > 5 ? Math.max(0f, ax[5]) : 0f;
                     port.setMainStickNormalized(lx, ly);
@@ -617,22 +730,26 @@ final class InputController implements AutoCloseable {
                 }
             }
         } else if (target instanceof GameCubeController port) {
-            if (!gameplay) {
+            GamepadBackend.Gamepad pad = resolvePadForKeyLocked(firstKey, Set.of());
+            if (!activeDelivery) {
                 port.setMainStick(GameCubeController.CENTER, GameCubeController.CENTER);
                 port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
                 port.setTriggers(0, 0);
-            } else if (gamepads.isEmpty()) {
+            } else if (pad == null) {
                 port.setMainStickNormalized(kbStickX, kbStickY);
                 port.setCStick(GameCubeController.CENTER, GameCubeController.CENTER);
                 port.setTriggers(0, 0);
             } else {
-                GamepadBackend.Gamepad pad = gamepads.get(0);
+                InputBindings b = profiles.computeIfAbsent(pad.device().key(),
+                        ignored -> settings.bindings(consoleType, 1, pad.device()));
+                float dzL = b.deadZoneLeft() / 100f;
+                float dzR = b.deadZoneRight() / 100f;
                 float[] ax = pad.axes();
-                float lx = ax.length > 0 ? applyDeadZone(ax[0], 0.15f) : 0f;
-                float ly = ax.length > 1 ? -applyDeadZone(ax[1], 0.15f) : 0f;
+                float lx = ax.length > 0 ? applyDeadZone(ax[0], dzL) : 0f;
+                float ly = ax.length > 1 ? -applyDeadZone(ax[1], dzL) : 0f;
                 if (lx == 0f && ly == 0f) { lx = kbStickX; ly = kbStickY; }
-                float rx = ax.length > 2 ? applyDeadZone(ax[2], 0.15f) : 0f;
-                float ry = ax.length > 3 ? -applyDeadZone(ax[3], 0.15f) : 0f;
+                float rx = ax.length > 2 ? applyDeadZone(ax[2], dzR) : 0f;
+                float ry = ax.length > 3 ? -applyDeadZone(ax[3], dzR) : 0f;
                 float lt = ax.length > 4 ? Math.max(0f, ax[4]) : 0f;
                 float rt = ax.length > 5 ? Math.max(0f, ax[5]) : 0f;
                 port.setMainStickNormalized(lx, ly);
@@ -653,6 +770,9 @@ final class InputController implements AutoCloseable {
         }
         for (GamepadBackend.Gamepad pad : gamepads) {
             String key = pad.device().key();
+            if (gameCubeTarget != null && (key.equals(gameCubeKeys[2]) || key.equals(gameCubeKeys[3]))) {
+                continue; // routed exclusively to GameCube ports 3 and 4
+            }
             if (secondTarget != null && key.equals(secondKey)) {
                 secondProfiles.computeIfAbsent(key, ignored -> settings.bindings(consoleType, 2, pad.device()))
                         .collectPad(pad, secondActions);
@@ -683,7 +803,7 @@ final class InputController implements AutoCloseable {
             boolean activeDelivery = gameplay || hasInjected;
             applyButtons(target, sent, turbo.buttons(activeDelivery ? actions : Set.of(), now));
             applyButtons(secondTarget, secondSent, secondTurbo.buttons(gameplay ? secondActions : Set.of(), now));
-            deliverNextGenAnalogsLocked(activeDelivery, actions);
+            deliverNextGenAnalogsLocked(activeDelivery, gameplay, actions, now);
         }
 
         EnumSet<ControlAction> pressed = actions.clone();

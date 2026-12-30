@@ -40,12 +40,24 @@ final class DsGeometry {
     // Clip-space vertices + clipped polygon scratch buffers (zero allocation per vertex).
     private final Vertex[] vertices = { new Vertex(), new Vertex(), new Vertex(), new Vertex() };
     private final Vertex[] clipBuf = { new Vertex(), new Vertex(), new Vertex(), new Vertex(), new Vertex() };
+    private final Vertex[] clipBuf2 = { new Vertex(), new Vertex(), new Vertex(), new Vertex(), new Vertex() };
     private int[] front = new int[WIDTH * HEIGHT], back = new int[WIDTH * HEIGHT];
     private final float[] depth = new float[WIDTH * HEIGHT];
     private int color, count, primitive, stripIndex, x, y, z, tex, palette, attributes, pendingAttributes;
     private float s, t, rawS, rawT;
     private boolean swapPending;
     private boolean backCleared;
+    private boolean nextWBuffering;
+    private boolean activeWBuffering;
+    private boolean flushingTranslucent;
+    // Zero-allocation per-frame translucent triangle queue (DS renders ALL opaque before ALL translucent per GBATEK).
+    private static final int TRANS_FLOATS_PER_TRI = 18; // 3 verts * (x, y, z, w, s, t)
+    private static final int TRANS_INTS_PER_TRI = 12;   // aCol, bCol, cCol, attr, tex, pal, d3d, aRef, fogCol, fogOff, fogSh, flags
+    private int transCap = 1024;
+    private int transCount;
+    private float[] transFloats = new float[1024 * TRANS_FLOATS_PER_TRI];
+    private int[] transInts = new int[1024 * TRANS_INTS_PER_TRI];
+    private final Vertex transVa = new Vertex(), transVb = new Vertex(), transVc = new Vertex();
     private int lastGlTexParam = -1;
     private int lastGlPalParam = -1;
     private long lastGlTexHash;
@@ -92,6 +104,10 @@ final class DsGeometry {
         primitive = -1;
         swapPending = false;
         backCleared = false;
+        nextWBuffering = false;
+        activeWBuffering = false;
+        flushingTranslucent = false;
+        transCount = 0;
         lastGlTexParam = -1;
         lastGlPalParam = -1;
         lastGlTexHash = 0L;
@@ -166,7 +182,7 @@ final class DsGeometry {
                 }
             }
             case 0x23 -> vertex((short) a, (short) (a >>> 16), (short) args[1]);
-            case 0x24 -> vertex((short) (a << 6), (short) (a >> 4), (short) (a >> 14));
+            case 0x24 -> vertex((short) ((a & 0x3ff) << 6), (short) (((a >>> 10) & 0x3ff) << 6), (short) (((a >>> 20) & 0x3ff) << 6));
             case 0x25 -> vertex((short) a, (short) (a >>> 16), z);
             case 0x26 -> vertex((short) a, y, (short) (a >>> 16));
             case 0x27 -> vertex(x, (short) a, (short) (a >>> 16));
@@ -199,6 +215,7 @@ final class DsGeometry {
             case 0x41 -> primitive = -1;
             case 0x50 -> {
                 if (swapPending) performSwap();
+                nextWBuffering = (a & 2) != 0;
                 swapPending = true;
             }
             case 0x60 -> viewport = a;
@@ -458,35 +475,81 @@ final class DsGeometry {
 
     private void submitTriangle(Vertex a, Vertex b, Vertex c, boolean flipWinding) {
         ensureBackCleared();
-        boolean aIn = a.w >= NEAR_W, bIn = b.w >= NEAR_W, cIn = c.w >= NEAR_W;
-        if (aIn && bIn && cIn) {
+        boolean aW = a.w >= NEAR_W, bW = b.w >= NEAR_W, cW = c.w >= NEAR_W;
+        if (!aW && !bW && !cW) return;
+        boolean needNearZ = !activeWBuffering
+                && (a.cz < -a.w * 1.001f || b.cz < -b.w * 1.001f || c.cz < -c.w * 1.001f);
+        if (aW && bW && cW && !needNearZ) {
             project(a);
             project(b);
             project(c);
             triangle(a, b, c, flipWinding);
             return;
         }
-        if (!aIn && !bIn && !cIn) return;
-        // Sutherland-Hodgman near-plane clip (w >= NEAR_W) in clip space so walls/floors stay visible up close.
+        // Step 1: Sutherland-Hodgman clip against w >= NEAR_W in clip space
         int outCount = 0;
-        Vertex prev = c;
-        boolean prevIn = cIn;
-        for (int i = 0; i < 3; i++) {
-            Vertex cur = i == 0 ? a : i == 1 ? b : c;
-            boolean curIn = i == 0 ? aIn : i == 1 ? bIn : cIn;
-            if (curIn != prevIn) {
-                float frac = (NEAR_W - prev.w) / (cur.w - prev.w);
-                interpClip(prev, cur, frac, clipBuf[outCount++]);
+        if (aW && bW && cW) {
+            copyVertex(a, clipBuf[0]);
+            copyVertex(b, clipBuf[1]);
+            copyVertex(c, clipBuf[2]);
+            outCount = 3;
+        } else {
+            Vertex prev = c;
+            boolean prevIn = cW;
+            for (int i = 0; i < 3; i++) {
+                Vertex cur = i == 0 ? a : i == 1 ? b : c;
+                boolean curIn = i == 0 ? aW : i == 1 ? bW : cW;
+                if (curIn != prevIn) {
+                    float frac = (NEAR_W - prev.w) / (cur.w - prev.w);
+                    interpClip(prev, cur, frac, clipBuf[outCount++]);
+                }
+                if (curIn) {
+                    copyVertex(cur, clipBuf[outCount++]);
+                }
+                prev = cur;
+                prevIn = curIn;
             }
-            if (curIn) {
-                copyVertex(cur, clipBuf[outCount++]);
-            }
-            prev = cur;
-            prevIn = curIn;
         }
-        for (int i = 0; i < outCount; i++) project(clipBuf[i]);
-        if (outCount >= 3) triangle(clipBuf[0], clipBuf[1], clipBuf[2], flipWinding);
-        if (outCount == 4) triangle(clipBuf[0], clipBuf[2], clipBuf[3], flipWinding);
+        // Step 2: For Z-buffering, clip against the near frustum plane (cz + w >= 0) so foreground-crossing
+        // ground/water polygons don't clamp depth to -1.0 and punch through closer objects.
+        Vertex[] finalBuf = clipBuf;
+        if (!activeWBuffering && outCount >= 3) {
+            boolean anyBehindNear = false;
+            for (int i = 0; i < outCount; i++) {
+                if (clipBuf[i].cz < -clipBuf[i].w * 1.001f) {
+                    anyBehindNear = true;
+                    break;
+                }
+            }
+            if (anyBehindNear) {
+                int out2 = 0;
+                Vertex prev = clipBuf[outCount - 1];
+                float prevD = prev.cz + prev.w;
+                boolean prevIn = prevD >= 0f;
+                for (int i = 0; i < outCount; i++) {
+                    Vertex cur = clipBuf[i];
+                    float curD = cur.cz + cur.w;
+                    boolean curIn = curD >= 0f;
+                    if (curIn != prevIn && out2 < clipBuf2.length) {
+                        float frac = prevD / (prevD - curD);
+                        interpClip(prev, cur, frac, clipBuf2[out2++]);
+                    }
+                    if (curIn && out2 < clipBuf2.length) {
+                        copyVertex(cur, clipBuf2[out2++]);
+                    }
+                    prev = cur;
+                    prevD = curD;
+                    prevIn = curIn;
+                }
+                finalBuf = clipBuf2;
+                outCount = out2;
+            }
+        }
+        if (outCount < 3) return;
+        for (int i = 0; i < outCount; i++) project(finalBuf[i]);
+        for (int i = 1; i < outCount - 1; i++) {
+            triangle(finalBuf[0], finalBuf[i], finalBuf[i + 1], flipWinding);
+        }
     }
 
     private void project(Vertex v) {
@@ -496,7 +559,12 @@ final class DsGeometry {
         float invW = 1f / v.w;
         v.x = left + (v.cx * invW + 1f) * width * 0.5f;
         v.y = HEIGHT - bottom - (v.cy * invW + 1f) * height * 0.5f;
-        v.z = v.cz * invW;
+        if (activeWBuffering) {
+            // GBATEK 24-bit W-buffer: linear clip-space W (20.12 fixed) mapped to [-1, 1] NDC
+            v.z = Math.max(-1f, Math.min(1f, (v.w / 8_388_608f) - 1f));
+        } else {
+            v.z = v.cz * invW;
+        }
     }
 
     private static void copyVertex(Vertex src, Vertex dst) {
@@ -522,8 +590,24 @@ final class DsGeometry {
     }
 
     void overlay(int[] pixels) {
+        int[] src = front;
         for (int i = 0; i < pixels.length; i++) {
-            if (front[i] != 0) pixels[i] = front[i];
+            int fg = src[i];
+            if (fg == 0) continue;
+            int a = fg >>> 24;
+            if (a >= 255) {
+                pixels[i] = fg;
+            } else if (a > 0) {
+                int bg = pixels[i];
+                int inv = 255 - a;
+                int rt = ((fg >>> 16) & 255) * a + ((bg >>> 16) & 255) * inv + 128;
+                int gt = ((fg >>> 8) & 255) * a + ((bg >>> 8) & 255) * inv + 128;
+                int bt = (fg & 255) * a + (bg & 255) * inv + 128;
+                int r = (rt + (rt >>> 8)) >>> 8;
+                int g = (gt + (gt >>> 8)) >>> 8;
+                int b = (bt + (bt >>> 8)) >>> 8;
+                pixels[i] = 0xff000000 | (r << 16) | (g << 8) | b;
+            }
         }
     }
 
@@ -540,7 +624,8 @@ final class DsGeometry {
         backCleared = true;
         int clearColor = video.register3d(0x350, 4);
         int clearAlpha = (clearColor >>> 16) & 31;
-        int clearArgb = clearAlpha == 0 ? 0 : DsVideo.color(clearColor);
+        int clearArgb = clearAlpha == 0 ? 0
+                : (((clearAlpha * 255 / 31) << 24) | (DsVideo.color(clearColor) & 0x00ffffff));
         int clearDepth = video.register3d(0x354, 2) & 0x7fff;
         // Map 15-bit CLEAR_DEPTH (0..0x7fff) to NDC Z (-1..1); default 0 -> +Infinity if never written.
         float clearZ = clearDepth == 0 ? Float.POSITIVE_INFINITY : (clearDepth / 16383.5f) - 1f;
@@ -554,6 +639,7 @@ final class DsGeometry {
 
     private void performSwap() {
         ensureBackCleared();
+        flushTranslucent();
         if (glBackend != null) {
             glBackend.finishFrame(front);
         } else {
@@ -562,13 +648,81 @@ final class DsGeometry {
             back = swap;
         }
         backCleared = false;
+        activeWBuffering = nextWBuffering;
         lastGlTexParam = -1;
         lastGlPalParam = -1;
         lastGlTexHash = 0L;
     }
 
+    private void enqueueTranslucent(Vertex a, Vertex b, Vertex c, boolean flipWinding,
+                                    int attr, int texParam, int palParam, int d3d,
+                                    int alphaRef, int fogColor, int fogOffset, int fogShift) {
+        if (transCount >= transCap) {
+            int nextCap = transCap << 1;
+            transFloats = Arrays.copyOf(transFloats, nextCap * TRANS_FLOATS_PER_TRI);
+            transInts = Arrays.copyOf(transInts, nextCap * TRANS_INTS_PER_TRI);
+            transCap = nextCap;
+        }
+        int f = transCount * TRANS_FLOATS_PER_TRI;
+        transFloats[f]      = a.x; transFloats[f + 1]  = a.y; transFloats[f + 2]  = a.z;
+        transFloats[f + 3]  = a.w; transFloats[f + 4]  = a.s; transFloats[f + 5]  = a.t;
+        transFloats[f + 6]  = b.x; transFloats[f + 7]  = b.y; transFloats[f + 8]  = b.z;
+        transFloats[f + 9]  = b.w; transFloats[f + 10] = b.s; transFloats[f + 11] = b.t;
+        transFloats[f + 12] = c.x; transFloats[f + 13] = c.y; transFloats[f + 14] = c.z;
+        transFloats[f + 15] = c.w; transFloats[f + 16] = c.s; transFloats[f + 17] = c.t;
+        int k = transCount * TRANS_INTS_PER_TRI;
+        transInts[k]      = a.color;
+        transInts[k + 1]  = b.color;
+        transInts[k + 2]  = c.color;
+        transInts[k + 3]  = attr;
+        transInts[k + 4]  = texParam;
+        transInts[k + 5]  = palParam;
+        transInts[k + 6]  = d3d;
+        transInts[k + 7]  = alphaRef;
+        transInts[k + 8]  = fogColor;
+        transInts[k + 9]  = fogOffset;
+        transInts[k + 10] = fogShift;
+        transInts[k + 11] = flipWinding ? 1 : 0;
+        transCount++;
+    }
+
+    private void flushTranslucent() {
+        int total = transCount;
+        if (total == 0) return;
+        transCount = 0;
+        int savedAttr = attributes, savedTex = tex, savedPal = palette;
+        flushingTranslucent = true;
+        try {
+            for (int i = 0; i < total; i++) {
+                int f = i * TRANS_FLOATS_PER_TRI;
+                transVa.x = transFloats[f];      transVa.y = transFloats[f + 1];  transVa.z = transFloats[f + 2];
+                transVa.w = transFloats[f + 3];  transVa.s = transFloats[f + 4];  transVa.t = transFloats[f + 5];
+                transVb.x = transFloats[f + 6];  transVb.y = transFloats[f + 7];  transVb.z = transFloats[f + 8];
+                transVb.w = transFloats[f + 9];  transVb.s = transFloats[f + 10]; transVb.t = transFloats[f + 11];
+                transVc.x = transFloats[f + 12]; transVc.y = transFloats[f + 13]; transVc.z = transFloats[f + 14];
+                transVc.w = transFloats[f + 15]; transVc.s = transFloats[f + 16]; transVc.t = transFloats[f + 17];
+                int k = i * TRANS_INTS_PER_TRI;
+                transVa.color = transInts[k];
+                transVb.color = transInts[k + 1];
+                transVc.color = transInts[k + 2];
+                attributes = transInts[k + 3];
+                tex = transInts[k + 4];
+                palette = transInts[k + 5];
+                rasterizeTriangle(transVa, transVb, transVc, transInts[k + 11] != 0,
+                        transInts[k + 6], transInts[k + 7], transInts[k + 8], transInts[k + 9], transInts[k + 10]);
+            }
+        } finally {
+            flushingTranslucent = false;
+            attributes = savedAttr;
+            tex = savedTex;
+            palette = savedPal;
+        }
+    }
+
     private void triangle(Vertex a, Vertex b, Vertex c, boolean flipWinding) {
         if (a.w <= 0 || b.w <= 0 || c.w <= 0) return;
+        // Per GBATEK: polyMode == 3 (Shadow Volume) is a stencil-mask/shadow volume pass, never a solid polygon.
+        if (((attributes >>> 4) & 3) == 3) return;
         float area = edge(a, b, c.x, c.y);
         if (!Float.isFinite(area) || Math.abs(area) < 0.001f) return;
 
@@ -579,6 +733,33 @@ final class DsGeometry {
             if (frontFace ? (cull & 2) == 0 : (cull & 1) == 0) return;
         }
 
+        int disp3dcnt = video.register3d(0x060, 2);
+        int polyAlpha = (attributes >>> 16) & 31;
+        boolean alphaBlend = (disp3dcnt & 8) != 0;
+        boolean alphaTest = (disp3dcnt & 4) != 0;
+        int alphaRef = alphaTest ? (video.register3d(0x340, 1) & 31) : 0;
+        if (polyAlpha > 0 && alphaTest && polyAlpha <= alphaRef) return;
+        int format = (tex >>> 26) & 7;
+        boolean translucent = polyAlpha > 0 && polyAlpha < 31;
+        boolean fogEnabled = (disp3dcnt & 0x80) != 0 && (attributes & 0x8000) != 0;
+        int fogColor = fogEnabled ? DsVideo.color(video.register3d(0x358, 4)) : 0;
+        int fogOffset = fogEnabled ? (video.register3d(0x35c, 2) & 0x7fff) : 0;
+        int fogShift = fogEnabled ? ((disp3dcnt >>> 8) & 15) : 0;
+
+        // Per GBATEK: defer translucent polygons until after all opaque polygons in the frame have rendered.
+        if (!flushingTranslucent && alphaBlend && (translucent || format == 1 || format == 6)) {
+            enqueueTranslucent(a, b, c, flipWinding, attributes, tex, palette,
+                    disp3dcnt, alphaRef, fogColor, fogOffset, fogShift);
+            return;
+        }
+        rasterizeTriangle(a, b, c, flipWinding, disp3dcnt, alphaRef, fogColor, fogOffset, fogShift);
+    }
+
+    private void rasterizeTriangle(Vertex a, Vertex b, Vertex c, boolean flipWinding,
+                                   int disp3dcnt, int alphaRef, int fogColor, int fogOffset, int fogShift) {
+        float area = edge(a, b, c.x, c.y);
+        if (!Float.isFinite(area) || Math.abs(area) < 0.001f) return;
+
         float inverse = 1f / area;
         int minX = Math.max(0, (int) Math.min(a.x, Math.min(b.x, c.x)));
         int maxX = Math.min(WIDTH - 1, (int) Math.max(a.x, Math.max(b.x, c.x)));
@@ -586,19 +767,13 @@ final class DsGeometry {
         int maxY = Math.min(HEIGHT - 1, (int) Math.max(a.y, Math.max(b.y, c.y)));
         if (minX > maxX || minY > maxY) return;
 
-        int disp3dcnt = video.register3d(0x060, 2);
         int polyAlpha = (attributes >>> 16) & 31;
         boolean alphaBlend = (disp3dcnt & 8) != 0;
         boolean alphaTest = (disp3dcnt & 4) != 0;
-        int alphaRef = alphaTest ? (video.register3d(0x340, 1) & 31) : 0;
-        if (polyAlpha > 0 && alphaTest && polyAlpha <= alphaRef) return;
         boolean translucent = polyAlpha > 0 && polyAlpha < 31;
-        boolean writeDepth = !translucent || (attributes & 0x800) != 0;
+        boolean translucentWriteDepth = (attributes & 0x800) != 0;
         boolean depthEqual = (attributes & 0x4000) != 0;
         boolean fogEnabled = (disp3dcnt & 0x80) != 0 && (attributes & 0x8000) != 0;
-        int fogColor = fogEnabled ? DsVideo.color(video.register3d(0x358, 4)) : 0;
-        int fogOffset = fogEnabled ? (video.register3d(0x35c, 2) & 0x7fff) : 0;
-        int fogShift = fogEnabled ? ((disp3dcnt >>> 8) & 15) : 0;
 
         int format = (tex >>> 26) & 7;
         if (glBackend != null) {
@@ -636,8 +811,9 @@ final class DsGeometry {
         float aS = 0f, bS = 0f, cS = 0f, aT = 0f, bT = 0f, cT = 0f;
         float dsNumDx = 0f, dtNumDx = 0f, dDenDx = 0f;
         int texW = 0, texH = 0, texBase = 0, palBase = 0, wrapX = 0, wrapY = 0;
-        boolean transparent0 = false, modulateTex = false;
-        boolean flatColor = false;
+        boolean transparent0 = false, modulateTex = false, decalTex = false;
+        boolean flatColor = aColor == b.color && aColor == c.color;
+        int polyMode = (attributes >>> 4) & 3;
         if (format != 0) {
             invAW = 1f / a.w;
             invBW = 1f / b.w;
@@ -654,12 +830,11 @@ final class DsGeometry {
             wrapY = tex >>> 17;
             transparent0 = (tex & (1 << 29)) != 0;
             palBase = palette * (format == 2 ? 8 : 16);
-            modulateTex = (attributes & 48) == 0 && aColor != -1;
-        } else {
-            flatColor = aColor == b.color && aColor == c.color;
+            decalTex = polyMode == 1;
+            modulateTex = !decalTex && (!flatColor || aColor != -1);
         }
 
-        boolean simpleWrite = !translucent && !fogEnabled && !depthEqual && format != 1 && format != 6;
+        boolean simpleWrite = !translucent && !fogEnabled && !depthEqual && format != 1 && format != 6 && !decalTex;
 
         for (int py = minY; py <= maxY; py++) {
             float fy = py + 0.5f;
@@ -714,6 +889,9 @@ final class DsGeometry {
                 float sNum = aS * u + bS * v + cS * w;
                 float tNum = aT * u + bT * v + cT * w;
                 float den = invAW * u + invBW * v + invCW * w;
+                int ar = aColor >>> 16 & 255, ag = aColor >>> 8 & 255, ab = aColor & 255;
+                int br = b.color >>> 16 & 255, bg = b.color >>> 8 & 255, bb = b.color & 255;
+                int cr = c.color >>> 16 & 255, cg = c.color >>> 8 & 255, cb = c.color & 255;
                 for (int k = 0; k < countPx; k++, index++, u += duDx, v += dvDx, w += dwDx, z += dzDx,
                         sNum += dsNumDx, tNum += dtNumDx, den += dDenDx) {
                     if (u < 0f || v < 0f || w < -0.00001f) continue;
@@ -728,19 +906,41 @@ final class DsGeometry {
                     int sampled = textureFiltering
                             ? sampleBilinear(format, sf, tf, texW, texH, texBase, wrapX, wrapY, transparent0, palBase)
                             : sampleFast(format, tx, ty, texW, texH, texBase, wrapX, wrapY, transparent0, palBase);
-                    if (sampled == 0) continue;
+                    if (sampled == 0 && !decalTex) continue;
+                    int vertCol = flatColor ? aColor : (0xff000000
+                            | ((int) (ar * u + br * v + cr * w + 0.5f) << 16)
+                            | ((int) (ag * u + bg * v + cg * w + 0.5f) << 8)
+                            | (int) (ab * u + bb * v + cb * w + 0.5f));
                     if (simpleWrite) {
-                        int result = modulateTex ? modulate(sampled, aColor) : sampled;
+                        int result = modulateTex ? modulate(sampled, vertCol) : sampled;
                         zBuf[index] = z;
                         outBuf[index] = result;
+                    } else if (decalTex) {
+                        int effAlpha = polyAlpha == 0 ? 31 : polyAlpha;
+                        if (alphaTest && effAlpha <= alphaRef) continue;
+                        int texAlpha = sampled == 0 ? 0 : ((sampled >>> 27) & 31);
+                        int result;
+                        if (texAlpha == 0) {
+                            result = vertCol;
+                        } else if (texAlpha >= 31) {
+                            result = 0xff000000 | sampled;
+                        } else {
+                            int invA = 31 - texAlpha;
+                            int rr = ((((sampled >>> 16) & 255) * texAlpha + ((vertCol >>> 16) & 255) * invA) * 33) >>> 10;
+                            int gg = ((((sampled >>> 8) & 255) * texAlpha + ((vertCol >>> 8) & 255) * invA) * 33) >>> 10;
+                            int bb2 = (((sampled & 255) * texAlpha + (vertCol & 255) * invA) * 33) >>> 10;
+                            result = 0xff000000 | (Math.min(255, rr) << 16) | (Math.min(255, gg) << 8) | Math.min(255, bb2);
+                        }
+                        if (fogEnabled) result = applyFog(result, z, fogColor, fogOffset, fogShift);
+                        writePixel(index, z, result, effAlpha, alphaBlend, translucentWriteDepth, zBuf, outBuf);
                     } else {
                         int texAlpha = (sampled >>> 27) & 31;
                         int effAlpha = (polyAlpha == 0 ? 31 : polyAlpha) * texAlpha / 31;
                         if (alphaTest && effAlpha <= alphaRef) continue;
                         int result = 0xff000000 | sampled;
-                        if (modulateTex) result = modulate(result, aColor);
+                        if (modulateTex) result = modulate(result, vertCol);
                         if (fogEnabled) result = applyFog(result, z, fogColor, fogOffset, fogShift);
-                        writePixel(index, z, result, effAlpha, alphaBlend, writeDepth, zBuf, outBuf);
+                        writePixel(index, z, result, effAlpha, alphaBlend, translucentWriteDepth, zBuf, outBuf);
                     }
                 }
             } else if (flatColor) {
@@ -752,7 +952,7 @@ final class DsGeometry {
                         outBuf[index] = aColor;
                     } else {
                         int result = fogEnabled ? applyFog(aColor, z, fogColor, fogOffset, fogShift) : aColor;
-                        writePixel(index, z, result, polyAlpha == 0 ? 31 : polyAlpha, alphaBlend, writeDepth, zBuf, outBuf);
+                        writePixel(index, z, result, polyAlpha == 0 ? 31 : polyAlpha, alphaBlend, translucentWriteDepth, zBuf, outBuf);
                     }
                 }
             } else {
@@ -771,7 +971,7 @@ final class DsGeometry {
                         outBuf[index] = result;
                     } else {
                         if (fogEnabled) result = applyFog(result, z, fogColor, fogOffset, fogShift);
-                        writePixel(index, z, result, polyAlpha == 0 ? 31 : polyAlpha, alphaBlend, writeDepth, zBuf, outBuf);
+                        writePixel(index, z, result, polyAlpha == 0 ? 31 : polyAlpha, alphaBlend, translucentWriteDepth, zBuf, outBuf);
                     }
                 }
             }
@@ -783,16 +983,24 @@ final class DsGeometry {
     }
 
     private static void writePixel(int index, float z, int result, int alpha, boolean alphaBlend,
-                                   boolean writeDepth, float[] zBuf, int[] outBuf) {
-        if (alpha < 31 && alphaBlend && outBuf[index] != 0) {
+                                   boolean translucentWriteDepth, float[] zBuf, int[] outBuf) {
+        boolean pxWriteDepth = !alphaBlend || alpha >= 31 || translucentWriteDepth;
+        if (alpha < 31 && alphaBlend) {
             int dst = outBuf[index];
-            int inv = 31 - alpha;
-            int r = (((result >>> 16 & 255) * alpha + (dst >>> 16 & 255) * inv) * 33) >>> 10;
-            int g = (((result >>> 8 & 255) * alpha + (dst >>> 8 & 255) * inv) * 33) >>> 10;
-            int b = (((result & 255) * alpha + (dst & 255) * inv) * 33) >>> 10;
-            result = 0xff000000 | (Math.min(255, r) << 16) | (Math.min(255, g) << 8) | Math.min(255, b);
+            if (dst != 0) {
+                int inv = 31 - alpha;
+                int r = (((result >>> 16 & 255) * alpha + (dst >>> 16 & 255) * inv) * 33) >>> 10;
+                int g = (((result >>> 8 & 255) * alpha + (dst >>> 8 & 255) * inv) * 33) >>> 10;
+                int b = (((result & 255) * alpha + (dst & 255) * inv) * 33) >>> 10;
+                int dstA = dst >>> 24;
+                int outA = Math.max(dstA, (alpha << 3) | (alpha >>> 2));
+                result = (outA << 24) | (Math.min(255, r) << 16) | (Math.min(255, g) << 8) | Math.min(255, b);
+            } else {
+                int a8 = (alpha << 3) | (alpha >>> 2);
+                result = (a8 << 24) | (result & 0x00ffffff);
+            }
         }
-        if (writeDepth) zBuf[index] = z;
+        if (pxWriteDepth) zBuf[index] = z;
         outBuf[index] = result;
     }
 
@@ -919,15 +1127,29 @@ final class DsGeometry {
     private long textureContentHash(int format, int width, int height, int base, int palBase) {
         long h = 0xcbf29ce484222325L ^ ((long) format << 56) ^ ((long) base << 20) ^ ((long) palBase << 8)
                 ^ ((long) width << 4) ^ height;
-        int bytes = Math.max(16, (width * height * (format == 7 ? 16 : format == 2 ? 2 : format == 3 ? 4 : 8)) >>> 3);
-        int step = Math.max(4, bytes / 16);
+        int bpp = format == 7 ? 16 : (format == 2 || format == 5) ? 2 : format == 3 ? 4 : 8;
+        int bytes = Math.max(16, (width * height * bpp) >>> 3);
+        int step = Math.max(4, bytes / 32);
         for (int off = 0; off < bytes; off += step) {
             h ^= video.textureByte(base + off);
             h *= 0x100000001b3L;
         }
+        if (format == 5) {
+            // Also hash 4x4 compressed palette-index table in Slot 1 (0x20000..0x3FFFF)
+            int idxBase = 0x20000 + ((base & 0x40000) >>> 2) + ((base & 0x1ffff) >>> 1);
+            int idxBytes = Math.max(8, bytes >>> 1);
+            int idxStep = Math.max(2, idxBytes / 16);
+            for (int off = 0; off < idxBytes; off += idxStep) {
+                h ^= video.textureByte(idxBase + off);
+                h *= 0x100000001b3L;
+            }
+        }
         if (format != 7) {
-            for (int i = 0; i < 8; i++) {
-                h ^= video.texturePalette(palBase + i * 4);
+            int palEntries = format == 2 ? 4 : format == 3 ? 16 : format == 6 ? 8
+                    : (format == 4 || format == 5) ? 256 : 32;
+            int palStep = Math.max(2, (palEntries * 2) / 16);
+            for (int off = 0; off < palEntries * 2; off += palStep) {
+                h ^= video.texturePalette(palBase + off);
                 h *= 0x100000001b3L;
             }
         }
@@ -1049,6 +1271,10 @@ final class DsGeometry {
         primitive = in.readInt();
         swapPending = in.readBoolean();
         backCleared = in.readBoolean();
+        nextWBuffering = false;
+        activeWBuffering = false;
+        flushingTranslucent = false;
+        transCount = 0;
         x = in.readInt();
         y = in.readInt();
         z = in.readInt();

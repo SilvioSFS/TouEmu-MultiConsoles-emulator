@@ -24,6 +24,7 @@ final class DsAudio extends ExperimentalAudio {
     private final DsMemory bus;
     private final Channel[] channels = new Channel[16];
     private final byte[] registers = new byte[0x20c];
+    private int masterControl;
     private double dcPrevInL, dcPrevOutL;
     private double dcPrevInR, dcPrevOutR;
 
@@ -35,9 +36,12 @@ final class DsAudio extends ExperimentalAudio {
 
     void reset() {
         Arrays.fill(registers, (byte) 0);
+        masterControl = 0;
         for (Channel channel : channels) {
             channel.active = false;
             channel.prevSample = 0;
+            channel.control = 0;
+            channel.timerPeriod = 65536;
         }
         dcPrevInL = dcPrevOutL = 0.0;
         dcPrevInR = dcPrevOutR = 0.0;
@@ -58,10 +62,18 @@ final class DsAudio extends ExperimentalAudio {
         for (int byteIndex = 0; byteIndex < size; byteIndex++) {
             registers[offset + byteIndex] = (byte) (value >>> (8 * byteIndex));
         }
-        if (channel < 16 && (offset & 15) < 4) {
-            int control = read(channel * 16, 4);
-            if (control >= 0) channels[channel].active = false;
-            else if (previous >= 0) start(channel, control);
+        if (channel < 16) {
+            int sub = offset & 15;
+            if (sub < 4) {
+                int control = read(channel * 16, 4);
+                channels[channel].control = control;
+                if (control >= 0) channels[channel].active = false;
+                else if (previous >= 0) start(channel, control);
+            } else if (sub <= 9 && sub + size > 8) {
+                channels[channel].timerPeriod = 65536 - read(channel * 16 + 8, 2);
+            }
+        } else if (offset <= 0x101 && offset + size > 0x100) {
+            masterControl = read(0x100, 2);
         }
     }
 
@@ -69,6 +81,8 @@ final class DsAudio extends ExperimentalAudio {
         int base = index * 16;
         Channel channel = channels[index];
         channel.address = read(base + 4, 4) & 0x07fffffc;
+        channel.control = control;
+        channel.timerPeriod = 65536 - read(base + 8, 2);
         channel.loop = read(base + 10, 2) * 4;
         channel.end = channel.loop + (read(base + 12, 4) & 0x3fffff) * 4;
         channel.format = (control >>> 29) & 3;
@@ -94,15 +108,15 @@ final class DsAudio extends ExperimentalAudio {
 
     @Override
     protected int nextSample() {
-        int master = read(0x100, 2);
+        int master = masterControl;
         if ((master & 0x8000) == 0) return 0;
         int left = 0;
         int right = 0;
+        double rateClock = (double) SOUND_CLOCK / sampleRate();
         for (int index = 0; index < channels.length; index++) {
             Channel channel = channels[index];
             if (!channel.active) continue;
-            int base = index * 16;
-            int control = read(base, 4);
+            int control = channel.control;
             int sample = voice(index, channel, control);
             // Smooth linear interpolation between previous and current PCM/ADPCM sample eliminates
             // metallic nearest-neighbor pitch aliasing while keeping PSG/noise waveforms crisp.
@@ -116,7 +130,7 @@ final class DsAudio extends ExperimentalAudio {
                 left += weighted * (127 - pan) / 127;
                 right += weighted * pan / 127;
             }
-            channel.phase += (double) SOUND_CLOCK / ((65536 - read(base + 8, 2)) * (double) sampleRate());
+            channel.phase += rateClock / channel.timerPeriod;
             while (channel.active && channel.phase >= 1) {
                 channel.prevSample = voice(index, channel, control);
                 channel.phase--;
@@ -164,7 +178,7 @@ final class DsAudio extends ExperimentalAudio {
             int code = (byteValue >>> ((channel.position++ & 1) * 4)) & 15;
             int step = IMA_STEPS[channel.stepIndex];
             int delta = ((2 * (code & 7) + 1) * step) / 8;
-            channel.predictor = clamp(channel.predictor + ((code & 8) == 0 ? delta : -delta));
+            channel.predictor = Math.max(-32767, Math.min(32767, channel.predictor + ((code & 8) == 0 ? delta : -delta)));
             channel.stepIndex = Math.max(0, Math.min(88, channel.stepIndex + IMA_INDEX[code & 7]));
             return;
         }
@@ -178,6 +192,7 @@ final class DsAudio extends ExperimentalAudio {
     private void stop(int index) {
         channels[index].active = false;
         registers[index * 16 + 3] &= 0x7f;
+        channels[index].control &= 0x7fffffff;
     }
 
     private static int clamp(int sample) {
@@ -187,6 +202,7 @@ final class DsAudio extends ExperimentalAudio {
     private static final class Channel {
         int format, repeat, address, loop, end, position, noise;
         int predictor, stepIndex, loopPredictor, loopStepIndex;
+        int control, timerPeriod = 65536;
         int prevSample;
         double phase;
         boolean active;
@@ -213,7 +229,9 @@ final class DsAudio extends ExperimentalAudio {
 
     void loadState(StateCodec.Reader in) {
         in.readBytes(registers);
-        for (Channel ch : channels) {
+        masterControl = read(0x100, 2);
+        for (int index = 0; index < channels.length; index++) {
+            Channel ch = channels[index];
             ch.format = in.readInt();
             ch.repeat = in.readInt();
             ch.address = in.readInt();
@@ -230,6 +248,8 @@ final class DsAudio extends ExperimentalAudio {
             }
             ch.phase = in.readDouble();
             ch.active = in.readBoolean();
+            ch.control = read(index * 16, 4);
+            ch.timerPeriod = 65536 - read(index * 16 + 8, 2);
         }
         clear();
     }

@@ -178,6 +178,38 @@ public final class FlipperShaderGen {
                 return 0.0;
             }
 
+            float pickChan(vec4 v, int ch) {
+                if (ch == 0) return v.r;
+                if (ch == 1) return v.g;
+                if (ch == 2) return v.b;
+                return v.a;
+            }
+
+            vec4 applyTevSwap(vec4 v, int tableIdx) {
+                int k0 = uKsel[tableIdx * 2];
+                int k1 = uKsel[tableIdx * 2 + 1];
+                int sr = k0 & 3;
+                int sg = (k0 >> 2) & 3;
+                int sb = k1 & 3;
+                int sa = (k1 >> 2) & 3;
+                if (sr == 0 && sg == 1 && sb == 2 && sa == 3) return v;
+                return vec4(pickChan(v, sr), pickChan(v, sg), pickChan(v, sb), pickChan(v, sa));
+            }
+
+            bool evalTevCompare(vec3 a, vec3 b, int cmpMode, bool eq) {
+                ivec3 ai = ivec3(clamp(a, 0.0, 1.0) * 255.0 + 0.5);
+                ivec3 bi = ivec3(clamp(b, 0.0, 1.0) * 255.0 + 0.5);
+                if (cmpMode == 0) return eq ? (ai.r == bi.r) : (ai.r > bi.r);
+                if (cmpMode == 1) {
+                    int av = (ai.g << 8) | ai.r;
+                    int bv = (bi.g << 8) | bi.r;
+                    return eq ? (av == bv) : (av > bv);
+                }
+                int av = (ai.b << 16) | (ai.g << 8) | ai.r;
+                int bv = (bi.b << 16) | (bi.g << 8) | bi.r;
+                return eq ? (av == bv) : (av > bv);
+            }
+
             void main() {
                 vec4 prev = uTevReg[0];
                 vec4 c1 = uTevReg[1];
@@ -194,6 +226,8 @@ public final class FlipperShaderGen {
                     int rasChan = (tref >> 7) & 7;
                     vec4 ras = (rasChan == 7) ? vec4(0.0) : vColor;
                     vec4 tex = ((tref & 0x40) != 0) ? sampleMap(tref & 7, vUv) : vec4(1.0);
+                    ras = applyTevSwap(ras, ae & 3);
+                    tex = applyTevSwap(tex, (ae >> 2) & 3);
 
                     vec3 a = selColor((ce >> 12) & 15, prev, c1, c2, c3, tex, ras, s);
                     vec3 b = selColor((ce >> 8) & 15, prev, c1, c2, c3, tex, ras, s);
@@ -205,11 +239,12 @@ public final class FlipperShaderGen {
                         bool eq = ((ce >> 18) & 1) != 0;
                         int cmpMode = (ce >> 20) & 3;
                         if (cmpMode == 3) {
-                            bvec3 pass = eq ? equal(floor(a * 255.0 + 0.5), floor(b * 255.0 + 0.5))
-                                            : greaterThan(a, b);
+                            ivec3 ai = ivec3(clamp(a, 0.0, 1.0) * 255.0 + 0.5);
+                            ivec3 bi = ivec3(clamp(b, 0.0, 1.0) * 255.0 + 0.5);
+                            bvec3 pass = eq ? equal(ai, bi) : greaterThan(ai, bi);
                             val = d + vec3(pass.x ? c.x : 0.0, pass.y ? c.y : 0.0, pass.z ? c.z : 0.0);
                         } else {
-                            bool pass = eq ? (abs(a.r - b.r) < 0.002) : (a.r > b.r);
+                            bool pass = evalTevCompare(a, b, cmpMode, eq);
                             val = d + (pass ? c : vec3(0.0));
                         }
                     } else {
@@ -223,7 +258,7 @@ public final class FlipperShaderGen {
                         else if (sh == 3) val *= 0.5;
                     }
                     if (((ce >> 19) & 1) != 0) val = clamp(val, 0.0, 1.0);
-                    else val = fract(val);
+                    else val = clamp(val, -4.0, 1023.0 / 255.0);
 
                     float aval = ras.a;
                     if (ae != 0) {
@@ -234,7 +269,15 @@ public final class FlipperShaderGen {
                         int abias = (ae >> 16) & 3;
                         if (abias == 3) {
                             bool eq = ((ae >> 18) & 1) != 0;
-                            bool pass = eq ? (abs(aa - ab) < 0.002) : (aa > ab);
+                            int acmp = (ae >> 20) & 3;
+                            bool pass;
+                            if (acmp == 3) {
+                                int aai = int(clamp(aa, 0.0, 1.0) * 255.0 + 0.5);
+                                int abi = int(clamp(ab, 0.0, 1.0) * 255.0 + 0.5);
+                                pass = eq ? (aai == abi) : (aai > abi);
+                            } else {
+                                pass = evalTevCompare(a, b, acmp, eq);
+                            }
                             aval = ad + (pass ? ac : 0.0);
                         } else {
                             float ablend = mix(aa, ab, ac);
@@ -247,7 +290,7 @@ public final class FlipperShaderGen {
                             else if (ash == 3) aval *= 0.5;
                         }
                         if (((ae >> 19) & 1) != 0) aval = clamp(aval, 0.0, 1.0);
-                        else aval = fract(aval);
+                        else aval = clamp(aval, -4.0, 1023.0 / 255.0);
                     }
 
                     int dst = (ce >> 22) & 3;
@@ -264,17 +307,21 @@ public final class FlipperShaderGen {
                 }
                 vec4 outCol = anyCfg ? prev : vColor;
                 if (!passAlphaCompare(outCol.a)) discard;
-                outCol.rgb = applyFlipperFog(outCol.rgb);
-                fragColor = outCol;
+                outCol.rgb = applyFlipperFog(clamp(outCol.rgb, 0.0, 1.0));
+                fragColor = vec4(outCol.rgb, clamp(outCol.a, 0.0, 1.0));
             }
             """;
 
     private FlipperShaderGen() { }
 
-    /** Zero-allocation 64-bit hash of active Flipper TEV stage + fog state (matches {@link #stateKey}). */
+    /** Zero-allocation 64-bit hash of active Flipper TEV stage + swap + fog state (matches {@link #stateKey}). */
     public static long stateHash(int numStages, int[] bpRegs, int texPresentMask) {
         int fogType = (bpRegs[0xEE] >>> 21) & 7;
-        long h = 0xcbf29ce484222325L ^ ((long) numStages << 16) ^ ((long) texPresentMask << 4) ^ fogType;
+        long swapBits = 0L;
+        for (int k = 0; k < 8; k++) {
+            swapBits |= ((long) (bpRegs[0xF6 + k] & 0xF)) << (k * 4);
+        }
+        long h = 0xcbf29ce484222325L ^ ((long) numStages << 16) ^ ((long) texPresentMask << 4) ^ fogType ^ (swapBits << 24);
         h *= 0x100000001b3L;
         for (int s = 0; s < numStages; s++) {
             int ce = bpRegs[0xC0 + s * 2];
@@ -290,11 +337,16 @@ public final class FlipperShaderGen {
         return h == 0L ? 1L : h;
     }
 
-    /** Computes a deterministic key identifying the active Flipper TEV stage + fog configuration. */
+    /** Computes a deterministic key identifying the active Flipper TEV stage + swap + fog configuration. */
     public static String stateKey(int numStages, int[] bpRegs, int texPresentMask) {
         int fogType = (bpRegs[0xEE] >>> 21) & 7;
-        StringBuilder sb = new StringBuilder(112);
-        sb.append("v4_s").append(numStages).append("_t").append(texPresentMask).append("_f").append(fogType);
+        long swapBits = 0L;
+        for (int k = 0; k < 8; k++) {
+            swapBits |= ((long) (bpRegs[0xF6 + k] & 0xF)) << (k * 4);
+        }
+        StringBuilder sb = new StringBuilder(128);
+        sb.append("v4_s").append(numStages).append("_t").append(texPresentMask)
+                .append("_f").append(fogType).append("_w").append(Long.toHexString(swapBits));
         for (int s = 0; s < numStages; s++) {
             int ce = bpRegs[0xC0 + s * 2];
             int ae = bpRegs[0xC1 + s * 2];
@@ -358,13 +410,15 @@ public final class FlipperShaderGen {
             int tref = trefHalf[s];
             int rasChan = (tref >>> 7) & 7;
             String rasVar = "ras" + s;
+            String rasSwap = swapSwizzle(kselRegs, ae & 3);
             sb.append("  vec4 ").append(rasVar).append(" = ")
-                    .append(rasChan == 7 ? "vec4(0.0)" : "vColor").append(";\n");
+                    .append(rasChan == 7 ? "vec4(0.0)" : ("vColor" + rasSwap)).append(";\n");
             boolean texEnabled = (tref & 0x40) != 0;
             int map = tref & 7;
+            String texSwap = swapSwizzle(kselRegs, (ae >>> 2) & 3);
             if (texEnabled && (texPresentMask & (1 << map)) != 0) {
                 sb.append("  vec4 tex").append(s).append(" = texture(uTex").append(map)
-                        .append(", vUv * uUvScale[").append(map).append("]);\n");
+                        .append(", vUv * uUvScale[").append(map).append("])").append(texSwap).append(";\n");
             } else {
                 sb.append("  vec4 tex").append(s).append(" = vec4(1.0);\n");
             }
@@ -383,19 +437,7 @@ public final class FlipperShaderGen {
             int dst = (ce >>> 22) & 3;
 
             if (bias == 3) {
-                if (sh == 3) {
-                    sb.append("  bvec3 cp").append(s).append(" = ")
-                            .append(sub ? "equal(floor(" + a + " * 255.0 + 0.5), floor(" + b + " * 255.0 + 0.5))"
-                                    : "greaterThan(" + a + ", " + b + ")").append(";\n");
-                    sb.append("  vec3 v").append(s).append(" = ").append(d)
-                            .append(" + vec3(cp").append(s).append(".x ? (").append(c).append(").x : 0.0, cp")
-                            .append(s).append(".y ? (").append(c).append(").y : 0.0, cp")
-                            .append(s).append(".z ? (").append(c).append(").z : 0.0);\n");
-                } else {
-                    sb.append("  vec3 v").append(s).append(" = ").append(d)
-                            .append(" + ((").append(sub ? "abs((" + a + ").r - (" + b + ").r) < 0.002"
-                                    : "(" + a + ").r > (" + b + ").r").append(") ? ").append(c).append(" : vec3(0.0));\n");
-                }
+                appendSpecializedCompareColor(sb, s, a, b, c, d, sh, sub);
             } else {
                 sb.append("  vec3 v").append(s).append(" = ").append(d)
                         .append(sub ? " - " : " + ")
@@ -407,7 +449,7 @@ public final class FlipperShaderGen {
                 else if (sh == 3) sb.append("  v").append(s).append(" *= 0.5;\n");
             }
             if (clamp) sb.append("  v").append(s).append(" = clamp(v").append(s).append(", 0.0, 1.0);\n");
-            else sb.append("  v").append(s).append(" = fract(v").append(s).append(");\n");
+            else sb.append("  v").append(s).append(" = clamp(v").append(s).append(", -4.0, 1023.0 / 255.0);\n");
 
             int adst = (ae >>> 22) & 3;
             if (ae != 0) {
@@ -420,9 +462,7 @@ public final class FlipperShaderGen {
                 boolean aClamp = ((ae >>> 19) & 1) != 0;
                 int ash = (ae >>> 20) & 3;
                 if (abias == 3) {
-                    sb.append("  float a").append(s).append(" = ").append(ad)
-                            .append(" + ((").append(aSub ? "abs(" + aa + " - " + ab + ") < 0.002"
-                                    : aa + " > " + ab).append(") ? ").append(ac).append(" : 0.0);\n");
+                    appendSpecializedCompareAlpha(sb, s, a, b, aa, ab, ac, ad, ash, aSub);
                 } else {
                     sb.append("  float a").append(s).append(" = ").append(ad)
                             .append(aSub ? " - " : " + ")
@@ -434,7 +474,7 @@ public final class FlipperShaderGen {
                     else if (ash == 3) sb.append("  a").append(s).append(" *= 0.5;\n");
                 }
                 if (aClamp) sb.append("  a").append(s).append(" = clamp(a").append(s).append(", 0.0, 1.0);\n");
-                else sb.append("  a").append(s).append(" = fract(a").append(s).append(");\n");
+                else sb.append("  a").append(s).append(" = clamp(a").append(s).append(", -4.0, 1023.0 / 255.0);\n");
             } else {
                 sb.append("  float a").append(s).append(" = ").append(rasVar).append(".a;\n");
             }
@@ -464,7 +504,7 @@ public final class FlipperShaderGen {
                 .append("    else if (uFogType == 7) { float fi = 1.0 - fz; fz = exp2(-8.0 * fi * fi); }\n")
                 .append("    outCol.rgb = mix(outCol.rgb, uFogColor, clamp(fz, 0.0, 1.0));\n")
                 .append("  }\n")
-                .append("  fragColor = outCol;\n")
+                .append("  fragColor = vec4(clamp(outCol.rgb, 0.0, 1.0), clamp(outCol.a, 0.0, 1.0));\n")
                 .append("}\n");
         return sb.toString();
     }
@@ -512,6 +552,8 @@ public final class FlipperShaderGen {
 
         boolean anyCfg = false;
         int stages = Math.max(1, Math.min(16, numStages));
+        int[] kselSlice = new int[8];
+        System.arraycopy(bpRegs, 0xF6, kselSlice, 0, 8);
         for (int s = 0; s < stages; s++) {
             int ce = bpRegs[0xC0 + s * 2];
             int ae = bpRegs[0xC1 + s * 2];
@@ -521,14 +563,16 @@ public final class FlipperShaderGen {
             int tref = (s & 1) == 0 ? (trWord & 0xFFF) : ((trWord >>> 12) & 0xFFF);
             int rasChan = (tref >>> 7) & 7;
             String rasVar = "ras" + s;
+            String rasSwap = swapSwizzle(kselSlice, ae & 3);
             sb.append("  vec4 ").append(rasVar).append(" = ")
-                    .append(rasChan == 7 ? "vec4(0.0)" : "vColor").append(";\n");
+                    .append(rasChan == 7 ? "vec4(0.0)" : ("vColor" + rasSwap)).append(";\n");
             boolean texEnabled = (tref & 0x40) != 0;
             int map = tref & 7;
+            String texSwap = swapSwizzle(kselSlice, (ae >>> 2) & 3);
             if (texEnabled && (texPresentMask & (1 << map)) != 0) {
                 String sc = "ubo.uUvScale[" + (map >>> 1) + "]." + ((map & 1) == 0 ? "xy" : "zw");
                 sb.append("  vec4 tex").append(s).append(" = texture(uTex[").append(map)
-                        .append("], vUv * ").append(sc).append(");\n");
+                        .append("], vUv * ").append(sc).append(")").append(texSwap).append(";\n");
             } else {
                 sb.append("  vec4 tex").append(s).append(" = vec4(1.0);\n");
             }
@@ -547,9 +591,7 @@ public final class FlipperShaderGen {
             int dst = (ce >>> 22) & 3;
 
             if (bias == 3) {
-                sb.append("  vec3 v").append(s).append(" = ").append(d)
-                        .append(" + ((").append(sub ? "abs((" + a + ").r - (" + b + ").r) < 0.002"
-                                : "(" + a + ").r > (" + b + ").r").append(") ? ").append(c).append(" : vec3(0.0));\n");
+                appendSpecializedCompareColor(sb, s, a, b, c, d, sh, sub);
             } else {
                 sb.append("  vec3 v").append(s).append(" = ").append(d)
                         .append(sub ? " - " : " + ")
@@ -561,6 +603,7 @@ public final class FlipperShaderGen {
                 else if (sh == 3) sb.append("  v").append(s).append(" *= 0.5;\n");
             }
             if (clamp) sb.append("  v").append(s).append(" = clamp(v").append(s).append(", 0.0, 1.0);\n");
+            else sb.append("  v").append(s).append(" = clamp(v").append(s).append(", -4.0, 1023.0 / 255.0);\n");
 
             int adst = (ae >>> 22) & 3;
             if (ae != 0) {
@@ -573,9 +616,7 @@ public final class FlipperShaderGen {
                 boolean aClamp = ((ae >>> 19) & 1) != 0;
                 int ash = (ae >>> 20) & 3;
                 if (abias == 3) {
-                    sb.append("  float a").append(s).append(" = ").append(ad)
-                            .append(" + ((").append(aSub ? "abs(" + aa + " - " + ab + ") < 0.002"
-                                    : aa + " > " + ab).append(") ? ").append(ac).append(" : 0.0);\n");
+                    appendSpecializedCompareAlpha(sb, s, a, b, aa, ab, ac, ad, ash, aSub);
                 } else {
                     sb.append("  float a").append(s).append(" = ").append(ad)
                             .append(aSub ? " - " : " + ")
@@ -587,6 +628,7 @@ public final class FlipperShaderGen {
                     else if (ash == 3) sb.append("  a").append(s).append(" *= 0.5;\n");
                 }
                 if (aClamp) sb.append("  a").append(s).append(" = clamp(a").append(s).append(", 0.0, 1.0);\n");
+                else sb.append("  a").append(s).append(" = clamp(a").append(s).append(", -4.0, 1023.0 / 255.0);\n");
             } else {
                 sb.append("  float a").append(s).append(" = ").append(rasVar).append(".a;\n");
             }
@@ -617,6 +659,77 @@ public final class FlipperShaderGen {
         }
         sb.append("  fragColor = vec4(clamp(outCol.rgb, 0.0, 1.0), clamp(outCol.a, 0.0, 1.0));\n}\n");
         return sb.toString();
+    }
+
+    private static String swapSwizzle(int[] kselRegs, int tableIdx) {
+        if (kselRegs == null || tableIdx * 2 + 1 >= kselRegs.length) return "";
+        int k0 = kselRegs[tableIdx * 2];
+        int k1 = kselRegs[tableIdx * 2 + 1];
+        int sr = k0 & 3;
+        int sg = (k0 >>> 2) & 3;
+        int sb = k1 & 3;
+        int sa = (k1 >>> 2) & 3;
+        if (sr == 0 && sg == 1 && sb == 2 && sa == 3) return "";
+        final char[] ch = { 'r', 'g', 'b', 'a' };
+        return "." + ch[sr] + ch[sg] + ch[sb] + ch[sa];
+    }
+
+    private static void appendSpecializedCompareColor(StringBuilder sb, int s, String a, String b,
+                                                      String c, String d, int cmpMode, boolean eq) {
+        sb.append("  ivec3 ai").append(s).append(" = ivec3(clamp(").append(a).append(", 0.0, 1.0) * 255.0 + 0.5);\n");
+        sb.append("  ivec3 bi").append(s).append(" = ivec3(clamp(").append(b).append(", 0.0, 1.0) * 255.0 + 0.5);\n");
+        if (cmpMode == 3) {
+            sb.append("  bvec3 cp").append(s).append(" = ").append(eq ? "equal" : "greaterThan")
+                    .append("(ai").append(s).append(", bi").append(s).append(");\n");
+            sb.append("  vec3 v").append(s).append(" = ").append(d)
+                    .append(" + vec3(cp").append(s).append(".x ? (").append(c).append(").x : 0.0, cp")
+                    .append(s).append(".y ? (").append(c).append(").y : 0.0, cp")
+                    .append(s).append(".z ? (").append(c).append(").z : 0.0);\n");
+        } else {
+            String lhs, rhs;
+            if (cmpMode == 0) {
+                lhs = "ai" + s + ".r";
+                rhs = "bi" + s + ".r";
+            } else if (cmpMode == 1) {
+                lhs = "((ai" + s + ".g << 8) | ai" + s + ".r)";
+                rhs = "((bi" + s + ".g << 8) | bi" + s + ".r)";
+            } else {
+                lhs = "((ai" + s + ".b << 16) | (ai" + s + ".g << 8) | ai" + s + ".r)";
+                rhs = "((bi" + s + ".b << 16) | (bi" + s + ".g << 8) | bi" + s + ".r)";
+            }
+            sb.append("  vec3 v").append(s).append(" = ").append(d)
+                    .append(" + ((").append(lhs).append(eq ? " == " : " > ").append(rhs)
+                    .append(") ? ").append(c).append(" : vec3(0.0));\n");
+        }
+    }
+
+    private static void appendSpecializedCompareAlpha(StringBuilder sb, int s, String ca, String cb,
+                                                      String aa, String ab, String ac, String ad,
+                                                      int cmpMode, boolean eq) {
+        if (cmpMode == 3) {
+            sb.append("  int aai").append(s).append(" = int(clamp(").append(aa).append(", 0.0, 1.0) * 255.0 + 0.5);\n");
+            sb.append("  int abi").append(s).append(" = int(clamp(").append(ab).append(", 0.0, 1.0) * 255.0 + 0.5);\n");
+            sb.append("  float a").append(s).append(" = ").append(ad)
+                    .append(" + ((aai").append(s).append(eq ? " == " : " > ").append("abi").append(s)
+                    .append(") ? ").append(ac).append(" : 0.0);\n");
+        } else {
+            sb.append("  ivec3 cai").append(s).append(" = ivec3(clamp(").append(ca).append(", 0.0, 1.0) * 255.0 + 0.5);\n");
+            sb.append("  ivec3 cbi").append(s).append(" = ivec3(clamp(").append(cb).append(", 0.0, 1.0) * 255.0 + 0.5);\n");
+            String lhs, rhs;
+            if (cmpMode == 0) {
+                lhs = "cai" + s + ".r";
+                rhs = "cbi" + s + ".r";
+            } else if (cmpMode == 1) {
+                lhs = "((cai" + s + ".g << 8) | cai" + s + ".r)";
+                rhs = "((cbi" + s + ".g << 8) | cbi" + s + ".r)";
+            } else {
+                lhs = "((cai" + s + ".b << 16) | (cai" + s + ".g << 8) | cai" + s + ".r)";
+                rhs = "((cbi" + s + ".b << 16) | (cbi" + s + ".g << 8) | cbi" + s + ".r)";
+            }
+            sb.append("  float a").append(s).append(" = ").append(ad)
+                    .append(" + ((").append(lhs).append(eq ? " == " : " > ").append(rhs)
+                    .append(") ? ").append(ac).append(" : 0.0);\n");
+        }
     }
 
     private static String selExprVk(int sel, String texVar, String rasVar, int kc) {

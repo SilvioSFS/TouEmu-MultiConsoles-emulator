@@ -115,41 +115,55 @@ Esta política vale para **toda nova integração de console** e para **toda gra
   - Ideias públicas de otimização discutidas em apresentações técnicas do DraStic (Exophase) e em
     análises clean-room públicas (DSperate), aplicadas de forma independente no mapeamento de VRAM.
 - **Técnicas adotadas:**
-  - **Arquitetura:** núcleo próprio em Java (`NdsConsole`, `ArmCpu`, `DsMemory`, `DsVideo`,
-    `DsGeometry`, `DsAudio`, `DsSerial`, `DsWireless`, `DsFirmware`, `DsSecureArea`, `Eeprom`).
-    Dois ciclos de ARM9 por ciclo de ARM7; interpretação de ARM e Thumb com cobertura parcial; CP15,
-    TCM e cache de instruções/dados na RAM principal.
+  - **Arquitetura e JIT (`ArmJit` Marco C1):** núcleo próprio em Java (`NdsConsole`, `ArmCpu`,
+    `ArmJit`, `DsMemory`, `DsVideo`, `DsGeometry`, `DsAudio`, `DsSerial`, `DsWireless`, `DsFirmware`,
+    `DsSecureArea`, `Eeprom`). Dois ciclos de ARM9 por ciclo de ARM7; CP15, TCM e caches de
+    instruções/dados na RAM principal (`Arm9Cache`); IPC FIFO de 16 palavras em ring buffer primitivo
+    sem alocação; SWI HLE limpo conforme GBATEK (`IntrWait`, `VBlankIntrWait`, `BitUnPack`, `LZ77`,
+    `RL`, `DiffUnFilter`) acionado somente quando `bios7.bin`/`bios9.bin` não estão presentes. O
+    recompilador `ArmJit` (escrito do zero via `JvmBytecodeEmitter`, compartilhando as técnicas dos
+    Marcos A2/A3) usa tabela lazy por página de `4 KiB` sem colisões (`1.040` páginas cobrindo Main
+    RAM `4 MiB` e WRAM7 `64 KiB`), orçamento configurável com descarte LRU (`JitCodeBudgetLru`,
+    padrão `96 MiB`), compilação assíncrona em thread daemon única (`JitAsyncCompiler("DS")`),
+    superclasse abstrata `Block` (`invokevirtual`), superblocos (`B` + inlining de funções folha
+    `BL..BX LR`), até 8 registradores em variáveis locais JVM em auto-laços, flags NZCV preguiçosas
+    (`CMP`/`SUBS`/`ADDS`/`MOVS` + `B<cc>`), fastmem e invalidação SMC de `64 B` (`markCodeLine` +
+    `revalidateIfUnchanged`) preservando stalls exatos de `Arm9Cache` em páginas ICached.
   - **Escalonador:** `runFrame()` avança 263 scanlines de 2.130 ciclos de barramento (~59,83 Hz),
     usando fatias limitadas ao próximo evento (`HBlank`/`VBlank`/timer, mesmo com timers ativos) com
-    absorção interna de stalls de I/D-cache, drenagem completa de DMA repetitivo de cartucho e
-    cálculo de PCM por linha com saldo fracionário entre quadros.
+    absorção interna de stalls de I/D-cache, drenagem completa de DMA repetitivo de cartucho (com
+    gatilho estrito em borda de subida `0 → 1` de Enable), `idleSkips` contabilizados no `JitStats` e
+    cálculo de PCM por linha com cache de registradores de canal em `DsAudio`.
   - **Renderização 2D/3D e captura:** composição sincronizada no início do VBlank (linha 192) com
-    suporte a `DISPCAPCNT` (`0x04000064`), troca adiada de buffers 3D (`SWAP_BUFFERS`), sprites
-    bitmap 1D e 2D (`DISPCNT` bit 6), resolução direta de páginas VRAM em `drawText`/`drawSprites`/
-    `drawAffine` e motor 3D (`DsGeometry`) com pilha de matrizes de Vetores (32 níveis), 4 luzes
-    direcionais (`NORMAL`, `DIF_AMB`, `SPE_EMI`, `LIGHT_VECTOR`, `LIGHT_COLOR`, `SHININESS`), modos
-    de transformação de UV 1/2/3, testes de hardware (`BOX_TEST` em `GXSTAT` bit 1, `POS_TEST` em
-    `0x620..0x62c`, `VEC_TEST` em `0x630..0x634`), recorte em clip-space no plano próximo sem
-    alocações, culling de faces frontais/traseiras (`POLYGON_ATTR` bits 6–7 + alternância em strips),
-    transparência alfa (`DISP3DCNT` bit 3, `ALPHA_TEST_REF`, texturas `A3I5`/`A5I3`), `CLEAR_COLOR`/
-    `CLEAR_DEPTH` (limpeza preguiçosa do plano traseiro), profundidade igual e neblina 3D (`FOG_*`).
-  - **Renderização:** renderização por software dos motores 2D A/B, sprites e motor 3D com matrizes,
-    profundidade e texturas; composição das telas adiada até a exibição ou gravação (com opção de
-    pular quadros de exibição no Modo desempenho); tabelas de páginas de VRAM com referências
-    pré-resolvidas, máscara de endereço por banco e tabela pré-calculada BGR555→ARGB de 32.768
-    entradas (`COLOR_LUT`).
-  - **Saves e BIOS:** pasta externa `BIOS/` configurável para `bios7.bin` (16 KiB), `bios9.bin`
-    (4 KiB) e `firmware.bin` (256 KiB), com leitura opcional em memória de RAR via Junrar;
-    inicialização direta e decifração KEY1 em memória quando a área segura está cifrada; saves de
-    bateria EEPROM (512 B a 64 KiB) e Flash (256 KiB a 1 MiB) persistidos por SHA-256 da ROM.
-  - **Precisão vs. desempenho:** prioriza funcionalidade em Java puro com acessos `VarHandle`
-    little-endian em `DsMemory`, cache MRU de 1 entrada com `read32`/`read16` em `Arm9Cache`, busca
-    direta em `ArmCpu`, saída rápida de páginas VRAM não mapeadas em `DsVideo` e otimizações guiadas
-    por perfil JFR em jogos reais ([DESEMPENHO.md](DESEMPENHO.md)); temporização de cache e fila 3D
-    ainda são aproximadas; save states (5 slots, estado rápido `F5`/`F7` e `auto.state`) e rewind
-    (`F9`, intervalo de 12 quadros) funcionam via `StateCodec` (páginas esparsas de 4 KiB + CRC32);
-    netplay segue pendente. Resultados de validação e benchmarks ficam em
-    [ESTADO-DO-PROJETO.md](ESTADO-DO-PROJETO.md).
+    suporte a `DISPCAPCNT` (`0x04000064`), troca adiada de buffers 3D (`SWAP_BUFFERS`), motores 2D A
+    e B com **Alpha Blending (`BLDCNT` modo 1 + `BLDALPHA`)**, **fade seletivo por camada**,
+    **sprites semitransparentes (`attr0` modo 1)** e **janelas `WIN0`/`WIN1`/`WININ`/`WINOUT`** (com
+    fast-path zero-overhead quando inativos), sprites bitmap 1D/2D (`DISPCNT` bit 6), resolução
+    direta de páginas VRAM em `drawText`/`drawSprites`/`drawAffine` e motor 3D (`DsGeometry` +
+    `NdsGlBackend` OpenGL 3.3+ `ds3d_main_v4`) com pilha de matrizes de Vetores (32 níveis), 4 luzes
+    direcionais, modos de UV 1/2/3, testes de hardware (`BOX_TEST`, `POS_TEST`, `VEC_TEST`), `VTX_10`
+    exato (1.3.6 sem vazamento entre eixos), recorte no plano próximo (`w >= NEAR_W` e `cz + w >= 0`),
+    interpolação perspectiva nativa em hardware GPU (`gl_Position` com `w = v.w / 4096`), ordenação
+    opacos antes de translúcidos em fila primitiva zero-alocação, descarte de Shadow Volume
+    (`polyMode == 3`), W-buffering de 24 bits (`SWAP_BUFFERS` bit 1), culling, modo Decal em texels
+    transparentes, modulação Gouraud, `glBlendFuncSeparate` com des-prémultiplicação sem divisão
+    (`UNPREMUL_INV[256]`) e composição alfa 3D→2D opaca em `overlay`, `CLEAR_COLOR`/`CLEAR_DEPTH`,
+    `depthEqual` com `GL_LEQUAL` + `glPolygonOffset`, `polyAlpha` por vértice com agrupamento de
+    partículas (`glAttrKey`), sub-alocação linear em PBO persistente de 3 regiões (`GlTextureCache`),
+    hash completo de texturas `4×4` comprimidas (incluindo tabela de índices `0x20000`) e paletas de
+    256 cores, e neblina 3D (`FOG_*`).
+  - **Periféricos, saves e BIOS:** pasta externa `BIOS/` configurável para `bios7.bin` (16 KiB),
+    `bios9.bin` (4 KiB) e `firmware.bin` (256 KiB), com leitura opcional em memória de RAR via
+    Junrar; inicialização direta e decifração KEY1 em memória quando a área segura está cifrada;
+    comando de cartucho `0x3C` seguro; TSC2046 calibrado (incluindo canal 6 AUX em silêncio `0x800`);
+    RTC S-3511A com reset via `0x60` bit 0; saves de bateria EEPROM (`512 B` a `64 KiB`) e Flash
+    (`256 KiB` a `1 MiB`) persistidos por SHA-256 da ROM.
+  - **Precisão vs. desempenho:** `VarHandle` little-endian em `DsMemory`, cache MRU de 1 entrada com
+    `read32`/`read16` em `Arm9Cache`, tabelas de páginas de VRAM pré-resolvidas e `COLOR_LUT`
+    BGR555→ARGB de 32.768 entradas; save states (5 slots, estado rápido `F5`/`F7` e `auto.state`) e
+    rewind (`F9`, intervalo de 12 quadros) funcionam via `StateCodec`; telas Vertical, Horizontal,
+    Uma tela e inversão (`Ctrl+Shift+I`) com toque pelo mouse (`DsTouch`). Resultados de validação e
+    benchmarks ficam em [ESTADO-DO-PROJETO.md](ESTADO-DO-PROJETO.md) e [DESEMPENHO.md](DESEMPENHO.md).
 
 ### Nintendo 64 (N64)
 
@@ -168,19 +182,33 @@ Esta política vale para **toda nova integração de console** e para **toda gra
   - Mupen64Plus, ares, ParaLLEl-RDP e Project64 (organização do boot HLE, interpretação VR4300/RSP,
     cache de decodificação/IMEM e estratégia de rasterização).
 - **Técnicas adotadas:**
-  - **Arquitetura:** núcleo próprio em Java (`N64Console`, `MipsCpu`, `N64Memory`, `Rsp`,
-    `RspVectors`, `Rdp`, `N64Video`, `N64Audio`, `Pif`, `N64Controller`, `CartridgeSave`). RDRAM de
-    4 MiB, DMA por PI/SI/SP, interrupções MI/VI, contador CP0, TLB parcial, FPU parcial e 4 portas
-    Joybus com Controller Pak e Rumble Pak.
+  - **Arquitetura e JIT (`MipsJit` Marco C2):** núcleo próprio em Java (`N64Console`, `MipsCpu`,
+    `MipsJit`, `N64Memory`, `Rsp`, `RspVectors`, `Rdp`, `RdpTextures`, `RdpShaderGen`, `N64Video`,
+    `N64Audio`, `Pif`, `N64Controller`, `CartridgeSave`, `N64SaveDetector`). RDRAM de 4 MiB, conversão
+    canônica `.z64`/`.v64`/`.n64`/word-swapped em `RomLoader`, DMA por PI/SI/SP (incluindo preenchimento
+    de cauda em ROMs aparadas), interrupções MI/VI, contador CP0, TLB de 32 entradas com cache direto de
+    1.024 entradas, FPU IEEE-754 com saturação VR4300 (`0x7fffffff`/`0x7fffffffffffffffL`) em `CVT.W`/`*.L`
+    sobre `NaN`/overflow e 4 portas Joybus com Controller Pak (`32 KiB`, CRC-5/CRC-8) e Rumble Pak. O
+    recompilador `MipsJit` (escrito do zero via `JvmBytecodeEmitter`, compartilhando as técnicas dos
+    Marcos A2/A3) usa tabela lazy por página de `4 KiB` sem colisões (`1.024` páginas cobrindo os 4 MiB
+    de RDRAM), orçamento configurável com descarte LRU (`JitCodeBudgetLru`, padrão `96 MiB`), compilação
+    assíncrona em thread daemon única (`JitAsyncCompiler("N64")`), superclasse abstrata `Block`
+    (`invokevirtual`), encadeamento direto entre blocos (`executeCompiledChain`), blocos de até `64`
+    instruções com superblocos (`J` + folhas puras `JAL..JR $ra`), auto-laços internos com até 6 GPRs em
+    variáveis locais JVM `long`, `MULT/MULTU/DIV/DIVU/MFHI/MFLO/MTHI/MTLO`, branch-likely (`BEQL/BNEL/BLEZL/BGTZL/BLTZL/BGEZL`)
+    com anulação exata de delay slot e `Count`, operações FPU protegidas por `CU1` e SMC de `64 B`
+    (`markCodeLine` + `revalidateIfUnchanged`).
   - **Escalonador:** avança o contador CP0 a 46.875.000 Hz preservando ciclos fracionários entre
     quadros (~59,94 Hz NTSC e 50 Hz PAL), executando em fatias limitadas por eventos (`VI`,
-    `CP0 Compare` e lotes de até 64 ciclos com RSP ativo, sincronizando exatamente o RSP ao tocar
-    SP/DP/MI ou DMEM/IMEM), além de avanço rápido em laços de espera ociosa da CPU e AI em lotes com
-    saldo fracionário.
-  - **Renderização:** rasterizador RDP em software lendo comandos da RDRAM ou DMEM, com suporte a
-    320 × 240 (amostragem pontual) e 640 × 480 (4 amostras por pixel e filtragem de 3 pontos), além
-    de tabela RGBA5551 e conversão direta do framebuffer pela VI. Caminho acelerado ou multithread
-    fica sujeito a medições futuras.
+    `CP0 Compare` e lotes de até 128 ciclos com RSP ativo, sincronizando exatamente o RSP ao tocar
+    SP/DP/MI ou DMEM/IMEM), além de avanço rápido em laços de espera ociosa da CPU (`idleSkips`),
+    `effectiveCycleCount()` expondo os MIPS do VR4300 na barra de status e AI em lotes com saldo
+    fracionário em ring buffer primitivo `int[2]` sem alocação.
+  - **Renderização:** rasterizador RDP em software (`320 × 240` e `640 × 480` com 4 amostras/pixel e
+    filtro 3 pontos) e backend OpenGL 3.3+/4.4 (`N64GlBackend` com batching de triângulos, VBO persistente,
+    uber-shader + shaders especializados assíncronos do Color Combiner, `TEXEL0`+`TEXEL1`, `CVG_X_ALPHA`,
+    cache de texturas indexado por hash + wrap + filtro, PBO triplo assíncrono e tela larga `16:9`
+    sincronizada com `DisplayPanel`).
   - **Saves e BIOS:** boot HLE como padrão (identificação do IPL3 por CRC32 com cópia inicial de
     1 MiB para variantes conhecidas ou execução direta na DMEM); `pif.rom` (1.984 bytes) opcional e
     inspecionada sem execução do firmware; detecção automática de save (`SaveType.AUTO` via
@@ -619,6 +647,30 @@ Esta política vale para **toda nova integração de console** e para **toda gra
 - **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
   - **Dolphin** (*Emulated CPU Clock Override* opcional por console e por jogo, desligado por padrão com aviso explícito de impacto no tempo interno do jogo).
   - **Citra / Azahar** (*CPU Clock Percentage* configurável por jogo com preservação da razão interna de ticks da CPU emulada).
+
+---
+
+## Auditoria da Cadeia GX do GameCube, 11 Formatos de Textura, Mipmaps e Invalidação por Página (Roadmap Mestre · Marco B1 — implementação limpa MIT)
+
+- **Escopo:** auditoria ponta a ponta da cadeia GX do GameCube em `GameCubeMemory`, `FlipperGpu`, `FlipperShaderGen`, `VkImageTarget`, `VkTextureCache`, `GlTextureCache`, `GameCubeVulkanBackend` e `GameCubeGlBackend`, validada por `MarcoB1GameCubeGxAuditTest`.
+- **Documentação técnica pública consultada:**
+  - [YAGCD — Yet Another GameCube Documentation](https://www.gc-forever.com/yagcd/) — §7.1–§7.2 (XF Dual-Tex RAM `0x0500..0x05FF` e transformação de coordenadas de textura `XF 0x1040` + `MATIDX_REG_A/B`), §8.1–§8.2 (formatos de textura em ladrilhos `I4`, `I8`, `IA4`, `IA8`, `RGB565`, `RGB5A3`, `RGBA8`, `CI4`, `CI8`, `CI14X2`, `CMPR`, contagem de 11 bits em `BP 0x65` `TX_LOADTLUT1`, mipmaps consecutivos em MEM1 e `TX_SETMODE0/1` `minFilter`/`magFilter`/`minLod`/`maxLod`), §8.3 (tabelas de troca TEV `BP 0xF6..0xFD` + `rswap`/`tswap`, registradores TEV assinados de 11 bits `[-1024, +1023]`, modo de comparação `bias = 3` `R8`/`GR16`/`BGR24`/`RGB8`, fatores de mistura `PE_CMODE0` `BP 0x41` com `SRC=DST_COLOR`/`ONE_MINUS_DST_COLOR` e máscaras `COLOR_UPDATE`/`ALPHA_UPDATE`, `PE_CONTROL` `BP 0x43` `ZCOMPLOC`, cópias `EFB→TEX` `BP 0x52` formatos `0x0..0xC` + bit 15 `intensityFmt` + bit 10 `halfScale` + stride `BP 0x4D`, e registradores de filtro de cópia `BP 0x01..0x04`/`0x53`/`0x54`).
+  - *Vulkan 1.1+ Specification* (`vkCmdClearAttachments` para limpeza exata de sub-retângulo dentro de render pass, `vkCmdCopyBufferToImage` multi-nível com barreira de sub-recurso abrangendo todos os `mipLevels`, e `VkSamplerCreateInfo` com `mipmapMode`/`minLod`/`maxLod`) e *OpenGL 3.3 Core Specification* (`GL_TEXTURE_BASE_LEVEL`/`MAX_LEVEL`, `GL_TEXTURE_MIN_LOD`/`MAX_LOD`, `glColorMask`).
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (rastreamento por página de memória para invalidação de cache de texturas em escritas de CPU/DMA sem re-hashear texturas intactas, atualização in-place de texturas GPU evitando destruição em rajadas de `BP 0x66`, e verificação por decodificador de referência CPU nos 11 formatos).
+
+---
+
+## Validação Vulkan (Khronos Core + Sync), Equivalência Vulkan vs. OpenGL e Qualidade Gráfica (Roadmap Mestre · Marco B2 — implementação limpa MIT)
+
+- **Escopo:** instrumentação `VK_EXT_debug_utils` e correções de validação/sincronização em `VkContext`, `VkImageTarget`, `VkSwapchainWindow`, `GameCubeVulkanBackend` e `N3dsVulkanBackend`; correção de alfa opaco no scanout XFB (`GameCubeVulkanBackend`, `GameCubeGlBackend`, `GlFramebuffer`, `GameCubeConsole`, `FrameDumpExporter`); paridade de shaders/blend/filtros 3DS em `PicaShaderGen`, `N3dsVulkanBackend` e `N3dsGlBackend`; revisão de `Tela → Qualidade gráfica` (`GraphicsQuality`, `PixelScaler`, `DisplayPanel`, `QualityDialog`, `EmulatorWindow`) e suíte `MarcoB2VulkanEquivalenceAndQualityTest`.
+- **Documentação técnica pública consultada:**
+  - *Khronos Vulkan 1.1–1.4 Specification & Validation Layers* (`VK_LAYER_KHRONOS_validation`, `VK_EXT_debug_utils`, `VUID-vkCreateDevice-ppEnabledExtensionNames-01387`, `VUID-vkResetDescriptorPool-descriptorPool-00313`, `VUID-vkQueueSubmit-pSignalSemaphores-00067`, regras de sincronização `TRANSFER_WRITE → TRANSFER_WRITE` e aquisição de swapchain na etapa `TRANSFER`, aspectos `DEPTH | STENCIL` para formatos combinados `D24_UNORM_S8_UINT`).
+  - [YAGCD](https://www.gc-forever.com/yagcd/) (saída XFB YUYV 4:2:2 opaca no scanout VI, independente de `PE_CMODE0.ALPHA_UPDATE` no EFB) e [3dbrew — GPU/Internal Registers](https://www.3dbrew.org/wiki/GPU/Internal_Registers) (escala de saída TEV `GPUREG_TEXENV*_SCALE`, `GPUREG_TEXUNIT0_PARAM`, `GPUREG_BLEND_FUNC` e comparação inteira de 8 bits em `GPUREG_FRAGOP_ALPHA_TEST`).
+  - Especificação pública dos algoritmos **Scale2x / EPX** (*Eric's Pixel Expansion*, Eric Johnston) para ampliação 2D de pixel art sem borramento, implementada do zero em `PixelScaler.java`.
+- **Emuladores usados como inspiração (apenas ideias/técnicas públicas, zero cópia ou tradução de código):**
+  - **Dolphin** (validação contínua sob `VK_LAYER_KHRONOS_validation`, pipelines especializados assíncronos com uber-shader de contingência e separação limpa entre EFB RGBA e scanout XFB opaco).
+  - **Citra / Azahar** (equivalência de shaders TEV/alpha-test/blend entre os backends Vulkan e OpenGL do PICA200).
 
 ---
 

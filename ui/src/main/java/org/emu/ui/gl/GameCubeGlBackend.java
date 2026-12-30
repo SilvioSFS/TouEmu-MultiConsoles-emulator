@@ -38,16 +38,24 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         float[] verts = new float[2048];
         final int[] bpRegs = new int[256];
         final int[] tevReg = new int[4];
+        final float[] tevRegFloat = new float[16];
         final int[] konst = new int[4];
+        boolean cmode0Written;
         int texMask;
         final long[] texKey = new long[8];
         final int[] texW = new int[8];
         final int[] texH = new int[8];
+        final int[] texMipLevels = new int[8];
         final int[] texHash = new int[8];
         final int[] texWrapS = new int[8];
         final int[] texWrapT = new int[8];
+        final boolean[] texMagLinear = new boolean[8];
+        final boolean[] texMinLinear = new boolean[8];
+        final boolean[] texMipLinear = new boolean[8];
+        final float[] texMinLod = new float[8];
+        final float[] texMaxLod = new float[8];
         final boolean[] texUploadNeeded = new boolean[8];
-        final int[][] texPixels = new int[8][];
+        final int[][][] texMipPixels = new int[8][11][];
         final float[] uvScale = new float[16];
     }
 
@@ -85,6 +93,7 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
     private int batchFloatPos;
     private int batchNumStages;
     private int batchTexGen = -1;
+    private int batchMemWriteGen = -1;
     private long batchedDrawMerges;
 
     private final int[] colEnvScratch = new int[16];
@@ -109,7 +118,7 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         int[] handles = new int[2]; // uberProgram, vao
         context.runSync(() -> {
             GlShaderLibrary lib = new GlShaderLibrary(context, diskCache);
-            int uber = lib.getOrCompileSync("gc", "tev_uber_v5",
+            int uber = lib.getOrCompileSync("gc", "tev_uber_v6",
                     FlipperShaderGen.VERTEX_SHADER, FlipperShaderGen.UBER_FRAGMENT_SHADER);
             if (uber == 0) {
                 lib.close();
@@ -175,11 +184,13 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
     }
 
     private static GlShaderLibrary.PredictableVariant makeVariant(int stages, int[] bp, int texMask) {
+        FlipperGpu.normalizeKselSwaps(bp, false);
         String key = FlipperShaderGen.stateKey(stages, bp, texMask);
         int[] col = new int[stages];
         int[] alp = new int[stages];
         int[] tref = new int[stages];
         int[] ksel = new int[8];
+        System.arraycopy(bp, 0xF6, ksel, 0, 8);
         for (int s = 0; s < stages; s++) {
             col[s] = bp[0xC0 + s * 2];
             alp[s] = bp[0xC1 + s * 2];
@@ -208,6 +219,7 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         batchPkt = null;
         batchFloatPos = 0;
         batchTexGen = -1;
+        batchMemWriteGen = -1;
         inFlightAsync = 0;
         emulTexState.clear();
         context.runSync(() -> {
@@ -223,6 +235,7 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
     public void invalidateTextureCache() {
         flushBatch();
         batchTexGen = -1;
+        batchMemWriteGen = -1;
         emulTexState.clear();
     }
 
@@ -257,6 +270,7 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
             int glH = Math.max(0, sh * scale);
             GL11.glEnable(GL11.GL_SCISSOR_TEST);
             GL11.glScissor(glX, glY, glW, glH);
+            GL11.glColorMask(true, true, true, true);
             float a = ((clearArgb >>> 24) & 0xFF) / 255.0f;
             float r = ((clearArgb >>> 16) & 0xFF) / 255.0f;
             float g = ((clearArgb >>> 8) & 0xFF) / 255.0f;
@@ -273,6 +287,7 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         framebuffer.ensureSize(FlipperGpu.EFB_WIDTH * internalScale, FlipperGpu.EFB_HEIGHT * internalScale, antiAliasing);
         framebuffer.bindForDraw();
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        GL11.glColorMask(true, true, true, true);
         float a = ((clearArgb >>> 24) & 0xFF) / 255.0f;
         float r = ((clearArgb >>> 16) & 0xFF) / 255.0f;
         float g = ((clearArgb >>> 8) & 0xFF) / 255.0f;
@@ -300,7 +315,8 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
     private boolean canMergeIntoBatch(int numStages, int[] bpRegs, int[] tevRegArgb, int[] kSrc,
                                       FlipperGpu gpu, int neededFloats) {
         if (batchPkt == null || batchFloatPos + neededFloats > MAX_BATCH_FLOATS) return false;
-        if (numStages != batchNumStages || gpu.texInvalidationGen() != batchTexGen) return false;
+        if (numStages != batchNumStages || gpu.texInvalidationGen() != batchTexGen
+                || gpu.texMemWriteGen() != batchMemWriteGen || gpu.hasWrittenCmode0() != batchPkt.cmode0Written) return false;
         int[] prev = batchPkt.bpRegs;
         if (bpRegs[0x00] != prev[0x00] || bpRegs[0x40] != prev[0x40] || bpRegs[0x41] != prev[0x41]
                 || bpRegs[0x20] != prev[0x20] || bpRegs[0x21] != prev[0x21] || bpRegs[0x59] != prev[0x59]
@@ -311,11 +327,17 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         for (int r = 0; r < 4; r++) {
             if (tevRegArgb[r] != batchPkt.tevReg[r] || kSrc[r] != batchPkt.konst[r]) return false;
         }
+        for (int k = 0; k < 8; k++) {
+            int curK = bpRegs[0xF6 + k];
+            if (!gpu.hasWrittenKsel() && (curK & 0xF) == 0 && (bpRegs[0xF6 + (k ^ 1)] & 0xF) == 0) {
+                curK |= ((k & 1) == 0 ? 0x04 : 0x0E);
+            }
+            if (curK != prev[0xF6 + k]) return false;
+        }
         for (int s = 0; s < numStages; s++) {
             if (bpRegs[0xC0 + s * 2] != prev[0xC0 + s * 2]
                     || bpRegs[0xC1 + s * 2] != prev[0xC1 + s * 2]) return false;
-            if ((s & 1) == 0 && (bpRegs[0x28 + (s >>> 1)] != prev[0x28 + (s >>> 1)]
-                    || bpRegs[0xF6 + (s >>> 1)] != prev[0xF6 + (s >>> 1)])) return false;
+            if ((s & 1) == 0 && bpRegs[0x28 + (s >>> 1)] != prev[0x28 + (s >>> 1)]) return false;
         }
         int mask = batchPkt.texMask;
         for (int m = 0; m < 8; m++) {
@@ -324,6 +346,7 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
                     || bpRegs[FlipperGpu.texImage3Reg(m)] != prev[FlipperGpu.texImage3Reg(m)]
                     || bpRegs[FlipperGpu.texTlutReg(m)] != prev[FlipperGpu.texTlutReg(m)]
                     || bpRegs[FlipperGpu.texMode0Reg(m)] != prev[FlipperGpu.texMode0Reg(m)]
+                    || bpRegs[FlipperGpu.texMode1Reg(m)] != prev[FlipperGpu.texMode1Reg(m)]
                     || bpRegs[0x30 + m * 2] != prev[0x30 + m * 2]
                     || bpRegs[0x31 + m * 2] != prev[0x31 + m * 2]) {
                 return false;
@@ -377,8 +400,27 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         if (floatPos == 0) return;
 
         System.arraycopy(bpRegs, 0, pkt.bpRegs, 0, Math.min(bpRegs.length, pkt.bpRegs.length));
+        gpu.normalizeKselSwaps(pkt.bpRegs);
         System.arraycopy(tevRegArgb, 0, pkt.tevReg, 0, Math.min(tevRegArgb.length, pkt.tevReg.length));
+        int[] signedRegs = gpu.tevRegSigned();
+        for (int r = 0; r < 4; r++) {
+            int argb = tevRegArgb[r];
+            int sr = signedRegs[r * 4], sg = signedRegs[r * 4 + 1], sb = signedRegs[r * 4 + 2], sa = signedRegs[r * 4 + 3];
+            int packed = (clamp255(sa) << 24) | (clamp255(sr) << 16) | (clamp255(sg) << 8) | clamp255(sb);
+            if (packed == argb) {
+                pkt.tevRegFloat[r * 4]     = sr * (1.0f / 255.0f);
+                pkt.tevRegFloat[r * 4 + 1] = sg * (1.0f / 255.0f);
+                pkt.tevRegFloat[r * 4 + 2] = sb * (1.0f / 255.0f);
+                pkt.tevRegFloat[r * 4 + 3] = sa * (1.0f / 255.0f);
+            } else {
+                pkt.tevRegFloat[r * 4]     = ((argb >>> 16) & 0xFF) * (1.0f / 255.0f);
+                pkt.tevRegFloat[r * 4 + 1] = ((argb >>> 8) & 0xFF) * (1.0f / 255.0f);
+                pkt.tevRegFloat[r * 4 + 2] = (argb & 0xFF) * (1.0f / 255.0f);
+                pkt.tevRegFloat[r * 4 + 3] = ((argb >>> 24) & 0xFF) * (1.0f / 255.0f);
+            }
+        }
         System.arraycopy(kSrc, 0, pkt.konst, 0, Math.min(kSrc.length, pkt.konst.length));
+        pkt.cmode0Written = gpu.hasWrittenCmode0();
 
         // Capture & decode any dirty/new textures deterministically on the emulation thread
         // (prevents MEM1/BP/TLUT writes from racing with async GL execution).
@@ -403,25 +445,49 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
             if (w <= 0 || h <= 0 || w > 1024 || h > 1024) continue;
             int tlut = bpRegs[FlipperGpu.texTlutReg(m)];
             int mode0 = bpRegs[FlipperGpu.texMode0Reg(m)];
+            int mode1 = bpRegs[FlipperGpu.texMode1Reg(m)];
+            int mipLevels = FlipperGpu.mipLevelCount(m, bpRegs);
             long key = ((long) img3 << 32) ^ Integer.toUnsignedLong(img0) ^ ((long) (tlut & 0xFFF) << 52);
+            gpu.textureMemoryVersion(m, bpRegs);
             int hash = gpu.textureContentHash(m, bpRegs);
-            long stateTag = ((long) w << 48) | ((long) h << 32) | Integer.toUnsignedLong(hash);
+            long stateTag = ((long) w << 48) | ((long) h << 36) | ((long) mipLevels << 32) | Integer.toUnsignedLong(hash);
             Long prevTag = emulTexState.get(key);
             if (prevTag == null || prevTag != stateTag) {
-                int needed = w * h;
-                if (pkt.texPixels[m] == null || pkt.texPixels[m].length < needed) {
-                    pkt.texPixels[m] = new int[needed];
+                boolean ok = true;
+                for (int l = 0; l < mipLevels; l++) {
+                    int mw = Math.max(1, w >>> l);
+                    int mh = Math.max(1, h >>> l);
+                    int needed = mw * mh;
+                    if (pkt.texMipPixels[m][l] == null || pkt.texMipPixels[m][l].length < needed) {
+                        pkt.texMipPixels[m][l] = new int[needed];
+                    }
+                    if (gpu.decodeTextureMipLevel(m, l, bpRegs, pkt.texMipPixels[m][l]) == 0) {
+                        ok = false;
+                        break;
+                    }
                 }
-                if (gpu.decodeTextureToArgb(m, bpRegs, pkt.texPixels[m]) == 0) continue;
+                if (!ok) continue;
                 pkt.texUploadNeeded[m] = true;
                 emulTexState.put(key, stateTag);
             }
+            int minF = (mode0 >>> 5) & 7;
+            boolean hwMagLin = (mode0 & 0x10) != 0;
+            boolean hwMinLin = (minF >= 4);
+            boolean hwMipLin = (minF == 2 || minF == 6);
+            float minLod = mipLevels > 1 ? Math.min(mipLevels - 1, (mode1 & 0xFF) / 16.0f) : 0.0f;
+            float maxLod = mipLevels > 1 ? Math.min(mipLevels - 1, ((mode1 >>> 8) & 0xFF) / 16.0f) : 0.0f;
             pkt.texKey[m] = key;
             pkt.texW[m] = w;
             pkt.texH[m] = h;
+            pkt.texMipLevels[m] = mipLevels;
             pkt.texHash[m] = hash;
             pkt.texWrapS[m] = mapWrapMode(mode0 & 3);
             pkt.texWrapT[m] = mapWrapMode((mode0 >>> 2) & 3);
+            pkt.texMagLinear[m] = textureFiltering || hwMagLin;
+            pkt.texMinLinear[m] = textureFiltering || hwMinLin;
+            pkt.texMipLinear[m] = hwMipLin;
+            pkt.texMinLod[m] = minLod;
+            pkt.texMaxLod[m] = Math.max(minLod, maxLod);
             pkt.uvScale[m * 2] = gpu.uvScaleS(m, coord, bpRegs);
             pkt.uvScale[m * 2 + 1] = gpu.uvScaleT(m, coord, bpRegs);
             texMask |= (1 << m);
@@ -431,6 +497,7 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         batchFloatPos = floatPos;
         batchNumStages = numStages;
         batchTexGen = gpu.texInvalidationGen();
+        batchMemWriteGen = gpu.texMemWriteGen();
     }
 
     private static int emitPrimitive(float[] dst, int pos, int primType, int n,
@@ -503,6 +570,9 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
             pipelineState.setDepth(false, GL11.GL_LEQUAL, false);
         }
         int blendMode = bpRegs[0x41];
+        boolean colorUpdate = !pkt.cmode0Written || (blendMode & 8) != 0;
+        boolean alphaUpdate = !pkt.cmode0Written || (blendMode & 16) != 0;
+        GL11.glColorMask(colorUpdate, colorUpdate, colorUpdate, alphaUpdate);
         if ((blendMode & 1) != 0) {
             boolean subtract = (blendMode & (1 << 11)) != 0;
             int srcFactor = mapBlendFactor((blendMode >>> 8) & 7, true);
@@ -551,12 +621,8 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         pipelineState.useProgram(prog);
         int locGpuXform = shaders.uniformLocation(prog, "uUseGpuTransform");
         if (locGpuXform >= 0) GL20.glUniform1i(locGpuXform, 0);
+        System.arraycopy(pkt.tevRegFloat, 0, tevRegFloat, 0, 16);
         for (int r = 0; r < 4; r++) {
-            int argb = tevRegArgb[r];
-            tevRegFloat[r * 4] = ((argb >>> 16) & 0xFF) / 255.0f;
-            tevRegFloat[r * 4 + 1] = ((argb >>> 8) & 0xFF) / 255.0f;
-            tevRegFloat[r * 4 + 2] = (argb & 0xFF) / 255.0f;
-            tevRegFloat[r * 4 + 3] = ((argb >>> 24) & 0xFF) / 255.0f;
             int kargb = konstArgb[r];
             tevKonstFloat[r * 4] = ((kargb >>> 16) & 0xFF) / 255.0f;
             tevKonstFloat[r * 4 + 1] = ((kargb >>> 8) & 0xFF) / 255.0f;
@@ -614,26 +680,32 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         long key = pkt.texKey[map];
         int w = pkt.texW[map];
         int h = pkt.texH[map];
+        int mipLevels = pkt.texMipLevels[map];
         int hash = pkt.texHash[map];
         int wrapS = pkt.texWrapS[map];
         int wrapT = pkt.texWrapT[map];
         if (!pkt.texUploadNeeded[map]) {
-            int texId = textureCache.lookup(key, w, h, hash);
+            int texId = textureCache.lookup(key, w, h, mipLevels, hash);
             if (texId != 0) {
                 pipelineState.bindTexture2D(map, texId);
-                textureCache.updateFilterAndWrap(texId, textureFiltering, wrapS, wrapT);
+                textureCache.updateSamplerParams(texId, mipLevels, pkt.texMagLinear[map], pkt.texMinLinear[map],
+                        pkt.texMipLinear[map], wrapS, wrapT, pkt.texMinLod[map], pkt.texMaxLod[map]);
                 return true;
             }
-            if (pkt.texPixels[map] == null || pkt.texPixels[map].length < w * h) {
+            if (pkt.texMipPixels[map][0] == null || pkt.texMipPixels[map][0].length < w * h) {
                 return false;
             }
         }
         GL13.glActiveTexture(GL13.GL_TEXTURE0 + map);
-        int uploaded = textureCache.uploadArgb(key, w, h, hash, pkt.texPixels[map], textureFiltering, wrapS, wrapT);
+        int uploaded = textureCache.uploadArgbMipmaps(key, w, h, mipLevels, hash, pkt.texMipPixels[map],
+                pkt.texMagLinear[map], pkt.texMinLinear[map], pkt.texMipLinear[map],
+                wrapS, wrapT, pkt.texMinLod[map], pkt.texMaxLod[map]);
         pipelineState.markTextureUnitDirty(map);
         pipelineState.bindTexture2D(map, uploaded);
         return true;
     }
+
+    private static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
     private static int mapWrapMode(int flipperWrap) {
         return switch (flipperWrap & 3) {
@@ -702,6 +774,7 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
         inFlightAsync++;
         context.submitAsync(() -> {
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GL11.glColorMask(true, true, true, true);
             framebuffer.resolveToColorTexture();
             xfbFramebuffer.ensureSize(640, 480, false);
             int scale = internalScale;
@@ -723,7 +796,13 @@ public final class GameCubeGlBackend implements FlipperGlBackend, GraphicsBacken
     public boolean presentXfbArgb(int xfbPhys, int[] dstArgb, int dstW, int dstH) {
         if (closed || !xfbHasContent) return false;
         flushBatch();
-        context.runSync(() -> xfbFramebuffer.readArgbAsyncPbo(dstArgb, dstW, dstH, true));
+        context.runSync(() -> {
+            xfbFramebuffer.readArgbAsyncPbo(dstArgb, dstW, dstH, true);
+            int total = Math.min(dstArgb.length, dstW * dstH);
+            for (int i = 0; i < total; i++) {
+                dstArgb[i] |= 0xFF00_0000;
+            }
+        });
         inFlightAsync = 0;
         return true;
     }

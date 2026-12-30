@@ -18,6 +18,9 @@ public final class Main {
     }
 
     public static void main(String[] args) {
+        if (Runtime.version().feature() >= 25 && System.getProperty("org.lwjgl.system.memoryBackend") == null) {
+            System.setProperty("org.lwjgl.system.memoryBackend", "ffm");
+        }
         String biosDirectory = null;
         Path rom = null;
         Path sceneDir = null;

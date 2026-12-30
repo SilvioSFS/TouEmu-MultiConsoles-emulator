@@ -156,6 +156,7 @@ final class UiText {
             Esticar|Stretch
             Filtro|Filter
             Qualidade gráfica|Graphics quality
+            Abra uma ROM para configurar (disponível em GBA, GBC e NES; DS, N64, GameCube e 3DS seguem em desenvolvimento).|Open a ROM to configure (available on GBA, GBC, and NES; DS, N64, GameCube, and 3DS are still in development).
             Melhorada|Enhanced
             Alta|High
             Ajustes avançados…|Advanced settings…
@@ -265,6 +266,44 @@ final class UiText {
             Marcar cena problemática…|Mark problematic scene…
             Marcar cena problemática|Mark problematic scene
             Cena problemática salva|Problematic scene saved
+            Áudio abaixo de 90%|Audio below 90%
+            Silenciar abaixo de 90% (padrão)|Mute below 90% (default)
+            Desacelerar o áudio|Slow down audio
+            Deixar como está|Leave as is
+            Desempenho|Performance
+            Relógio da CPU emulada (GC/3DS)…|Emulated CPU clock (GC/3DS)…
+            Modo desenvolvedor|Developer mode
+            Painel de diagnóstico…|Diagnostics panel…
+            Diagnóstico do controle…|Controller diagnostics…
+            Diagnóstico do controle|Controller diagnostics
+            Mapear controle…|Map controller…
+            Mapear controle|Map controller
+            Controle|Controller
+            Copiar relatório|Copy report
+            Copiar relatório de diagnóstico|Copy diagnostic report
+            Relatório copiado para a área de transferência.|Report copied to clipboard.
+            Nenhum controle conectado. Conecte por USB ou Bluetooth; esta tela atualiza sozinha.|No controller connected. Connect via USB or Bluetooth; this screen updates automatically.
+            Nenhum controle conectado.|No controller connected.
+            Conecte um controle por USB ou Bluetooth para mapear.|Connect a controller via USB or Bluetooth to map it.
+            Controle desconectado. Reconecte para continuar o mapeamento.|Controller disconnected. Reconnect to continue mapping.
+            Pular|Skip
+            Desfazer|Undo
+            Salvar perfil|Save profile
+            Mapeamento concluído|Mapping complete
+            Clique em "Salvar perfil" para gravar o perfil deste controle.|Click "Save profile" to store this controller's profile.
+            Jogador 3|Player 3
+            Jogador 4|Player 4
+            Conectado|Connected
+            Controller Pak (32 KiB)|Controller Pak (32 KiB)
+            Rumble Pak|Rumble Pak
+            Teclado e controles sem atribuição|Keyboard and unassigned controllers
+            Teclado e controle desconectado|Keyboard and disconnected controller
+            Automático + teclado|Automatic + keyboard
+            Somente teclado|Keyboard only
+            Controle desconectado|Disconnected controller
+            Zona morta esq. (%)|Left dead zone (%)
+            Zona morta dir. (%)|Right dead zone (%)
+            Intensidade da vibração (%)|Rumble intensity (%)
             """);
     private static final Map<String, String> PREFIXES = read("""
             Carregando |Loading 

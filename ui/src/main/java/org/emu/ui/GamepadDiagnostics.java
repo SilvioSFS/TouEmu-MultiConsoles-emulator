@@ -68,6 +68,7 @@ final class GamepadDiagnostics extends JDialog {
         south.add(actions, BorderLayout.SOUTH);
         content.add(south, BorderLayout.SOUTH);
         setContentPane(content);
+        UiText.translate(this);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowOpened(WindowEvent event) {
@@ -106,10 +107,10 @@ final class GamepadDiagnostics extends JDialog {
         }
         GamepadBackend.Gamepad pad = selected();
         if (pad == null) {
-            report.setText("Nenhum controle conectado. Conecte por USB ou Bluetooth; esta tela atualiza sozinha.");
+            report.setText(UiText.text("Nenhum controle conectado. Conecte por USB ou Bluetooth; esta tela atualiza sozinha."));
         } else {
             selectedKey = pad.device().key();
-            report.setText(describe(pad));
+            report.setText(formatReport(pad, controller.assignedPlayerLabel(pad), controller.hasSavedProfile(pad)));
         }
     }
 
@@ -123,17 +124,22 @@ final class GamepadDiagnostics extends JDialog {
                 .orElseGet(() -> controller.gamepads().stream().findFirst().orElse(null));
     }
 
-    private static String describe(GamepadBackend.Gamepad pad) {
+    static String formatReport(GamepadBackend.Gamepad pad, String assignedPlayer, boolean hasSavedProfile) {
         StringBuilder text = new StringBuilder();
         text.append("Nome:            ").append(pad.device().name()).append('\n');
         text.append("Tipo detectado:  ").append(pad.family()).append('\n');
+        text.append("Modo / Dica:     ").append(GamepadBackend.modeHint(pad)).append('\n');
         text.append("Conexão:         ").append(switch (pad.connection()) {
             case WIRED -> "USB (com fio)";
             case WIRELESS -> "Bluetooth (sem fio)";
             case UNKNOWN -> "desconhecida";
         }).append('\n');
+        text.append("Instância SDL:   ").append(Integer.toUnsignedString(pad.id())).append('\n');
+        text.append("VID:PID:         ").append(GamepadBackend.formatVidPid(pad.guid())).append('\n');
         text.append("GUID:            ").append(pad.guid()).append('\n');
         text.append("Chave do perfil: ").append(pad.device().key()).append('\n');
+        text.append("Jogador:         ").append(assignedPlayer == null || assignedPlayer.isBlank() ? "Automático (Jogador 1)" : assignedPlayer).append('\n');
+        text.append("Perfil ativo:    ").append(hasSavedProfile ? "Personalizado (salvo)" : "Padrão").append('\n');
         text.append("Mapeamento SDL:  ").append(pad.standardized() ? "padrão da biblioteca" : "genérico (bruto)").append('\n');
         text.append("Vibração:        ").append(pad.rumble() ? "suportada" : "não suportada").append('\n');
         text.append("Bateria:         ").append(pad.batteryPercent() < 0 ? "desconhecida"

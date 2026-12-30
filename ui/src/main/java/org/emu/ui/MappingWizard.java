@@ -41,8 +41,8 @@ final class MappingWizard extends JDialog {
     private List<ControlAction> actions = List.of();
     private InputBindings working = InputBindings.defaults(1);
     private boolean standardized;
+    private final EdgeDetector edgeDetector = new EdgeDetector();
     private int step;
-    private Set<PadControl> previous = Set.of();
 
     MappingWizard(Window owner, InputController controller) {
         super(owner, "Mapear controle", ModalityType.APPLICATION_MODAL);
@@ -80,6 +80,7 @@ final class MappingWizard extends JDialog {
         south.add(actionsPanel, BorderLayout.SOUTH);
         content.add(south, BorderLayout.SOUTH);
         setContentPane(content);
+        UiText.translate(this);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowOpened(WindowEvent event) {
@@ -155,20 +156,23 @@ final class MappingWizard extends JDialog {
         working = settings.bindings(null, 1, device);
         actions = actionList();
         step = 0;
-        previous = Set.of();
+        edgeDetector.reset();
         updateUi();
     }
 
-    private static List<ControlAction> actionList() {
+    static List<ControlAction> actionList() {
         InputBindings base = InputBindings.defaults(null, 1);
         List<ControlAction> list = new ArrayList<>();
         for (ControlAction action : ControlAction.values()) {
             if (ControlAction.SHORTCUTS.contains(action) || action == ControlAction.STICK_UP
                     || action == ControlAction.STICK_DOWN || action == ControlAction.STICK_LEFT
-                    || action == ControlAction.STICK_RIGHT) {
+                    || action == ControlAction.STICK_RIGHT || action == ControlAction.C_UP
+                    || action == ControlAction.C_DOWN || action == ControlAction.C_LEFT
+                    || action == ControlAction.C_RIGHT) {
                 continue;
             }
-            if (base.standard().containsKey(action) || base.raw().containsKey(action)) {
+            if (base.standard().containsKey(action) || base.raw().containsKey(action)
+                    || action == ControlAction.X || action == ControlAction.Y || action == ControlAction.Z) {
                 list.add(action);
             }
         }
@@ -184,9 +188,7 @@ final class MappingWizard extends JDialog {
     }
 
     private void poll() {
-        if (devices.getItemCount() != available.size()) {
-            refreshDevices();
-        }
+        refreshDevices();
         GamepadBackend.Gamepad pad = pad();
         if (pad == null) {
             hint.setText(UiText.text("Controle desconectado. Reconecte para continuar o mapeamento."));
@@ -198,14 +200,29 @@ final class MappingWizard extends JDialog {
         if (step >= actions.size()) {
             return;
         }
-        Set<PadControl> now = pad.controls(working);
-        Set<PadControl> fresh = new HashSet<>(now);
-        fresh.removeAll(previous);
-        previous = now;
-        if (!fresh.isEmpty()) {
-            PadControl control = fresh.stream()
+        PadControl capturedNow = edgeDetector.next(pad.controls(working));
+        if (capturedNow != null) {
+            apply(capturedNow);
+        }
+    }
+
+    /** Edge-triggered capture keeping {@code previous = now} so holding a button never cascades across steps. */
+    static final class EdgeDetector {
+        private Set<PadControl> previous = Set.of();
+
+        void reset() {
+            previous = Set.of();
+        }
+
+        PadControl next(Set<PadControl> now) {
+            Set<PadControl> fresh = new HashSet<>(now);
+            fresh.removeAll(previous);
+            previous = Set.copyOf(now);
+            if (fresh.isEmpty()) {
+                return null;
+            }
+            return fresh.stream()
                     .min(Comparator.comparing(PadControl::kind).thenComparingInt(PadControl::index)).orElseThrow();
-            apply(control);
         }
     }
 
@@ -215,7 +232,6 @@ final class MappingWizard extends JDialog {
         }
         write(actions.get(step), control);
         step++;
-        previous = Set.of();
         updateUi();
     }
 
@@ -238,14 +254,14 @@ final class MappingWizard extends JDialog {
         (standardized ? standard : raw).remove(action);
         working = new InputBindings(working.keys(), standard, raw, working.deadZoneLeft(), working.deadZoneRight(),
                 working.triggerThreshold());
-        previous = Set.of();
+        edgeDetector.reset();
         updateUi();
     }
 
     private void skip() {
         if (step < actions.size()) {
             step++;
-            previous = Set.of();
+            edgeDetector.reset();
             updateUi();
         }
     }

@@ -58,3 +58,5 @@ VulkanSDK-*.exe
 *.spv
 
 android/dist/
+__pycache__/
+*.pyc

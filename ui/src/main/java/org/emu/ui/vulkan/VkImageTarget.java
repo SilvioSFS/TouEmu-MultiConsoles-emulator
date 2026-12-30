@@ -121,13 +121,16 @@ public final class VkImageTarget implements AutoCloseable {
                 this.depthImage = pImg.get(0);
                 this.depthAlloc = pAlloc.get(0);
 
+                int depthAspect = ctx.depthFormat() == VK10.VK_FORMAT_D24_UNORM_S8_UINT
+                        ? (VK10.VK_IMAGE_ASPECT_DEPTH_BIT | VK10.VK_IMAGE_ASPECT_STENCIL_BIT)
+                        : VK10.VK_IMAGE_ASPECT_DEPTH_BIT;
                 VkImageViewCreateInfo dvi = VkImageViewCreateInfo.calloc(stack)
                         .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
                         .image(depthImage)
                         .viewType(VK10.VK_IMAGE_VIEW_TYPE_2D)
                         .format(ctx.depthFormat());
                 dvi.subresourceRange()
-                        .aspectMask(VK10.VK_IMAGE_ASPECT_DEPTH_BIT)
+                        .aspectMask(depthAspect)
                         .baseMipLevel(0).levelCount(1)
                         .baseArrayLayer(0).layerCount(1);
                 VkContext.check(VK10.vkCreateImageView(ctx.device(), dvi, null, pView), "vkCreateImageView(depth)");
@@ -199,6 +202,11 @@ public final class VkImageTarget implements AutoCloseable {
     }
 
     public static void transitionImage(VkCommandBuffer cmd, long image, int aspectMask, int oldLayout, int newLayout) {
+        transitionImage(cmd, image, aspectMask, oldLayout, newLayout, 1);
+    }
+
+    public static void transitionImage(VkCommandBuffer cmd, long image, int aspectMask, int oldLayout, int newLayout,
+                                       int mipLevels) {
         if (oldLayout == newLayout) return;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             int srcStage, dstStage, srcAccess, dstAccess;
@@ -268,15 +276,23 @@ public final class VkImageTarget implements AutoCloseable {
                     .image(image);
             bar.subresourceRange()
                     .aspectMask(aspectMask)
-                    .baseMipLevel(0).levelCount(1)
+                    .baseMipLevel(0).levelCount(Math.max(1, mipLevels))
                     .baseArrayLayer(0).layerCount(1);
             VK10.vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, null, null, bar);
         }
     }
 
     public void clear(VkCommandBuffer cmd, int argb, float depthValue) {
+        clear(cmd, argb, depthValue, withDepth);
+    }
+
+    public void clear(VkCommandBuffer cmd, int argb, float depthValue, boolean clearDepth) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            transitionColor(cmd, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            if (colorLayout == VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+                transferWriteBarrier(cmd, colorImage, VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+            } else {
+                transitionColor(cmd, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            }
             VkClearColorValue cc = VkClearColorValue.calloc(stack);
             cc.float32(0, ((argb >>> 16) & 0xFF) / 255f);
             cc.float32(1, ((argb >>> 8) & 0xFF) / 255f);
@@ -288,14 +304,18 @@ public final class VkImageTarget implements AutoCloseable {
                     .baseArrayLayer(0).layerCount(1);
             VK10.vkCmdClearColorImage(cmd, colorImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, cc, cr);
 
-            if (withDepth) {
-                transitionDepth(cmd, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-                VkClearDepthStencilValue cd = VkClearDepthStencilValue.calloc(stack)
-                        .depth(depthValue).stencil(0);
+            if (withDepth && clearDepth) {
                 int aspect = VK10.VK_IMAGE_ASPECT_DEPTH_BIT;
                 if (ctx.depthFormat() == VK10.VK_FORMAT_D24_UNORM_S8_UINT) {
                     aspect |= VK10.VK_IMAGE_ASPECT_STENCIL_BIT;
                 }
+                if (depthLayout == VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+                    transferWriteBarrier(cmd, depthImage, aspect);
+                } else {
+                    transitionDepth(cmd, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                }
+                VkClearDepthStencilValue cd = VkClearDepthStencilValue.calloc(stack)
+                        .depth(depthValue).stencil(0);
                 VkImageSubresourceRange dr = VkImageSubresourceRange.calloc(stack)
                         .aspectMask(aspect)
                         .baseMipLevel(0).levelCount(1)
@@ -306,12 +326,37 @@ public final class VkImageTarget implements AutoCloseable {
         }
     }
 
+    private static void transferWriteBarrier(VkCommandBuffer cmd, long image, int aspectMask) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageMemoryBarrier.Buffer bar = VkImageMemoryBarrier.calloc(1, stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER)
+                    .srcAccessMask(VK10.VK_ACCESS_TRANSFER_WRITE_BIT)
+                    .dstAccessMask(VK10.VK_ACCESS_TRANSFER_WRITE_BIT)
+                    .oldLayout(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                    .newLayout(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .image(image);
+            bar.subresourceRange()
+                    .aspectMask(aspectMask)
+                    .baseMipLevel(0).levelCount(1)
+                    .baseArrayLayer(0).layerCount(1);
+            VK10.vkCmdPipelineBarrier(cmd,
+                    VK10.VK_PIPELINE_STAGE_TRANSFER_BIT, VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    0, null, null, bar);
+        }
+    }
+
     /** GPU-to-GPU blit from this target into {@code dst} (supports scaling and optional Y-flip). */
     public void blitTo(VkCommandBuffer cmd, VkImageTarget dst,
                        int sx0, int sy0, int sx1, int sy1,
                        int dx0, int dy0, int dx1, int dy1, boolean linear) {
         transitionColor(cmd, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        dst.transitionColor(cmd, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        if (dst.colorLayout == VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+            transferWriteBarrier(cmd, dst.colorImage, VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+        } else {
+            dst.transitionColor(cmd, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkImageBlit.Buffer blit = VkImageBlit.calloc(1, stack);
             blit.srcSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).baseArrayLayer(0).layerCount(1);

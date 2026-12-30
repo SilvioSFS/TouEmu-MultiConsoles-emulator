@@ -5,7 +5,7 @@
   <parent>
     <groupId>org.emu</groupId>
     <artifactId>TouEmu</artifactId>
-    <version>0.1.0</version>
+    <version>1.0.0</version>
   </parent>
   <artifactId>ui</artifactId>
 
@@ -16,6 +16,7 @@
     <touemu.art>${project.basedir}/src/main/resources/org/emu/ui/art</touemu.art>
     <jpackage.input>${project.build.directory}/jpackage-input</jpackage.input>
     <lwjgl.version>3.4.3</lwjgl.version>
+    <touemu.lwjglMemoryFlag>-Dorg.lwjgl.system.allocator=system</touemu.lwjglMemoryFlag>
   </properties>
 
   <dependencies>
@@ -252,6 +253,13 @@
       </dependencies>
     </profile>
     <profile>
+      <id>jpackage-jdk25-ffm</id>
+      <activation><jdk>[25,)</jdk></activation>
+      <properties>
+        <touemu.lwjglMemoryFlag>-Dorg.lwjgl.system.memoryBackend=ffm</touemu.lwjglMemoryFlag>
+      </properties>
+    </profile>
+    <profile>
       <id>jpackage-linux</id>
       <activation><os><name>Linux</name></os></activation>
       <properties>
@@ -322,6 +330,7 @@
                     <argument>--main-class</argument><argument>${touemu.mainClass}</argument>
                     <argument>--add-modules</argument><argument>java.desktop,java.management,jdk.unsupported,jdk.jfr</argument>
                     <argument>--java-options</argument><argument>--enable-native-access=ALL-UNNAMED</argument>
+                    <argument>--java-options</argument><argument>${touemu.lwjglMemoryFlag}</argument>
                     <argument>--java-options</argument><argument>-Xms256m</argument>
                     <argument>--java-options</argument><argument>-Xmx3g</argument>
                     <argument>--java-options</argument><argument>-XX:+UseG1GC</argument>

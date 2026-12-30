@@ -51,7 +51,7 @@ Em **Controles → Configurar e testar…**, escolha **N3DS** ou **GAMECUBE** pa
 | 3DS · Circle Pad, C-stick e ZL/ZR | Setas + T/F/G/H + Q | Analógico esquerdo (Circle Pad), analógico direito (C-stick), gatilhos L2/R2 (ZL/ZR) |
 | 3DS · tela inferior sensível ao toque (`320×240`) | Clique ou arraste na tela inferior | Mouse no desktop ou toque direto no Android |
 | 3DS · acelerômetro e giroscópio | Opcionais (ativados por `hid:USER`, gravidade padrão) | Leitura física em aparelho Android: **não verificado** |
-| GameCube · 4 portas Joybus (`port(1)..port(4)`) | Jogadores 1 e 2 no teclado; portas 1–4 por gamepads | Até 4 controles Bluetooth/USB independentes com vibração (`rumble`) |
+| GameCube · 4 portas Joybus (`port(1)..port(4)`) | Jogadores 1 e 2 no teclado; portas 1–4 por gamepads em **Multiplayer local → Atribuir controles…** | Até 4 controles Bluetooth/USB independentes com reconexão estável (GUID+série), zona morta/limiar do perfil e vibração (`rumble`) |
 | GameCube · A/B/X/Y, Start, Z e L/R | Z/X/C/V, Enter, Shift e Q/E | Sul/leste/oeste/norte, Start, L2/R1 (Z) e gatilhos analógicos L/R (`0..255`, clique digital em `>= 220`) |
 | GameCube · analógico principal e C-stick | W/A/S/D e T/F/G/H | Analógico esquerdo e analógico direito |
 

@@ -36,6 +36,11 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     private final Preview.Point[] physicalSticks = {
             Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER
     };
+    private final Preview.Point[] physicalCSticks = {
+            Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER, Preview.Point.CENTER
+    };
+    private final float[] physicalLeftTriggers = new float[4];
+    private final float[] physicalRightTriggers = new float[4];
     private int touch;
     private int accessible;
 
@@ -65,6 +70,11 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try {
+            var info = getPackageManager().getPackageInfo(
+                    getPackageName(), android.content.pm.PackageManager.PackageInfoFlags.of(0));
+            AndroidNetplay.setAppVersion(info.versionName);
+        } catch (Exception ignored) { }
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -590,8 +600,11 @@ public final class MainActivity extends Activity implements InputManager.InputDe
             AndroidGamepadMapper.MotionResult mapped = AndroidGamepadMapper.mapMotion(
                     type, hatX, hatY, leftX, leftY, rightX, rightY, leftTrigger, rightTrigger, dzL, dzR, trig);
             int playerIdx = Math.max(0, Math.min(3, pads.playerForDevice(id) - 1));
-            if (type == ConsoleType.N64) {
+            if (type == ConsoleType.N64 || type == ConsoleType.GAMECUBE || type == ConsoleType.N3DS) {
                 physicalSticks[playerIdx] = mapped.stick();
+                physicalCSticks[playerIdx] = mapped.rightStick();
+                physicalLeftTriggers[playerIdx] = mapped.leftTrigger();
+                physicalRightTriggers[playerIdx] = mapped.rightTrigger();
                 publishSticks();
             }
             axes.put(id, mapped.buttonMask());
@@ -643,8 +656,10 @@ public final class MainActivity extends Activity implements InputManager.InputDe
 
     private void publishSticks() {
         game.setPlayerStick(0, analog != null && analog.isPressed() ? analog.position() : physicalSticks[0]);
+        game.setPlayerAnalogExtras(0, physicalCSticks[0], physicalLeftTriggers[0], physicalRightTriggers[0]);
         for (int p = 1; p < 4; p++) {
             game.setPlayerStick(p, physicalSticks[p]);
+            game.setPlayerAnalogExtras(p, physicalCSticks[p], physicalLeftTriggers[p], physicalRightTriggers[p]);
         }
     }
 
@@ -654,7 +669,12 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         keys.clear();
         axes.clear();
         surface.clearTouch();
-        for (int p = 0; p < 4; p++) physicalSticks[p] = Preview.Point.CENTER;
+        for (int p = 0; p < 4; p++) {
+            physicalSticks[p] = Preview.Point.CENTER;
+            physicalCSticks[p] = Preview.Point.CENTER;
+            physicalLeftTriggers[p] = 0f;
+            physicalRightTriggers[p] = 0f;
+        }
         if (analog != null) analog.release();
         publishSticks();
         publishButtons();
@@ -682,6 +702,9 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         axes.delete(id);
         if (playerIdx >= 0 && playerIdx < 4) {
             physicalSticks[playerIdx] = Preview.Point.CENTER;
+            physicalCSticks[playerIdx] = Preview.Point.CENTER;
+            physicalLeftTriggers[playerIdx] = 0f;
+            physicalRightTriggers[playerIdx] = 0f;
             publishSticks();
         }
         publishButtons();

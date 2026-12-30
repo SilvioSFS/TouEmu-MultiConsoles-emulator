@@ -35,7 +35,18 @@ final class AndroidNetplay implements AutoCloseable {
     private static final int REVISION = 2;
     private static final int HASH_BYTES = 32;
     private static final int BUTTON_MASK = (1 << Input.Button.values().length) - 1;
-    private static final String VERSION = "0.1.0";
+    private static final String DEFAULT_VERSION = "1.0.0";
+    private static volatile String appVersion = DEFAULT_VERSION;
+
+    static void setAppVersion(String version) {
+        if (version != null && !version.isBlank()) {
+            appVersion = version.trim();
+        }
+    }
+
+    static String appVersion() {
+        return appVersion;
+    }
 
     record Game(ConsoleType type, byte[] firstHash, byte[] secondHash, long calendar, long initialState) {}
     record Hello(boolean host, int requestedDelay, String version, String platform, Game game) {}
@@ -96,7 +107,7 @@ final class AndroidNetplay implements AutoCloseable {
     static Hello localHello(boolean host, int delay, Game game) {
         String os = System.getProperty("os.name", "android").toLowerCase(Locale.ROOT);
         String platform = os + "/" + System.getProperty("os.arch", "arm64") + "/" + ByteOrder.nativeOrder();
-        return new Hello(host, Math.max(0, Math.min(MAX_DELAY, delay)), VERSION, platform, game);
+        return new Hello(host, Math.max(0, Math.min(MAX_DELAY, delay)), appVersion, platform, game);
     }
 
     static AndroidNetplay host(int port, int delay, Game game, ServerSocket[] holder) throws IOException {

@@ -42,7 +42,7 @@ public final class VkSwapchainWindow implements AutoCloseable {
     private volatile boolean framebufferResized;
 
     private final long[] imageAvailableSemaphores;
-    private final long[] renderFinishedSemaphores;
+    private long[] renderFinishedSemaphores = new long[0];
     private int syncCursor;
     private int recreations;
     private boolean closed;
@@ -76,15 +76,12 @@ public final class VkSwapchainWindow implements AutoCloseable {
 
             int slots = ctx.framesInFlight();
             this.imageAvailableSemaphores = new long[slots];
-            this.renderFinishedSemaphores = new long[slots];
             VkSemaphoreCreateInfo si = VkSemaphoreCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
             LongBuffer pSem = stack.mallocLong(1);
             for (int i = 0; i < slots; i++) {
                 VkContext.check(VK10.vkCreateSemaphore(ctx.device(), si, null, pSem), "vkCreateSemaphore(avail)");
                 imageAvailableSemaphores[i] = pSem.get(0);
-                VkContext.check(VK10.vkCreateSemaphore(ctx.device(), si, null, pSem), "vkCreateSemaphore(done)");
-                renderFinishedSemaphores[i] = pSem.get(0);
             }
         }
         recreateSwapchain();
@@ -125,7 +122,6 @@ public final class VkSwapchainWindow implements AutoCloseable {
         int s = syncCursor;
         syncCursor = (syncCursor + 1) % imageAvailableSemaphores.length;
         long imgAvail = imageAvailableSemaphores[s];
-        long renderDone = renderFinishedSemaphores[s];
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer pImageIndex = stack.mallocInt(1);
@@ -144,11 +140,12 @@ public final class VkSwapchainWindow implements AutoCloseable {
             }
             int imageIndex = pImageIndex.get(0);
             long dstImg = swapchainImages[imageIndex];
+            long renderDone = renderFinishedSemaphores[imageIndex % renderFinishedSemaphores.length];
 
             VkCommandBuffer cmd = ctx.ensureRecording();
             source.transitionColor(cmd, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            VkImageTarget.transitionImage(cmd, dstImg, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
-                    VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            // Wait at TRANSFER stage (matching submitCurrentFrame pWaitDstStageMask) before transitioning acquired image
+            transitionSwapchainAcquireToTransferDst(cmd, dstImg, stack);
 
             VkImageBlit.Buffer blit = VkImageBlit.calloc(1, stack);
             blit.srcSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).baseArrayLayer(0).layerCount(1);
@@ -254,6 +251,25 @@ public final class VkSwapchainWindow implements AutoCloseable {
                 imageCount = caps.maxImageCount();
             }
 
+            if ((caps.supportedUsageFlags() & VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) {
+                throw new IllegalStateException("Superfície Vulkan não suporta VK_IMAGE_USAGE_TRANSFER_DST_BIT.");
+            }
+            int compositeAlpha = KHRSurface.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            int supportedAlpha = caps.supportedCompositeAlpha();
+            if ((supportedAlpha & compositeAlpha) == 0) {
+                if ((supportedAlpha & KHRSurface.VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR) != 0) {
+                    compositeAlpha = KHRSurface.VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+                } else if ((supportedAlpha & KHRSurface.VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) != 0) {
+                    compositeAlpha = KHRSurface.VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+                } else {
+                    compositeAlpha = KHRSurface.VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
+                }
+            }
+            int usage = VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            if ((caps.supportedUsageFlags() & VK10.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0) {
+                usage |= VK10.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            }
+
             long oldSwap = swapchain;
             VkSwapchainCreateInfoKHR sci = VkSwapchainCreateInfoKHR.calloc(stack)
                     .sType(KHRSwapchain.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR)
@@ -262,10 +278,10 @@ public final class VkSwapchainWindow implements AutoCloseable {
                     .imageFormat(chosenFmt)
                     .imageColorSpace(chosenSpace)
                     .imageArrayLayers(1)
-                    .imageUsage(VK10.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                    .imageUsage(usage)
                     .imageSharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE)
                     .preTransform(caps.currentTransform())
-                    .compositeAlpha(KHRSurface.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
+                    .compositeAlpha(compositeAlpha)
                     .presentMode(chosenMode)
                     .clipped(true)
                     .oldSwapchain(oldSwap);
@@ -289,9 +305,41 @@ public final class VkSwapchainWindow implements AutoCloseable {
                     "vkGetSwapchainImagesKHR");
             swapchainImages = new long[imgCnt.get(0)];
             for (int i = 0; i < swapchainImages.length; i++) swapchainImages[i] = pImgs.get(i);
+            // Per-swapchain-image render-finished semaphores avoid VUID-vkQueueSubmit-pSignalSemaphores-00067
+            for (long sem : renderFinishedSemaphores) {
+                if (sem != VK10.VK_NULL_HANDLE) VK10.vkDestroySemaphore(ctx.device(), sem, null);
+            }
+            renderFinishedSemaphores = new long[swapchainImages.length];
+            VkSemaphoreCreateInfo si = VkSemaphoreCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
+            LongBuffer pSem = stack.mallocLong(1);
+            for (int i = 0; i < renderFinishedSemaphores.length; i++) {
+                VkContext.check(VK10.vkCreateSemaphore(ctx.device(), si, null, pSem), "vkCreateSemaphore(done)");
+                renderFinishedSemaphores[i] = pSem.get(0);
+            }
             recreations++;
             return true;
         }
+    }
+
+    private static void transitionSwapchainAcquireToTransferDst(VkCommandBuffer cmd, long image, MemoryStack stack) {
+        var bar = org.lwjgl.vulkan.VkImageMemoryBarrier.calloc(1, stack)
+                .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER)
+                .srcAccessMask(0)
+                .dstAccessMask(VK10.VK_ACCESS_TRANSFER_WRITE_BIT)
+                .oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED)
+                .newLayout(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .image(image);
+        bar.subresourceRange()
+                .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                .baseMipLevel(0).levelCount(1)
+                .baseArrayLayer(0).layerCount(1);
+        VK10.vkCmdPipelineBarrier(cmd,
+                VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0, null, null, bar);
     }
 
     @Override

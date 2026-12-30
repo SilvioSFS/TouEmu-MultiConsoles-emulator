@@ -139,7 +139,7 @@ class DsBootTest {
     @Test
     void findsTheProjectOrPortableJarFolderIndependentlyOfTheWorkingDirectory() {
         assertEquals(root.resolve("BIOS"), BiosSettings.directoryForCode(root.resolve("ui/target/classes")));
-        assertEquals(root.resolve("BIOS"), BiosSettings.directoryForCode(root.resolve("ui/target/ui-0.1.0.jar")));
+        assertEquals(root.resolve("BIOS"), BiosSettings.directoryForCode(root.resolve("ui/target/ui-1.0.0.jar")));
         assertEquals(root.resolve("Tou Emu/BIOS"), BiosSettings.directoryForCode(root.resolve("Tou Emu/TouEmu.jar")));
     }
 
