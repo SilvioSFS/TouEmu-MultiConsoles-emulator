@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui.vulkan;
 
 import org.emu.core.CoreThreadPolicy;

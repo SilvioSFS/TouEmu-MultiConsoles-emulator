@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Fetch only the core sources and license. The full upstream tree includes game assets and a test ROM.
 set(binjnes_commit e2f5871a28ff189daa82b70be9324a42e2aaf9fd)
 if(BINJNES_SOURCE)

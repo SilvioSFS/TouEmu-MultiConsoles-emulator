@@ -1,9 +1,9 @@
 # Avisos de Terceiros e Licenças (Third-Party Notices)
 
-O código original do **TouEmu** é licenciado sob a **[Licença MIT](LICENSE)** (`Copyright (c) 2026 TouEmu contributors`).
-Os núcleos de **Nintendo DS (`nds`)**, **Nintendo 64 (`n64`)**, **Nintendo GameCube (`gamecube`)**, **Nintendo 3DS (`3ds`)**, a ponte JNI Vulkan (**`touemu_vk`**) e toda a camada `core`/`ui`/`android` são implementações limpas originais sob licença MIT.
+O código original do **TouEmu** é licenciado sob a **[Licença MIT](LICENSE)** (`SPDX-License-Identifier: MIT`, `Copyright (c) 2026 SilvioSFS`).
+Os núcleos de **Nintendo DS (`nds`)**, **Nintendo 64 (`n64`)**, **Nintendo GameCube (`gamecube`)**, **Nintendo 3DS (`3ds`)**, a ponte JNI Vulkan (**`touemu_vk`**) e toda a camada `core`/`ui`/`android` são implementações limpas originais sob licença MIT (texto completo incluído em `LICENSE`, `META-INF/licenses/TouEmu.txt` no desktop e `assets/licenses/TouEmu.txt` no Android).
 
-Os núcleos nativos de **GBA/GBC (`mGBA`)** e **NES (`binjnes`)**, bem como bibliotecas de interface, gráficos, áudio, descompressão, tipografia e runtime embarcado, pertencem a projetos de terceiros listados abaixo com suas respectivas licenças, origens e obrigações legais em **Linux**, **Windows** e **Android**.
+Os núcleos nativos de **GBA/GBC (`mGBA`)** e **NES (`binjnes`)**, bem como bibliotecas de interface, gráficos, áudio, JSON, tipografia e runtime embarcado, pertencem a projetos de terceiros listados abaixo com suas respectivas licenças, origens e obrigações legais em **Linux**, **Windows** e **Android**. **100% das dependências de runtime e build utilizam licenças aprovadas pela OSI/FSF** (nenhuma dependência não-OSI como `junrar`/UnRAR é utilizada).
 
 ---
 
@@ -11,9 +11,9 @@ Os núcleos nativos de **GBA/GBC (`mGBA`)** e **NES (`binjnes`)**, bem como bibl
 
 | Plataforma / Artefato | Núcleos Nativos Incluídos | Dependências de Runtime Incluídas | Runtime / Bibliotecas de Sistema |
 | :--- | :--- | :--- | :--- |
-| **Linux x86-64 (`.deb`)** | `libtouemu_mgba.so` (mGBA + `blip_buf` + `inih`), `libtouemu_nes.so` (`binjnes`), `libtouemu_vk.so` (MIT) | LWJGL `3.4.3` (somente `natives-linux`: GLFW, SDL3, VMA, shaderc, libffi, liburing), `junrar 8.1.2`, `jackson-core 2.21.6`, `slf4j 2.0.17`, fonte `Pixelify Sans` | Runtime JRE embarcado gerado por `jpackage` (Eclipse Temurin OpenJDK 21 — GPLv2 + Classpath Exception); `libvulkan1` / Mesa ICD do sistema |
-| **Windows x64 (`.exe`)** | `touemu_mgba.dll` (mGBA + `blip_buf` + `inih`, CRT estático `/MT`), `touemu_nes.dll` (`binjnes`, `/MT`), `touemu_vk.dll` (MIT, `/MT`) | LWJGL `3.4.3` (somente `natives-windows`: GLFW, SDL3, VMA, shaderc, libffi), `junrar 8.1.2`, `jackson-core 2.21.6`, `slf4j 2.0.17`, fonte `Pixelify Sans` | Runtime JRE embarcado gerado por `jpackage` (Eclipse Temurin OpenJDK 21 — GPLv2 + Classpath Exception); `vulkan-1.dll` / driver GPU do sistema |
-| **Android (`.apk`: `universal`, `arm64-v8a`, `armeabi-v7a`, `x86_64`)** | `lib/<abi>/libtouemu_mgba.so` (mGBA + `blip_buf` + `inih`), `lib/<abi>/libtouemu_nes.so` (`binjnes`), `lib/<abi>/libtouemu_vk.so` (MIT) | **Nenhuma** dependência desktop (não inclui LWJGL, `junrar`, `jackson-core`, `slf4j`, `Pixelify Sans` nem JRE Temurin) | Android Runtime (ART) e `libvulkan.so` fornecidos pelo sistema operacional Android (API 33+) |
+| **Linux x86-64 (`.deb`)** | `libtouemu_mgba.so` (mGBA + `blip_buf` + `inih`), `libtouemu_nes.so` (`binjnes`), `libtouemu_vk.so` (MIT) | LWJGL `3.4.3` (somente `natives-linux`: GLFW, SDL3, VMA, shaderc, libffi, liburing), `jackson-core 2.21.6`, fonte `Pixelify Sans` | Runtime JRE embarcado gerado por `jpackage` (Eclipse Temurin OpenJDK 21 — GPLv2 + Classpath Exception); `libvulkan1` / Mesa ICD do sistema |
+| **Windows x64 (`.exe`)** | `touemu_mgba.dll` (mGBA + `blip_buf` + `inih`, CRT estático `/MT`), `touemu_nes.dll` (`binjnes`, `/MT`), `touemu_vk.dll` (MIT, `/MT`) | LWJGL `3.4.3` (somente `natives-windows`: GLFW, SDL3, VMA, shaderc, libffi), `jackson-core 2.21.6`, fonte `Pixelify Sans` | Runtime JRE embarcado gerado por `jpackage` (Eclipse Temurin OpenJDK 21 — GPLv2 + Classpath Exception); `vulkan-1.dll` / driver GPU do sistema |
+| **Android (`.apk`: `universal`, `arm64-v8a`, `armeabi-v7a`, `x86_64`)** | `lib/<abi>/libtouemu_mgba.so` (mGBA + `blip_buf` + `inih`), `lib/<abi>/libtouemu_nes.so` (`binjnes`), `lib/<abi>/libtouemu_vk.so` (MIT) | **Nenhuma** dependência desktop (não inclui LWJGL, `jackson-core`, `Pixelify Sans` nem JRE Temurin) | Android Runtime (ART) e `libvulkan.so` fornecidos pelo sistema operacional Android (API 33+) |
 
 ---
 
@@ -55,7 +55,7 @@ Os núcleos nativos de **GBA/GBC (`mGBA`)** e **NES (`binjnes`)**, bem como bibl
 
 ### 2.5 `touemu_vk` — Sonda e Carregador Dinâmico Vulkan JNI (código próprio)
 - **Origem:** `core/src/main/native/touemu_vk.c` (implementação limpa original do TouEmu usando apenas a ABI C pública do Khronos Vulkan, sem incluir nem redistribuir o Vulkan SDK).
-- **Licença:** **MIT License** (`Copyright (c) 2026 TouEmu contributors`).
+- **Licença:** **MIT License** (`Copyright (c) 2026 SilvioSFS`).
 
 ---
 
@@ -77,16 +77,7 @@ Nenhuma das dependências desta seção é compilada ou empacotada no APK Androi
   - **Khronos OpenGL / EGL / Vulkan API Specs & Headers** (`lwjgl-opengl`, `lwjgl-egl`, `lwjgl-vulkan`): Copyright The Khronos Group Inc. — **Apache-2.0 / MIT**.
 - **Obrigações legais:** preservar avisos de copyright, textos de licença BSD-3 / MIT / zlib / Apache-2.0 nas distribuições binárias (atendido em `META-INF/licenses/` e neste arquivo). Não há obrigação de copyleft.
 
-### 3.2 `junrar` `8.1.2` (`com.github.junrar:junrar`)
-- **Origem oficial:** <https://github.com/junrar/junrar>
-- **Copyright:** Copyright (c) 2007 innoSysTec (R) GmbH, Germany (autor original: Edmund Wagner) e mantenedores do `junrar`.
-- **Licença:** **UnRAR License** (licença permissiva proprietária com restrição de uso; cópia em `META-INF/licenses/junrar-UnRAR.txt`).
-- **Obrigações e restrição importante:**
-  - Permite redistribuição em código-fonte e binário para **descompressão** de arquivos `.rar` (único uso no TouEmu).
-  - **Restrição obrigatória:** *o código-fonte e os binários do `junrar` / UnRAR **não podem ser usados para recriar o algoritmo de compressão RAR**.*
-  - **Observação de conformidade:** por conter essa restrição de campo de uso, a UnRAR License **não é uma licença OSI/FSF**; deve permanecer claramente destacada em qualquer redistribuição do desktop (o Android não inclui `junrar`).
-
-### 3.3 Jackson Core `2.21.6` (`com.fasterxml.jackson.core:jackson-core`)
+### 3.2 Jackson Core `2.21.6` (`com.fasterxml.jackson.core:jackson-core`)
 - **Origem oficial:** <https://github.com/FasterXML/jackson-core>
 - **Copyright:** Copyright 2007–present Tatu Saloranta e contribuidores FasterXML.
 - **Licença:** **Apache License 2.0** (`META-INF/LICENSE` e `META-INF/NOTICE` preservados no JAR).
@@ -95,19 +86,13 @@ Nenhuma das dependências desta seção é compilada ou empacotada no APK Androi
   - **Schubfach** (Copyright 2018–2020 Raffaello Giulietti) — **MIT License** (`META-INF/Schubfach-LICENSE`).
 - **Obrigações legais (Apache-2.0 §4):** manter cópia da licença Apache-2.0 e o conteúdo do arquivo `NOTICE` nas redistribuições binárias (preservados no JAR e resumidos aqui).
 
-### 3.4 SLF4J `2.0.17` (`org.slf4j:slf4j-api` e `org.slf4j:slf4j-nop`)
-- **Origem oficial:** <https://www.slf4j.org/> / <https://github.com/qos-ch/slf4j>
-- **Copyright:** Copyright (c) 2004–2025 QOS.ch Sarl (Switzerland).
-- **Licença:** **MIT License** (dependência transitiva de `junrar` + provedor silencioso `slf4j-nop`).
-- **Obrigações legais:** preservar aviso de copyright e texto MIT (cumprido neste documento).
-
-### 3.5 Fonte Tipográfica `Pixelify Sans`
+### 3.3 Fonte Tipográfica `Pixelify Sans`
 - **Origem oficial:** <https://github.com/eifetx/Pixelify-Sans> (`ui/src/main/resources/org/emu/ui/font/PixelifySans-Regular.ttf`).
 - **Copyright:** Copyright 2021 The Pixelify Sans Project Authors.
 - **Licença:** **SIL Open Font License Version 1.1 (OFL-1.1)** — cópia integral em `org/emu/ui/font/OFL.txt`.
 - **Obrigações legais (OFL-1.1):** a fonte pode ser embutida e redistribuída com o TouEmu desde que acompanhada do aviso de copyright e do texto integral `OFL.txt` (já incluído no JAR) e nunca seja vendida isoladamente.
 
-### 3.6 Runtime Java Embarcado nos Instaladores `.deb` e `.exe` (`jpackage`)
+### 3.4 Runtime Java Embarcado nos Instaladores `.deb` e `.exe` (`jpackage`)
 - **Origem oficial:** Eclipse Adoptium / Eclipse Temurin OpenJDK 21 (<https://adoptium.net/>), empacotado automaticamente pelo `jpackage` no workflow `.github/workflows/release.yml`.
 - **Licença:** **GNU General Public License Version 2.0 with the Classpath Exception (GPL-2.0-with-classpath-exception)**.
 - **Obrigações legais:** o próprio `jpackage` inclui os arquivos oficiais de copyright e licença na pasta `runtime/legal/` dentro do instalador `.deb` e `.exe`. Graças à *Classpath Exception*, a combinação do runtime Java com o TouEmu não impõe GPL ao código MIT do TouEmu.

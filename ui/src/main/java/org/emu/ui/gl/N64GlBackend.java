@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui.gl;
 
 import org.emu.core.GraphicsBackend;

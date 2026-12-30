@@ -153,8 +153,8 @@ Esta política vale para **toda nova integração de console** e para **toda gra
     hash completo de texturas `4×4` comprimidas (incluindo tabela de índices `0x20000`) e paletas de
     256 cores, e neblina 3D (`FOG_*`).
   - **Periféricos, sem fio local (`DsWireless`/`LinkedNdsConsole`), saves e BIOS:** pasta externa `BIOS/` configurável para `bios7.bin` (16 KiB),
-    `bios9.bin` (4 KiB) e `firmware.bin` (256 KiB), com leitura opcional em memória de RAR via
-    Junrar; inicialização direta e decifração KEY1 em memória quando a área segura está cifrada;
+    `bios9.bin` (4 KiB) e `firmware.bin` (256 KiB), com leitura opcional em memória de `.zip` via
+    `java.util.zip` do JDK; inicialização direta e decifração KEY1 em memória quando a área segura está cifrada;
     comando de cartucho `0x3C` seguro; TSC2046 calibrado (incluindo canal 6 AUX em silêncio `0x800`);
     RTC S-3511A com reset via `0x60` bit 0; transporte sem fio local no mesmo processo baseado na
     documentação pública do **GBATEK** (`DsWireless` + `LinkedNdsConsole` em `512 × 384`, com MACs

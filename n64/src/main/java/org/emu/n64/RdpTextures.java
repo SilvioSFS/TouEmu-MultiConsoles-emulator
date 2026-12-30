@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.n64;
 
 import org.emu.core.FastHash;

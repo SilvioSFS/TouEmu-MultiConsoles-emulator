@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.android;
 
 import java.util.Map;
@@ -34,6 +35,7 @@ final class AndroidText {
             Map.entry("Preferências", "Preferences"),
             Map.entry("Temas por console", "Per-console themes"),
             Map.entry("Idioma", "Language"),
+            Map.entry("Licenças", "Licenses"),
             Map.entry("Sobre", "About"),
             Map.entry("Fechar", "Close"),
             Map.entry("Cancelar", "Cancel"),

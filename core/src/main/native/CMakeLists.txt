@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
 
 if(CMAKE_HOST_WIN32 AND JAVA_HOME)

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.core;
 
 import java.util.concurrent.atomic.AtomicInteger;

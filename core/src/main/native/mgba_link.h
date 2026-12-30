@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef TOUEMU_MGBA_LINK_H
 #define TOUEMU_MGBA_LINK_H
 

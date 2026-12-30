@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.core;
 
 /** Shared application identity constants used across desktop and Android. */

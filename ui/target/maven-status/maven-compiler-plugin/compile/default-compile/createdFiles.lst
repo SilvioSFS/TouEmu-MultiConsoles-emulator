@@ -3,7 +3,6 @@ org/emu/ui/EmulatedCpuClockConfig$GameOverrideMode.class
 org/emu/ui/EmulatorWindow$3.class
 org/emu/ui/GamepadDiagnostics$2.class
 org/emu/ui/GameFiles.class
-org/emu/ui/DsBiosArchive$1.class
 org/emu/ui/RetroTheme$1.class
 org/emu/ui/StateDialog$Selection.class
 org/emu/ui/gl/N64GlBackend$Surface.class
@@ -146,6 +145,7 @@ org/emu/ui/DesktopFiles.class
 org/emu/ui/ExperimentalControls$1.class
 org/emu/ui/gl/GlCommandQueue.class
 org/emu/ui/LibraryDialog.class
+org/emu/ui/LicensesDialog.class
 org/emu/ui/vulkan/GameCubeVulkanBackend$GcPacket.class
 org/emu/ui/FreezeWatchdog$1.class
 org/emu/ui/vulkan/VkTextureCache$TexEntry.class
@@ -179,6 +179,7 @@ org/emu/ui/ExperimentalControls$Choice.class
 org/emu/ui/ExperimentalVideoDialog.class
 org/emu/ui/GameLibrary.class
 org/emu/ui/NetplayTransport.class
+org/emu/ui/LicensesDialog$Entry.class
 org/emu/ui/gl/GlShaderLibrary$PredictableVariant.class
 org/emu/ui/EmulatorWindow$1.class
 org/emu/ui/DeveloperDiagnosticsDialog$9.class
@@ -196,6 +197,7 @@ org/emu/ui/ExperimentalCheats.class
 org/emu/ui/vulkan/VkContext.class
 org/emu/ui/EmulatorWindow$PadChoice.class
 org/emu/ui/FrameDumpExporter$CapturedBundle.class
+org/emu/ui/LicensesDialog$1.class
 org/emu/ui/DisplayPanel$Filter.class
 org/emu/ui/PadControl.class
 org/emu/ui/AudioOutput.class

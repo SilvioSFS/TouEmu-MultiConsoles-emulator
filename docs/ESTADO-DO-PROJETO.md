@@ -2,6 +2,71 @@
 
 Atualizado em 30 de dezembro de 2026.
 
+## Adoção da Licença MIT e Fork Fácil — Marco 3 + Decisões 1.A/2.A (Remoção de `junrar` Não-OSI, Confirmação `blip_buf` §6(a) e Auditoria de Procedência `docs/AUDITORIA-DE-PROCEDENCIA.md`; verificado no Linux; `.exe` Windows, `.apk` Android e GitHub Actions ao vivo não verificados localmente)
+
+Com as decisões **`1.A`** (remover `junrar`) e **`2.A`** (manter `blip_buf` via LGPL-2.1 §6(a)) aprovadas pelo usuário, aplicamos ambas e concluímos o **Marco 3**:
+
+- **Aplicação da Decisão 1.A — 100% dependências OSI/FSF ([ui/pom.xml](../ui/pom.xml), [DsBiosArchive.java](../ui/src/main/java/org/emu/ui/DsBiosArchive.java), [BiosAssistantDialog.java](../ui/src/main/java/org/emu/ui/BiosAssistantDialog.java), [SmokeTestRunner.java](../ui/src/main/java/org/emu/ui/SmokeTestRunner.java), [LicensesDialog.java](../ui/src/main/java/org/emu/ui/LicensesDialog.java), [EmulatorWindow.java](../ui/src/main/java/org/emu/ui/EmulatorWindow.java), [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), [README.md](../README.md), [docs/BIOS.md](BIOS.md), [docs/AUDITORIA-DE-LICENCAS.md](AUDITORIA-DE-LICENCAS.md), [tools/check-licenses.py](../tools/check-licenses.py)):**
+  - Removidas `com.github.junrar:junrar:8.1.2` (`LicenseRef-UnRAR`, não-OSI) e `org.slf4j:slf4j-{api,nop}:2.0.17` de `ui/pom.xml`, removido `META-INF/licenses/junrar-UnRAR.txt` e sincronizados `THIRD-PARTY-NOTICES.md` (raiz + Android), `LicensesDialog`, `SmokeTestRunner` (`Licenses: 12/12`), `README.md`, `docs/BIOS.md` e `.github/workflows/release.yml`.
+  - `DsBiosArchive` reescrito com `java.util.zip.ZipFile` puro do JDK aceitando `Nintendo DS Bios and Firmware.zip` / `ds_bios.zip` / `nds_bios.zip` (com prioridade aos arquivos soltos `bios7.bin`/`bios9.bin`/`firmware.bin`, proteção contra path traversal e orientação clara em português se houver `.rar` legado na pasta `BIOS/`).
+  - `tools/check-licenses.py` agora **rejeita `LicenseRef-UnRAR` automaticamente** no CI (restam apenas `2` exceções documentadas: `mGBA 0.10.5` `MPL-2.0` e `blip_buf` `LGPL-2.1` §6(a) conforme **Decisão 2.A**).
+- **Auditoria de procedência do código próprio ([AUDITORIA-DE-PROCEDENCIA.md](AUDITORIA-DE-PROCEDENCIA.md), [MitLicenseMarco1Test.java](../ui/src/test/java/org/emu/ui/MitLicenseMarco1Test.java)):**
+  - Varredura forense integral nos **300 arquivos-fonte próprios** (`core`, `gba`, `gbc`, `nes`, `nds`, `n64`, `gamecube`, `3ds`, `ui` incluindo `gl/` e `vulkan/`, `android`, `.github/scripts` e `tools`): **`0`** arquivos sem `SPDX-License-Identifier: MIT`, **`0`** cabeçalhos `GPL`/`LGPL`/`AGPL`/`MPL` ou copyright de terceiros, **`0`** trechos copiados ou traduzidos de projetos copyleft e **`0`** reescritas clean-room necessárias.
+  - Todas as menções a emuladores (apenas 4 notas conceituais em Javadoc de `ArmJit`, `MipsJit`, `GekkoJit` e `Arm11Jit`, além de falsos positivos como `GPL`=`VK_EXT_graphics_pipeline_library`, `ares`=canal alfa e `"Dolphin SDK"` da Nintendo), URLs e tabelas numéricas/constantes (`IMA_STEPS`, `DTK_COEF`, `ETC1_MODIFIERS`, `N64SaveDetector`, `FastHash`, etc.) documentadas com evidência linha a linha em [AUDITORIA-DE-PROCEDENCIA.md](AUDITORIA-DE-PROCEDENCIA.md).
+  - Novo teste automatizado em `MitLicenseMarco1Test` garante em todo `mvn verify` que o código próprio permanece 100% MIT sem cabeçalhos estrangeiros.
+
+**Verificação e resultados medidos (MIT — Marco 3 + Decisões 1.A/2.A):**
+- **Verificado localmente:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`: **372/372 testes aprovados** (`0` falhas, `0` erros, `0` pulados), incluindo `DsBootTest` (9/9 com `.zip` puro + aviso `.rar` legado + path traversal), `Marco5PackagingAndLicensesTest` (4/4), `MitLicenseMarco1Test` (5/5 incluindo guarda automática de procedência em `228+` arquivos de produção) e `MarcoG1DocumentationAndAcceptanceTest` (3/3).
+  - Instalador `.deb` `touemu_1.0.0-1_amd64.deb` verificado ao vivo com `/opt/touemu/bin/TouEmu --smoke-test` → **`SMOKE_TEST_OK`** (`Licenses: 12/12`, `PlatformNatives: OK`, `LICENSE` e `THIRD-PARTY-NOTICES.md` idênticos à raiz, e **`DEB_JAR_CLEAN_OK`: `0` classes/recursos `junrar`/`slf4j`/`unrar`** nas `7.067` entradas do JAR).
+  - `python3 tools/check-licenses.py --maven --gradle --native` → **`LICENSE_AUDIT_OK` (`checked=24, documented_exceptions=2, failures=0`)**; `python3 -m unittest discover -s tools -p "test_*.py" -v` → **4/4 aprovados** (comprovando rejeição explícita de `LicenseRef-UnRAR`); `python3 tools/spdx-header.py --check` → **`SPDX_CHECK_OK (300 own files verified)`**; `.github/scripts` (**7/7**), `WORKFLOW_YAML_OK`, `DOCS_AND_NOTICES_SYNC_OK` e `ANDROID_JAVA17_OK`.
+- **Não verificado localmente:** execução ao vivo no GitHub Actions, instalador `.exe` Windows e `.apk` Android.
+
+**Commit sugerido:** `refactor(license,nds,docs): remove dependência não-OSI junrar (Decisão 1.A), confirma blip_buf §6(a) (Decisão 2.A) e adiciona auditoria de procedência do código próprio (Marco 3)`
+
+## Adoção da Licença MIT e Fork Fácil — Marco 2 (Auditoria Completa de Licenças `docs/AUDITORIA-DE-LICENCAS.md` e Gate Automático no CI; verificado no Linux; execução ao vivo no GitHub Actions não verificada localmente)
+
+Com o Marco 1 validado pelo usuário, concluímos o **Marco 2**:
+
+- **Auditoria completa ([AUDITORIA-DE-LICENCAS.md](AUDITORIA-DE-LICENCAS.md)):**
+  - Inventário exaustivo de **100%** das dependências diretas e transitivas do Maven (todos os 10 módulos — `core`..`gamecube` têm `0` dependências externas; `ui` resolve `20` artefatos entre `compile`, `runtime` e `test`), do Gradle (`android/`, `0` dependências Java de runtime, apenas `AGP 9.4.0` e `junit 4.13.2` de teste), dos **núcleos nativos C/C++** (confirmado nos `115` `.o` de `libmgba.a` e via `ldd`: somente `mGBA 0.10.5` `MPL-2.0`, `blip_buf` `LGPL-2.1`, `inih` `BSD-3-Clause`, `binjnes` `MIT` e `touemu_vk` `MIT`), de LWJGL (`GLFW`/`SDL3`/`VMA`/`shaderc`/`libffi`/`liburing`), `Pixelify Sans` (`OFL-1.1`), Eclipse Temurin (`GPL-2.0-with-classpath-exception`) e WiX 3 (`MS-RL`).
+  - Explicação jurídica e técnica de conformidade para **`mGBA` (`MPL-2.0`)** e **`blip_buf` (`LGPL-2.1` §6(a) relinkável via build aberto reproduzível)**.
+  - Propostas objetivas (sem aplicar nada sem aprovação do usuário) para **`junrar 8.1.2` (`LicenseRef-UnRAR` não-OSI)** e **`blip_buf` (estático §6(a) vs. dinâmico §6(b))**.
+- **Verificação automática de licenças no CI ([tools/check-licenses.py](../tools/check-licenses.py), [tools/test_check_licenses.py](../tools/test_check_licenses.py), [.github/workflows/release.yml](../.github/workflows/release.yml)):**
+  - Script `tools/check-licenses.py` (`--maven`, `--gradle`, `--native`, `--report`) integrado nos jobs `prepare` (testes unitários + `spdx-header.py --check`), `desktop` (`--maven --native` pós-`mvn verify`) e `android` (`--gradle --native`), falhando automaticamente se aparecer qualquer licença não permitida (`GPL-*`, `AGPL-*`, nova `LGPL-*`/`MPL-2.0`/`UnRAR`, proprietária ou desconhecida).
+
+**Verificação e resultados medidos (MIT — Marco 2):**
+- **Verificado localmente:**
+  - `python3 tools/check-licenses.py --maven --gradle --native`: **`LICENSE_AUDIT_OK`** (`27` componentes verificados, `24` aprovados, `3` exceções documentadas: `junrar`, `mGBA`, `blip_buf`; `0` falhas).
+  - `python3 -m unittest discover -s tools -p "test_*.py" -v`: **4/4 testes aprovados** (comprovando falha imediata em `GPL-3.0`, nova `MPL-2.0` e dependência Gradle não auditada).
+  - `python3 tools/spdx-header.py --check`: **`SPDX_CHECK_OK (300 own files verified)`**; `mvn -o -pl ui -am -Djava.awt.headless=true test`: **371/371 testes aprovados**; validação YAML do workflow (`WORKFLOW_YAML_OK`) e links internos de `docs/AUDITORIA-DE-LICENCAS.md` (`0` quebrados).
+- **Não verificado localmente:** execução ao vivo do gate no GitHub Actions.
+
+**Commit sugerido:** `docs(license,ci): adiciona auditoria completa de licenças (Maven/Gradle/nativas) e gate automático de licenças no CI (Marco 2)`
+
+## Adoção da Licença MIT e Fork Fácil — Marco 1 (Licença MIT `SilvioSFS`, Cabeçalhos SPDX, `Ajuda → Licenças…`, Instaladores e Assets de Release; verificado no Linux; `.exe` Windows, `.apk` Android e GitHub Actions ao vivo não verificados localmente)
+
+Concluímos o **Marco 1** da iniciativa de adoção plena da licença MIT (`Copyright (c) 2026 SilvioSFS`):
+
+- **`LICENSE` oficial MIT, `THIRD-PARTY-NOTICES.md` e seção `## Licença` no README ([LICENSE](../LICENSE), [TouEmu.txt](../android/app/src/main/assets/licenses/TouEmu.txt), [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), [README.md](../README.md)):**
+  - [LICENSE](../LICENSE) e `android/app/src/main/assets/licenses/TouEmu.txt` atualizados para o texto oficial da Licença MIT (`SPDX: MIT`) com **`Copyright (c) 2026 SilvioSFS`**, refletido também em [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) (raiz e cópia Android sincronizadas byte-a-byte).
+  - Adicionada seção **`## Licença`** em linguagem simples no [README.md](../README.md) explicando o que a MIT permite e exige, que os componentes de terceiros mantêm as próprias licenças e que o projeto **NÃO inclui BIOS, ROMs, chaves nem firmwares**.
+- **Cabeçalho `SPDX-License-Identifier: MIT` em todos os arquivos próprios ([tools/spdx-header.py](../tools/spdx-header.py)):**
+  - Script idempotente `--apply`/`--check` aplicado a todos os **298** arquivos-fonte próprios (Java em `core`..`ui`/`android`, C/H/CMake em `core/src/main/native`, Python em `.github/scripts`/`tools` e Gradle em `android/`), preservando **100%** intocados os arquivos de terceiros (mGBA, binjnes, textos de licença e `Pixelify Sans` OFL).
+- **Menu `Ajuda → Licenças…` no desktop e `Licenças` no Android ([LicensesDialog.java](../ui/src/main/java/org/emu/ui/LicensesDialog.java), [EmulatorWindow.java](../ui/src/main/java/org/emu/ui/EmulatorWindow.java), [UiText.java](../ui/src/main/java/org/emu/ui/UiText.java), [AndroidDialogs.java](../android/app/src/main/java/org/emu/android/AndroidDialogs.java), [AndroidText.java](../android/app/src/main/java/org/emu/android/AndroidText.java)):**
+  - Novo diálogo modal no desktop (**Ajuda → Licenças…**, traduzido PT/EN) e menu **Licenças** no Android listando **TouEmu (`MIT` — `Copyright (c) 2026 SilvioSFS`)**, **Avisos de Terceiros** e cada componente de terceiros com seu identificador SPDX e texto integral lido do pacote, mais botão **Copiar texto**.
+- **Empacotamento de `LICENSE` e `THIRD-PARTY-NOTICES.md` nos instaladores e assets de Release ([ui/pom.xml](../ui/pom.xml), [SmokeTestRunner.java](../ui/src/main/java/org/emu/ui/SmokeTestRunner.java), [.github/workflows/release.yml](../.github/workflows/release.yml)):**
+  - `LICENSE` agora é empacotado em `META-INF/licenses/LICENSE` no JAR (verificado como `Licenses: 13/13` no `--smoke-test`), em `/opt/touemu/lib/app/LICENSE` no `.deb`, em `%ProgramFiles%\TouEmu\app\LICENSE` + tela de licença do instalador `.exe` (`jpackage --license-file ../LICENSE`), em `assets/licenses/TouEmu.txt` nos APKs Android e como **assets diretos (`LICENSE` e `THIRD-PARTY-NOTICES.md`)** de toda Release do GitHub Actions.
+
+**Verificação e resultados medidos (MIT — Marco 1):**
+- **Verificado localmente:**
+  - `JAVA_HOME=~/.jdks/openjdk-27.0.1.0.3 mvn -o -Pinstaller -pl ui -am -Djava.awt.headless=true verify`: **371/371 testes aprovados** (`0` falhas, `0` erros, `0` pulados), incluindo os **4 novos testes** de [MitLicenseMarco1Test.java](../ui/src/test/java/org/emu/ui/MitLicenseMarco1Test.java) e `Marco5PackagingAndLicensesTest` (`Licenses: 13/13`).
+  - `python3 tools/spdx-header.py --check` → **`SPDX_CHECK_OK`** (`298` arquivos próprios verificados, `0` ausentes); `.deb` `touemu_1.0.0-1_amd64.deb` verificado com `/opt/touemu/lib/app/LICENSE`, `/opt/touemu/lib/app/THIRD-PARTY-NOTICES.md` e `/opt/touemu/bin/TouEmu --smoke-test` → **`SMOKE_TEST_OK` (`Licenses: 13/13`)**; validação YAML de `.github/workflows/release.yml`, testes Python (`7/7`) e compilação Java 17 Android aprovados.
+- **Não verificado localmente (registro honesto):**
+  - Tela gráfica do diálogo **Ajuda → Licenças…** no monitor, tela de licença do instalador **Windows `.exe`** (WiX), execução real do **APK Android** e upload dos assets `LICENSE`/`THIRD-PARTY-NOTICES.md` no GitHub Actions ao vivo.
+
+**Commit sugerido:** `docs(license,ui,ci): adota licença MIT (SilvioSFS), aplica cabeçalhos SPDX, adiciona Ajuda > Licenças e inclui LICENSE/THIRD-PARTY-NOTICES nos instaladores e Releases (Marco 1)`
+
 ## Roadmap Mestre — Marco G1 (Prioridade G — Sincronização Completa dos 15 Documentos e Checklist Honesto de Aceitação Final; verificado no Linux; validações interativas de 10 minutos / Windows `.exe` / Android `.apk` / GitHub Actions ao vivo não verificados localmente)
 
 Com a Prioridade F validada pelo usuário, concluímos o **Marco G1**, encerrando a **Prioridade G** e completando todas as 7 prioridades (**A → B → C → D → E → F → G**) do [ROADMAP.md](ROADMAP.md):

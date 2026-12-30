@@ -11,7 +11,7 @@ Levantamento dos arquivos presentes na pasta `BIOS/` da máquina de desenvolvime
 | `gba_bios.bin` | 16.384 B | GBA | BIOS solta válida (16 KiB) |
 | `gba_bios.zip` | 13.660 B | GBA | Pacote ZIP com `gba_bios.bin` (preferido sobre o solto) |
 | `GBC Bios (gbc_bios.bin).zip` | 2.151 B | GB/GBC | Pacote ZIP com `gbc_bios.bin` (2.304 B) |
-| `Nintendo DS Bios and Firmware.rar` | 276.418 B | Nintendo DS | Pacote RAR com `biosnds7.rom` (16 KiB), `biosnds9.rom` (4 KiB) e `firmware.bin` (256 KiB) lidos em memória |
+| `Nintendo DS Bios and Firmware.zip` (ou arquivos soltos) | — | Nintendo DS | Pacote ZIP com `bios7.bin`/`biosnds7.rom` (16 KiB), `bios9.bin`/`biosnds9.rom` (4 KiB) e `firmware.bin` (256 KiB) lidos em memória via `java.util.zip` do JDK *(se houver `.rar` legado, extraia os 3 arquivos ou compacte em `.zip`)* |
 | `GCN_BIOS.zip` | 5.479.047 B | **GameCube** | **Aceito diretamente em memória:** contém `USA/IPL.bin` (2 MiB), `EUR/IPL.bin` (2 MiB) e `JAP/IPL.bin` (2 MiB) |
 | `dsp_rom.bin` / `dsp_coef.bin` | 8.192 B / 4.096 B | **GameCube** | **Aceitos (opcionais):** validados por `GameCubeFirmware` para futuro DSP LLE (áudio atual usa DSP HLE AX + JAudio) |
 | `3ds.zip` | 63.508 B | **Nintendo 3DS** | **Aceito diretamente em memória:** contém `boot9.bin` (64 KiB · retail verificado; extrai automaticamente os 20 slots KeyX `0x2C..0x3F`) e `boot11.bin` (64 KiB · retail verificado) |
@@ -65,11 +65,11 @@ Cada console usa uma única pasta por vez. Não há busca automática em Downloa
 
 ### Como o DS encontra os arquivos
 
-Coloque os arquivos soltos ou o pacote `Nintendo DS Bios and Firmware.rar` diretamente na pasta ativa. O desktop dá preferência aos arquivos soltos válidos.
+Coloque os arquivos soltos ou um pacote ZIP (`Nintendo DS Bios and Firmware.zip`, `ds_bios.zip` ou `nds_bios.zip`) diretamente na pasta ativa. O desktop dá preferência aos arquivos soltos válidos.
 
 O [leitor do DS](../nds/src/main/java/org/emu/nds/DsFirmware.java) aceita extensões `.bin` e `.rom` sem distinguir maiúsculas e minúsculas. Ignora espaços, pontos, hífens, parênteses e sublinhados no nome. Na mesma pasta, prefere `bios7.bin`, `bios9.bin` e `firmware.bin`. Se uma cópia tiver tamanho incorreto, mostra o caminho, a contagem de bytes e o tamanho esperado e continua procurando. O relatório indica quais arquivos foram usados. Em telas menores, role o texto para ver todas as linhas.
 
-Para cada componente ainda ausente ou inválido, o [leitor do desktop](../ui/src/main/java/org/emu/ui/DsBiosArchive.java) usa [Junrar](https://github.com/junrar/junrar) para ler apenas `biosnds7.rom`, `biosnds9.rom` e `firmware.bin` na raiz desse RAR. Os dados ficam em memória. Se o pacote tiver senha, volumes ou subpastas, extraia manualmente os três arquivos na pasta ativa. Mantenha os arquivos pessoais fora do Git.
+Para cada componente ainda ausente ou inválido, o [leitor do desktop](../ui/src/main/java/org/emu/ui/DsBiosArchive.java) usa `java.util.zip` padrão do JDK (sem bibliotecas proprietárias/UnRAR) para ler apenas `bios7.bin`/`biosnds7.rom`, `bios9.bin`/`biosnds9.rom` e `firmware.bin` na raiz do ZIP em memória. Se você possuir um pacote `.rar` legado, extraia os três arquivos diretamente na pasta `BIOS/` (ou compacte-os em `Nintendo DS Bios and Firmware.zip`). Mantenha os arquivos pessoais fora do Git.
 
 ### Inicialização direta do DS
 

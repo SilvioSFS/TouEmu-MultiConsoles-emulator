@@ -40,9 +40,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Testar cálculo de versão
+      - name: Testar cálculo de versão e auditoria de licenças
         shell: bash
-        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/spdx-header.py --check
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py' -v
 
       - name: Classificar commits
         id: version
@@ -61,6 +64,17 @@ jobs:
         with:
           name: release-notes
           path: release-notes.md
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Guardar LICENSE e THIRD-PARTY-NOTICES para a Release
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: legal-files
+          path: |
+            LICENSE
+            THIRD-PARTY-NOTICES.md
           overwrite: true
           if-no-files-found: error
 
@@ -135,6 +149,13 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: mvn -B -ntp -Pinstaller "-Dtouemu.appVersion=$env:VERSION" clean verify
 
+      - name: Verificar licenças das dependências Maven e nativas
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/check-licenses.py --maven --native --report "$RUNNER_TEMP/maven-licenses.md"
+          cat "$RUNNER_TEMP/maven-licenses.md"
+
       - name: Conferir e nomear o instalador
         shell: bash
         env:
@@ -153,6 +174,7 @@ jobs:
             fi
           done
           for notice in \
+            META-INF/licenses/LICENSE \
             META-INF/THIRD-PARTY-NOTICES.md \
             META-INF/licenses/mGBA.txt \
             META-INF/licenses/blip_buf.txt \
@@ -163,7 +185,7 @@ jobs:
             META-INF/licenses/SDL3.txt \
             META-INF/licenses/VMA.txt \
             META-INF/licenses/shaderc.txt \
-            META-INF/licenses/junrar-UnRAR.txt; do
+            META-INF/licenses/libffi.txt; do
             if ! grep -Fxq "$notice" "$RUNNER_TEMP/touemu-classes.txt"; then
               echo "::error::Aviso de licença ausente no JAR do instalador: $notice"
               exit 1
@@ -239,6 +261,7 @@ jobs:
           dpkg-deb -f "$deb" Version | grep -Eq "^${VERSION}-"
           dpkg-deb -x "$deb" "$smoke_dir"
           test -x "$smoke_dir/opt/touemu/bin/TouEmu"
+          test -s "$smoke_dir/opt/touemu/lib/app/LICENSE"
           test -s "$smoke_dir/opt/touemu/lib/app/THIRD-PARTY-NOTICES.md"
           "$smoke_dir/opt/touemu/bin/TouEmu" --smoke-test --out "$smoke_dir/smoke.txt"
           grep -Fq "Core GBA (mGBA): OK" "$smoke_dir/smoke.txt"
@@ -262,9 +285,13 @@ jobs:
             throw "Instalação silenciosa do instalador Windows falhou com código $($instProc.ExitCode)."
           }
           $appExe = Join-Path $env:ProgramFiles 'TouEmu\TouEmu.exe'
+          $licenseFile = Join-Path $env:ProgramFiles 'TouEmu\app\LICENSE'
           $notices = Join-Path $env:ProgramFiles 'TouEmu\app\THIRD-PARTY-NOTICES.md'
           if (-not (Test-Path $appExe -PathType Leaf)) {
             throw "Executável instalado ausente: $appExe"
+          }
+          if (-not (Test-Path $licenseFile -PathType Leaf)) {
+            throw "LICENSE ausente na instalação Windows: $licenseFile"
           }
           if (-not (Test-Path $notices -PathType Leaf)) {
             throw "THIRD-PARTY-NOTICES.md ausente na instalação Windows: $notices"
@@ -327,6 +354,13 @@ jobs:
           fi
           "$sdk_manager" --sdk_root="$sdk_root" 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;28.2.13676358' 'cmake;3.31.6'
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
+
+      - name: Verificar licenças das dependências Gradle e nativas
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/check-licenses.py --gradle --native --report "$RUNNER_TEMP/gradle-licenses.md"
+          cat "$RUNNER_TEMP/gradle-licenses.md"
 
       - name: Gerar e conferir APKs assinados
         working-directory: android
@@ -501,6 +535,10 @@ jobs:
         with:
           name: release-notes
 
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: legal-files
+
       - name: Publicar a versão e seus instaladores
         shell: bash
         env:
@@ -514,12 +552,14 @@ jobs:
             cd dist
             sha256sum --strict --check SHA256SUMS.txt
           )
+          test -s LICENSE
+          test -s THIRD-PARTY-NOTICES.md
           mapfile -t installers < <(awk '{ print "dist/" $2 }' dist/SHA256SUMS.txt)
           if (( ${#installers[@]} != 6 )); then
             echo '::error::São esperados seis instaladores no manifesto.'
             exit 1
           fi
-          assets=("${installers[@]}" dist/SHA256SUMS.txt)
+          assets=("${installers[@]}" dist/SHA256SUMS.txt LICENSE THIRD-PARTY-NOTICES.md)
 
           if release=$(gh release view "$tag" --json isDraft,targetCommitish,assets); then
             target=$(jq -er '.targetCommitish' <<< "$release")

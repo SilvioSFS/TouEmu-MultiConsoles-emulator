@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui;
 
 import org.emu.core.BootRom;
@@ -8,6 +9,7 @@ import org.emu.nds.NdsConsole;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -15,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.zip.CRC32;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -41,9 +45,9 @@ class DsBootTest {
     }
 
     @Test
-    void readsOnlyTheRequestedRarEntryInMemoryAndPrefersLooseFiles() throws IOException {
+    void readsOnlyTheRequestedZipEntryInMemoryPrefersLooseFilesAndGuidesOnLegacyRar() throws IOException {
         RomImage image = load(encrypted());
-        Path path = Files.write(root.resolve(DsBiosArchive.NAME), storedRar("biosnds7.rom", fakeBios()));
+        Path path = Files.write(root.resolve(DsBiosArchive.NAME), zipWithEntry("biosnds7.rom", fakeBios()));
         try (var archive = new DsBiosArchive(root);
              var ds = new NdsConsole(image, root, archive::read)) {
             assertEquals(path, ds.bios7().path().orElseThrow());
@@ -53,18 +57,26 @@ class DsBootTest {
             assertFalse(Files.exists(root.resolve("biosnds7.rom")));
         }
         Path loose = Files.write(root.resolve("bios7.bin"), fakeBios());
-        Files.write(path, storedRar("biosnds7.rom", new byte[2]));
+        Files.write(path, zipWithEntry("biosnds7.rom", new byte[2]));
         try (var archive = new DsBiosArchive(root);
              var ds = new NdsConsole(image, root, archive::read)) {
             assertEquals(loose, ds.bios7().path().orElseThrow());
             var error = assertThrows(IOException.class, () -> archive.read("biosnds7.rom", 16384));
             assertTrue(error.getMessage().contains("2 bytes"));
         }
+        // Legacy .rar without .zip produces clear extraction guidance (no non-OSI UnRAR dependency)
+        Files.delete(path);
+        Files.writeString(root.resolve(DsBiosArchive.LEGACY_RAR_NAME), "Rar!");
+        try (var archive = new DsBiosArchive(root)) {
+            var error = assertThrows(IOException.class, () -> archive.read("biosnds7.rom", 16384));
+            assertTrue(error.getMessage().contains(".rar"));
+            assertTrue(error.getMessage().contains("Extraia"));
+        }
     }
 
     @Test
-    void ignoresNestedRarPathsAndReportsCorruptArchives() throws IOException {
-        Path path = Files.write(root.resolve(DsBiosArchive.NAME), storedRar("../biosnds7.rom", fakeBios()));
+    void ignoresNestedZipPathsAndReportsCorruptArchives() throws IOException {
+        Path path = Files.write(root.resolve(DsBiosArchive.NAME), zipWithEntry("../biosnds7.rom", fakeBios()));
         try (var archive = new DsBiosArchive(root)) {
             assertTrue(archive.read("biosnds7.rom", 16384).isEmpty());
         }
@@ -74,30 +86,14 @@ class DsBootTest {
         }
     }
 
-    // RAR4 with one stored entry. No firmware files or external tools are needed.
-    private static byte[] storedRar(String name, byte[] data) {
-        byte[] filename = name.getBytes(StandardCharsets.US_ASCII);
-        var bytes = ByteBuffer.allocate(7 + 13 + 32 + filename.length + data.length + 7).order(ByteOrder.LITTLE_ENDIAN);
-        bytes.put(new byte[]{'R','a','r','!', 0x1a, 7, 0});
-        bytes.putShort((short) 0).put((byte) 0x73).putShort((short) 0).putShort((short) 13).putShort((short) 0).putInt(0);
-        headerCrc(bytes, 7);
-        CRC32 crc = new CRC32();
-        crc.update(data);
-        bytes.putShort((short) 0).put((byte) 0x74).putShort((short) 0x8000).putShort((short) (32 + filename.length));
-        bytes.putInt(data.length).putInt(data.length).put((byte) 2).putInt((int) crc.getValue()).putInt(0);
-        bytes.put((byte) 20).put((byte) 0x30).putShort((short) filename.length).putInt(32).put(filename);
-        headerCrc(bytes, 20);
-        bytes.put(data);
-        int end = bytes.position();
-        bytes.putShort((short) 0).put((byte) 0x7b).putShort((short) 0).putShort((short) 7);
-        headerCrc(bytes, end);
-        return bytes.array();
-    }
-
-    private static void headerCrc(ByteBuffer data, int offset) {
-        CRC32 crc = new CRC32();
-        crc.update(data.array(), offset + 2, data.position() - offset - 2);
-        data.putShort(offset, (short) crc.getValue());
+    private static byte[] zipWithEntry(String name, byte[] data) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(out)) {
+            zos.putNextEntry(new ZipEntry(name));
+            zos.write(data);
+            zos.closeEntry();
+        }
+        return out.toByteArray();
     }
 
     @Test

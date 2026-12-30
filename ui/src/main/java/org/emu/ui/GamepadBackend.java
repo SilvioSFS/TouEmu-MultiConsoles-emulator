@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui;
 
 import org.lwjgl.sdl.SDL_GUID;

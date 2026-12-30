@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "mgba_link.h"
 
 #include <mgba/internal/gb/gb.h>

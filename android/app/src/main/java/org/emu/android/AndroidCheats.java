@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.android;
 
 import org.emu.core.Console;

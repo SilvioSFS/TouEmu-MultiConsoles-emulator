@@ -21,17 +21,6 @@
 
   <dependencies>
     <dependency>
-      <groupId>com.github.junrar</groupId>
-      <artifactId>junrar</artifactId>
-      <version>8.1.2</version>
-    </dependency>
-    <dependency>
-      <groupId>org.slf4j</groupId>
-      <artifactId>slf4j-nop</artifactId>
-      <version>2.0.17</version>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-core</artifactId>
       <version>2.21.6</version>
@@ -139,6 +128,11 @@
         <directory>${project.basedir}/..</directory>
         <targetPath>META-INF</targetPath>
         <includes><include>THIRD-PARTY-NOTICES.md</include></includes>
+      </resource>
+      <resource>
+        <directory>${project.basedir}/..</directory>
+        <targetPath>META-INF/licenses</targetPath>
+        <includes><include>LICENSE</include></includes>
       </resource>
     </resources>
     <plugins>
@@ -300,7 +294,10 @@
                     </resource>
                     <resource>
                       <directory>${project.basedir}/..</directory>
-                      <includes><include>THIRD-PARTY-NOTICES.md</include></includes>
+                      <includes>
+                        <include>LICENSE</include>
+                        <include>THIRD-PARTY-NOTICES.md</include>
+                      </includes>
                     </resource>
                   </resources>
                 </configuration>

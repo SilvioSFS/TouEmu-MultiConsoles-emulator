@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <jni.h>
 #include <mgba/core/blip_buf.h>
 #include <mgba/core/cheats.h>

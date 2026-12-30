@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.nds;
 
 import org.emu.core.CodePageInvalidator;

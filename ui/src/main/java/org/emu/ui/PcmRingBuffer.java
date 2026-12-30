@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui;
 
 /** Single producer and consumer of interleaved PCM. Overflow discards the oldest whole frames. */

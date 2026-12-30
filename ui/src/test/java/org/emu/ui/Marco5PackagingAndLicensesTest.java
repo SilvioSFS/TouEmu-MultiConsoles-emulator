@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui;
 
 import org.emu.core.NativeLibrary;
@@ -59,11 +60,13 @@ final class Marco5PackagingAndLicensesTest {
         for (String expected : new String[]{
                 "mGBA", "MPL-2.0", "blip_buf", "LGPL-2.1", "inih", "BSD-3-Clause",
                 "binjnes", "MIT", "touemu_vk", "LWJGL", "SDL3", "GLFW", "VMA", "shaderc",
-                "junrar", "UnRAR", "Jackson Core", "Apache", "SLF4J", "Pixelify Sans", "OFL",
+                "Jackson Core", "Apache", "Pixelify Sans", "OFL",
                 "Linux", "Windows", "Android"
         }) {
             assertTrue(content.contains(expected), "THIRD-PARTY-NOTICES.md missing required entry: " + expected);
         }
+        String uiPom = Files.readString(root.resolve("ui/pom.xml"), StandardCharsets.UTF_8);
+        assertFalse(uiPom.contains("junrar"), "Dependência não-OSI junrar deve permanecer removida (Decisão 1.A)");
 
         Path androidLicenses = root.resolve("android/app/src/main/assets/licenses");
         for (String file : new String[]{

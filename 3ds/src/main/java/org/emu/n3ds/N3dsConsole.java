@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.n3ds;
 
 import org.emu.core.BootRom;

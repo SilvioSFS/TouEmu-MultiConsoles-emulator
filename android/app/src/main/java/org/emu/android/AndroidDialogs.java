@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.android;
 
 import android.app.AlertDialog;
@@ -66,6 +67,7 @@ final class AndroidDialogs {
                 AndroidText.text("Áudio") + " (Volume, Mudo, Taxa, Canais)",
                 AndroidText.text("Tela") + " (Filtros, Proporção, Captura, DS, N64)",
                 AndroidText.text("Preferências") + " (Desempenho, Estado automático, Temas, Idioma)",
+                AndroidText.text("Licenças"),
                 AndroidText.text("Sobre")
         };
         new AlertDialog.Builder(activity)
@@ -78,7 +80,8 @@ final class AndroidDialogs {
                         case 3 -> showAudioMenu();
                         case 4 -> showDisplayMenu();
                         case 5 -> showPreferencesMenu();
-                        case 6 -> showAboutDialog();
+                        case 6 -> showLicensesDialog();
+                        case 7 -> showAboutDialog();
                     }
                 })
                 .setNegativeButton(AndroidText.text("Fechar"), null)
@@ -1211,24 +1214,48 @@ final class AndroidDialogs {
         }
         new AlertDialog.Builder(activity)
                 .setTitle(AppInfo.NAME)
-                .setMessage(AppInfo.SLOGAN + "\n\n"
+                .setMessage(AppInfo.SLOGAN + "\n"
+                        + "Copyright (c) 2026 SilvioSFS · Licença MIT (SPDX: MIT)\n\n"
                         + "GBA, GB/GBC, NES, Nintendo DS, Nintendo 64, GameCube e Nintendo 3DS.\n\n"
                         + "Sonda nativa Vulkan: " + vkSummary + "\n\n"
-                        + "TouEmu, binjnes e touemu_vk usam licença MIT. mGBA 0.10.5 usa MPL-2.0, "
-                        + "blip_buf usa LGPL-2.1 e inih usa BSD-3-Clause.\n\n"
-                        + "Fontes do mGBA: https://github.com/mgba-emu/mgba/tree/0.10.5\n"
-                        + "Fontes do binjnes: https://github.com/binji/binjnes/tree/e2f5871a28ff189daa82b70be9324a42e2aaf9fd")
-                .setNeutralButton("Avisos de terceiros", (d, w) -> showThirdPartyNoticesDialog())
+                        + "Componentes de terceiros mantêm as próprias licenças (mGBA 0.10.5 MPL-2.0, "
+                        + "blip_buf LGPL-2.1, inih BSD-3-Clause, binjnes MIT).\n"
+                        + "O TouEmu não inclui BIOS, ROMs, chaves nem firmwares proprietários.")
+                .setNeutralButton(AndroidText.text("Licenças"), (d, w) -> showLicensesDialog())
                 .setPositiveButton(AndroidText.text("Fechar"), null)
                 .show();
     }
 
-    private void showThirdPartyNoticesDialog() {
+    void showLicensesDialog() {
+        String[] labels = {
+                "TouEmu (MIT — Copyright (c) 2026 SilvioSFS)",
+                "Avisos de Terceiros (THIRD-PARTY-NOTICES.md)",
+                "mGBA 0.10.5 (MPL-2.0)",
+                "blip_buf (LGPL-2.1)",
+                "inih (BSD-3-Clause)",
+                "binjnes (MIT)"
+        };
+        String[] assetFiles = {
+                "licenses/TouEmu.txt",
+                "licenses/THIRD-PARTY-NOTICES.md",
+                "licenses/mGBA.txt",
+                "licenses/blip_buf.txt",
+                "licenses/inih.txt",
+                "licenses/binjnes.txt"
+        };
+        new AlertDialog.Builder(activity)
+                .setTitle(AndroidText.text("Licenças"))
+                .setItems(labels, (d, which) -> showLicenseAsset(labels[which], assetFiles[which]))
+                .setPositiveButton(AndroidText.text("Fechar"), null)
+                .show();
+    }
+
+    private void showLicenseAsset(String title, String assetPath) {
         String noticesText;
-        try (var in = activity.getAssets().open("licenses/THIRD-PARTY-NOTICES.md")) {
+        try (var in = activity.getAssets().open(assetPath)) {
             noticesText = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         } catch (IOException e) {
-            noticesText = "Não foi possível ler assets/licenses/THIRD-PARTY-NOTICES.md: " + e.getMessage();
+            noticesText = "Não foi possível ler assets/" + assetPath + ": " + e.getMessage();
         }
         ScrollView scroll = new ScrollView(activity);
         TextView tv = new TextView(activity);
@@ -1238,7 +1265,7 @@ final class AndroidDialogs {
         tv.setPadding(pad, pad, pad, pad);
         scroll.addView(tv);
         new AlertDialog.Builder(activity)
-                .setTitle("Avisos de terceiros")
+                .setTitle(title)
                 .setView(scroll)
                 .setPositiveButton(AndroidText.text("Fechar"), null)
                 .show();

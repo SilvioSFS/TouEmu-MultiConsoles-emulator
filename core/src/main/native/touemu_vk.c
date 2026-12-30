@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * TouEmu clean-room native Vulkan 1.1+ loader & hardware probe (MIT).
  * Dynamically loads libvulkan.so.1 (Linux/Android) or vulkan-1.dll (Windows)

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui;
 
 import org.emu.core.Audio;
@@ -811,6 +812,9 @@ final class EmulatorWindow extends JFrame {
 
         JMenu preferences = preferencesMenu();
         JMenu help = new JMenu("Ajuda");
+        JMenuItem licensesItem = new JMenuItem("Licenças…");
+        licensesItem.addActionListener(event -> LicensesDialog.show(this));
+        help.add(licensesItem);
         JMenuItem about = new JMenuItem("Sobre o TouEmu…");
         about.addActionListener(event -> showAboutDialog());
         help.add(about);
@@ -836,11 +840,13 @@ final class EmulatorWindow extends JFrame {
             }
         } catch (IOException ignored) { }
         String message = AppInfo.NAME + " " + version + "\n"
-                + AppInfo.SLOGAN + "\n\n"
+                + AppInfo.SLOGAN + "\n"
+                + "Copyright (c) 2026 SilvioSFS · Licença MIT (SPDX: MIT)\n\n"
                 + "Consoles: NES, GB/GBC, GBA, Nintendo DS, Nintendo 64, GameCube e Nintendo 3DS.\n\n"
-                + "TouEmu e binjnes usam licença MIT. mGBA 0.10.5 usa MPL 2.0.\n"
-                + "LWJGL, SDL3, GLFW, VMA e shaderc constam em THIRD-PARTY-NOTICES.md.\n"
-                + "Pixelify Sans usa SIL OFL 1.1. Jackson Core usa Apache 2.0.";
+                + "Componentes de terceiros mantêm as próprias licenças (mGBA MPL-2.0, blip_buf LGPL-2.1,\n"
+                + "inih BSD-3-Clause, binjnes MIT, LWJGL/GLFW/SDL3/VMA/shaderc, Jackson Core Apache-2.0\n"
+                + "e Pixelify Sans OFL-1.1). Veja detalhes em Ajuda → Licenças…\n\n"
+                + "O TouEmu não inclui ROMs, BIOS, chaves nem firmwares proprietários.";
         JOptionPane.showMessageDialog(this, message, UiText.text("Sobre o TouEmu"), JOptionPane.INFORMATION_MESSAGE);
     }
 

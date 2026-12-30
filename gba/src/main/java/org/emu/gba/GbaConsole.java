@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.gba;
 
 import java.io.IOException;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui;
 
 import org.emu.core.BootRom;
@@ -104,22 +105,28 @@ final class BiosAssistantDialog {
             }
             case NDS -> {
                 List<String> names = listLowerFileNames(folder);
-                boolean hasRar = names.contains("nintendo ds bios and firmware.rar");
-                boolean hasB7 = hasAny(names, "bios7.bin", "biosnds7.rom") || hasRar;
-                boolean hasB9 = hasAny(names, "bios9.bin", "biosnds9.rom") || hasRar;
-                boolean hasFw = hasAny(names, "firmware.bin") || hasRar;
+                boolean hasZip = hasAny(names, "nintendo ds bios and firmware.zip", "ds_bios.zip", "nds_bios.zip");
+                boolean hasLegacyRar = names.contains("nintendo ds bios and firmware.rar");
+                boolean hasB7 = hasAny(names, "bios7.bin", "biosnds7.rom") || hasZip;
+                boolean hasB9 = hasAny(names, "bios9.bin", "biosnds9.rom") || hasZip;
+                boolean hasFw = hasAny(names, "firmware.bin") || hasZip;
+                String missingHint = hasLegacyRar
+                        ? "Ausente — extraia do .rar ou compacte em .zip (pacotes .rar não são suportados)"
+                        : "Ausente";
                 entries.add(new FileEntry("bios7.bin (16 KiB)", true,
                         hasB7 ? FileState.FOUND : FileState.MISSING,
-                        hasB7 ? (hasRar && !hasAny(names, "bios7.bin", "biosnds7.rom") ? "Via Nintendo DS Bios and Firmware.rar" : "Encontrado") : "Ausente"));
+                        hasB7 ? (hasZip && !hasAny(names, "bios7.bin", "biosnds7.rom") ? "Via pacote ZIP do DS" : "Encontrado") : missingHint));
                 entries.add(new FileEntry("bios9.bin (4 KiB)", true,
                         hasB9 ? FileState.FOUND : FileState.MISSING,
-                        hasB9 ? (hasRar && !hasAny(names, "bios9.bin", "biosnds9.rom") ? "Via Nintendo DS Bios and Firmware.rar" : "Encontrado") : "Ausente"));
+                        hasB9 ? (hasZip && !hasAny(names, "bios9.bin", "biosnds9.rom") ? "Via pacote ZIP do DS" : "Encontrado") : missingHint));
                 entries.add(new FileEntry("firmware.bin (256 KiB)", true,
                         hasFw ? FileState.FOUND : FileState.MISSING,
-                        hasFw ? (hasRar && !hasAny(names, "firmware.bin") ? "Via Nintendo DS Bios and Firmware.rar" : "Encontrado") : "Ausente"));
+                        hasFw ? (hasZip && !hasAny(names, "firmware.bin") ? "Via pacote ZIP do DS" : "Encontrado") : missingHint));
                 boolean missing = !(hasB7 && hasB9 && hasFw);
                 String warn = missing
-                        ? "Faltam arquivos de BIOS/firmware do Nintendo DS em " + folder + "."
+                        ? (hasLegacyRar
+                        ? "Pacotes .rar não são suportados: extraia bios7.bin, bios9.bin e firmware.bin em " + folder + " (ou compacte em .zip)."
+                        : "Faltam arquivos de BIOS/firmware do Nintendo DS em " + folder + ".")
                         : "";
                 return new ConsoleBiosCheck(type, folder, List.copyOf(entries), missing, warn);
             }

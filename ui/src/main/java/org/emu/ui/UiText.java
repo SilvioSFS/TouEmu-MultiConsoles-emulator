@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui;
 
 import javax.swing.AbstractButton;
@@ -328,6 +329,10 @@ final class UiText {
             Zona morta esq. (%)|Left dead zone (%)
             Zona morta dir. (%)|Right dead zone (%)
             Intensidade da vibração (%)|Rumble intensity (%)
+            Licenças…|Licenses…
+            Licenças|Licenses
+            Copiar texto|Copy text
+            Texto copiado para a área de transferência.|Text copied to clipboard.
             """);
     private static final Map<String, String> PREFIXES = read("""
             Carregando |Loading 

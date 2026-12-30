@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Compute the installer version and release notes from the checked-out Git history."""
 
 import argparse

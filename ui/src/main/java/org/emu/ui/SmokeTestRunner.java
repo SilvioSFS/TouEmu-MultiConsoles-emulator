@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.ui;
 
 import org.emu.core.Console;
@@ -40,6 +41,7 @@ import java.util.stream.Collectors;
  */
 final class SmokeTestRunner {
     private static final String[] REQUIRED_NOTICES = {
+            "META-INF/licenses/LICENSE",
             "META-INF/THIRD-PARTY-NOTICES.md",
             "META-INF/licenses/mGBA.txt",
             "META-INF/licenses/blip_buf.txt",
@@ -50,8 +52,7 @@ final class SmokeTestRunner {
             "META-INF/licenses/SDL3.txt",
             "META-INF/licenses/VMA.txt",
             "META-INF/licenses/shaderc.txt",
-            "META-INF/licenses/libffi.txt",
-            "META-INF/licenses/junrar-UnRAR.txt"
+            "META-INF/licenses/libffi.txt"
     };
 
     private SmokeTestRunner() { }

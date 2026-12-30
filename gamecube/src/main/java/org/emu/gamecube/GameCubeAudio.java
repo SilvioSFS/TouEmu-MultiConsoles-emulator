@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 package org.emu.gamecube;
 
 import org.emu.core.Audio;
