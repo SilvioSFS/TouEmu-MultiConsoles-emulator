@@ -20,11 +20,13 @@ final class MitLicenseMarco1Test {
     @Test
     void licenseFileAndAndroidCopyMatchOfficialMitWithSilvioSfsCopyright() throws Exception {
         Path root = Path.of("..").toAbsolutePath().normalize();
-        String license = Files.readString(root.resolve("LICENSE"), StandardCharsets.UTF_8);
+        String license = Files.readString(root.resolve("LICENSE"), StandardCharsets.UTF_8)
+                .replace("\r\n", "\n");
         String androidCopy = Files.readString(
-                root.resolve("android/app/src/main/assets/licenses/TouEmu.txt"), StandardCharsets.UTF_8);
+                root.resolve("android/app/src/main/assets/licenses/TouEmu.txt"), StandardCharsets.UTF_8)
+                .replace("\r\n", "\n");
 
-        assertTrue(license.startsWith("MIT License\n"));
+        assertTrue(license.startsWith("MIT License\n"), "LICENSE deve iniciar com 'MIT License'");
         assertTrue(license.contains("Copyright (c) 2026 SilvioSFS"));
         assertTrue(license.contains("Permission is hereby granted, free of charge"));
         assertTrue(license.contains("THE SOFTWARE IS PROVIDED \"AS IS\""));
