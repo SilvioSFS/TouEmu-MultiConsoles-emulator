@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import pathlib
 import tempfile
 import unittest
@@ -15,6 +17,13 @@ MOD = importlib.util.module_from_spec(SPEC)
 import sys
 sys.modules[SPEC.name] = MOD
 SPEC.loader.exec_module(MOD)
+
+
+def run_quiet(argv: list[str]) -> int:
+    """Runs the gate capturing stdout/stderr so synthetic ::error:: lines of negative tests
+    do not become red GitHub Actions annotations."""
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return MOD.main(argv)
 
 
 class CheckLicensesTest(unittest.TestCase):
@@ -135,7 +144,7 @@ class CheckLicensesTest(unittest.TestCase):
 </project>""",
                 encoding="utf-8",
             )
-            rc = MOD.main(["--root", str(root), "--m2-repo", str(m2), "--maven"])
+            rc = run_quiet(["--root", str(root), "--m2-repo", str(m2), "--maven"])
             self.assertEqual(1, rc, "Dependência GPL-3.0 deve falhar o gate de licenças")
 
             # Also verify a brand-new UnRAR or MPL dependency fails (only pinned exceptions allowed)
@@ -154,7 +163,7 @@ class CheckLicensesTest(unittest.TestCase):
 </project>""",
                 encoding="utf-8",
             )
-            rc_mpl = MOD.main(["--root", str(root), "--m2-repo", str(m2), "--maven"])
+            rc_mpl = run_quiet(["--root", str(root), "--m2-repo", str(m2), "--maven"])
             self.assertEqual(1, rc_mpl, "Nova dependência MPL-2.0 fora da exceção mGBA deve falhar o gate")
 
             # Verify UnRAR non-OSI license is also strictly rejected after Decision 1.A
@@ -192,7 +201,7 @@ class CheckLicensesTest(unittest.TestCase):
                 encoding="utf-8",
             )
             unrar_report = pathlib.Path(tmp) / "unrar-report.md"
-            rc_unrar = MOD.main(
+            rc_unrar = run_quiet(
                 ["--root", str(root), "--m2-repo", str(m2), "--maven", "--report", str(unrar_report)]
             )
             self.assertEqual(1, rc_unrar, "Licença UnRAR não-OSI deve falhar o gate após Decisão 1.A")
@@ -208,7 +217,7 @@ class CheckLicensesTest(unittest.TestCase):
                 "dependencies {\n  implementation 'com.unknown:mystery:2.0.0'\n}\n",
                 encoding="utf-8",
             )
-            rc = MOD.main(["--root", str(root), "--gradle"])
+            rc = run_quiet(["--root", str(root), "--gradle"])
             self.assertEqual(1, rc, "Dependência Gradle não auditada deve falhar o gate")
 
 

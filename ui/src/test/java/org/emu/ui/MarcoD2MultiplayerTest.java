@@ -208,7 +208,13 @@ final class MarcoD2MultiplayerTest {
             try (var hostAttempt = new NetplayTransport.Attempt();
                  var guestAttempt = new NetplayTransport.Attempt()) {
                 var hostHello = NetplayProtocol.localHello(true, 2, NetplayConsole.game(hostGc));
-                assertEquals("1.0.0", hostHello.version(), "Versão de handshake do netplay deve ser 1.0.0");
+                // A versão vem de touemu-version.properties (o CI injeta -Dtouemu.appVersion com a próxima
+                // versão calculada, ex.: 1.1.0); o teste não pode fixar 1.0.0.
+                String packagedVersion = packagedAppVersion();
+                assertEquals(packagedVersion, hostHello.version(),
+                        "Versão de handshake do netplay deve ser a versão empacotada do TouEmu");
+                assertTrue(hostHello.version().matches("[1-9]\\d*\\.\\d+\\.\\d+([-+][\\w.+-]+)?"),
+                        "Versão de handshake deve seguir a série 1.0.0+: " + hostHello.version());
                 var pending = executor.submit(() -> hostAttempt.connect("127.0.0.1", 0, hostHello));
                 for (int i = 0; hostAttempt.listeningPort() == 0 && i < 150; i++) {
                     Thread.sleep(10);
@@ -381,5 +387,16 @@ final class MarcoD2MultiplayerTest {
         be.putInt(0x10E0, 0x8000_3100);
         be.putInt(0x1100, 0x4800_0000); // b . (tight idle loop)
         return RomLoader.load(Files.write(temporary.resolve(fileName), iso));
+    }
+
+    private static String packagedAppVersion() throws IOException {
+        var properties = new java.util.Properties();
+        try (var stream = MarcoD2MultiplayerTest.class.getResourceAsStream("/touemu-version.properties")) {
+            assertNotNull(stream, "touemu-version.properties deve estar no classpath de teste");
+            properties.load(stream);
+        }
+        String version = properties.getProperty("version");
+        assertNotNull(version, "Propriedade version ausente em touemu-version.properties");
+        return version.trim();
     }
 }

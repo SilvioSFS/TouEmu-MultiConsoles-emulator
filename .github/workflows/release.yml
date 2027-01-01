@@ -153,7 +153,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          PYTHONDONTWRITEBYTECODE=1 python3 tools/check-licenses.py --maven --native --report "$RUNNER_TEMP/maven-licenses.md"
+          if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
+            py=python3
+          else
+            py=python
+          fi
+          PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 "$py" tools/check-licenses.py --maven --native --report "$RUNNER_TEMP/maven-licenses.md"
           cat "$RUNNER_TEMP/maven-licenses.md"
 
       - name: Conferir e nomear o instalador
@@ -435,7 +440,6 @@ jobs:
             for expected_badge in \
               "package: name='org.emu'" \
               "versionName='$VERSION'" \
-              "sdkVersion:'33'" \
               "launchable-activity:"; do
               if ! grep -Fq "$expected_badge" "$badging"; then
                 echo "::error::Campo esperado ausente em aapt2 dump badging ($abi): $expected_badge"
@@ -443,6 +447,12 @@ jobs:
                 exit 1
               fi
             done
+            # aapt2 imprime "minSdkVersion:'33'"; o aapt legado imprimia "sdkVersion:'33'".
+            if ! grep -Eq "^(min)?[sS]dkVersion:'33'" "$badging"; then
+              echo "::error::minSdkVersion 33 ausente em aapt2 dump badging ($abi)."
+              head -n 40 "$badging"
+              exit 1
+            fi
             apk_entries="$RUNNER_TEMP/apk-$abi-entries.txt"
             unzip -Z1 "$output/$filename" > "$apk_entries"
             if [[ "$abi" == "universal" ]]; then
