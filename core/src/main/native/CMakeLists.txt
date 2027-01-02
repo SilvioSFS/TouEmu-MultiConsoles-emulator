@@ -35,10 +35,12 @@ include(FetchContent)
 set(LIBMGBA_ONLY ON)
 set(MGBA_ARCHIVE "https://codeload.github.com/mgba-emu/mgba/tar.gz/refs/tags/0.10.5"
     CACHE STRING "Pinned mGBA source archive")
+set(MGBA_ARCHIVE_SHA256 "91d6fbd32abcbdf030d58d3f562de25ebbc9d56040d513ff8e5c19bee9dacf14"
+    CACHE STRING "Pinned SHA-256 of MGBA_ARCHIVE (override only when relinking a modified mGBA/blip_buf under MPL-2.0/LGPL-2.1 §6(a))")
 FetchContent_Declare(
     mgba
     URL "${MGBA_ARCHIVE}"
-    URL_HASH SHA256=91d6fbd32abcbdf030d58d3f562de25ebbc9d56040d513ff8e5c19bee9dacf14
+    URL_HASH SHA256=${MGBA_ARCHIVE_SHA256}
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(mgba)

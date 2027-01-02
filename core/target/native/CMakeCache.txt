@@ -358,6 +358,10 @@ MARKDOWN:FILEPATH=MARKDOWN-NOTFOUND
 //Pinned mGBA source archive
 MGBA_ARCHIVE:STRING=https://codeload.github.com/mgba-emu/mgba/tar.gz/refs/tags/0.10.5
 
+//Pinned SHA-256 of MGBA_ARCHIVE (override only when relinking
+// a modified mGBA/blip_buf under MPL-2.0/LGPL-2.1 §6(a))
+MGBA_ARCHIVE_SHA256:STRING=91d6fbd32abcbdf030d58d3f562de25ebbc9d56040d513ff8e5c19bee9dacf14
+
 //Path to a program.
 OBJCOPY:FILEPATH=/usr/bin/objcopy
 

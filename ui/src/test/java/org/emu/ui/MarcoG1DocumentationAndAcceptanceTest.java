@@ -37,7 +37,16 @@ final class MarcoG1DocumentationAndAcceptanceTest {
             "docs/CHANGELOG.md",
             "docs/FONTES-E-INSPIRACOES.md",
             "docs/CONTROLES-BLUETOOTH.md",
-            "docs/ROADMAP.md"
+            "docs/ROADMAP.md",
+            "docs/AUDITORIA-DE-LICENCAS.md",
+            "docs/AUDITORIA-DE-PROCEDENCIA.md",
+            "docs/ATIVOS.md",
+            "docs/MARCA.md",
+            "docs/FAZENDO-SUA-PROPRIA-VERSAO.md",
+            "docs/CODIGO-DE-TERCEIROS.md",
+            "docs/REFERENCIAS-LICENCIADAS.md",
+            "CONTRIBUTING.md",
+            "AGENTS.md"
     };
 
     private static final Pattern FENCED_CODE = Pattern.compile("```.*?```", Pattern.DOTALL);

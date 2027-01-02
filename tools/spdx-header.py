@@ -51,11 +51,13 @@ HEADER_BY_SUFFIX = {
     ".h": "/* SPDX-License-Identifier: MIT */",
     ".cmake": "# SPDX-License-Identifier: MIT",
     ".py": "# SPDX-License-Identifier: MIT",
+    ".sh": "# SPDX-License-Identifier: MIT",
+    ".ps1": "# SPDX-License-Identifier: MIT",
 }
 
 
 def header_for(path: pathlib.Path) -> str | None:
-    if path.name == "CMakeLists.txt":
+    if path.name in ("CMakeLists.txt", "rebrand"):
         return "# SPDX-License-Identifier: MIT"
     return HEADER_BY_SUFFIX.get(path.suffix)
 

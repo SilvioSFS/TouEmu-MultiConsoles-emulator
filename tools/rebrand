@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Safe rebranding tool for TouEmu forks (simulation mode by default).
+
+Renames application display name, slogan, vendor, Java/Maven package (org.emu),
+JNI native prefixes, Android applicationId/namespace, desktop installer package
+metadata (including a fresh Windows Upgrade UUID), and optional PNG/ICO icons,
+while preserving LICENSE (MIT) and THIRD-PARTY-NOTICES.md untouched.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import pathlib
+import re
+import shutil
+import sys
+import uuid
+
+JAVA_KEYWORDS = {
+    "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char",
+    "class", "const", "continue", "default", "do", "double", "else", "enum",
+    "extends", "final", "finally", "float", "for", "goto", "if", "implements",
+    "import", "instanceof", "int", "interface", "long", "native", "new",
+    "package", "private", "protected", "public", "return", "short", "static",
+    "strictfp", "super", "switch", "synchronized", "this", "throw", "throws",
+    "transient", "try", "void", "volatile", "while", "true", "false", "null",
+}
+
+MODULES = ("core", "gba", "gbc", "nes", "nds", "n64", "3ds", "gamecube", "ui")
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+ICO_MAGIC = b"\x00\x00\x01\x00"
+
+
+@dataclasses.dataclass
+class RebrandPlan:
+    edits: list[tuple[pathlib.Path, str, str]] = dataclasses.field(default_factory=list)
+    moves: list[tuple[pathlib.Path, pathlib.Path]] = dataclasses.field(default_factory=list)
+    copies: list[tuple[pathlib.Path, pathlib.Path]] = dataclasses.field(default_factory=list)
+    notes: list[str] = dataclasses.field(default_factory=list)
+
+
+def validate_package(pkg: str, label: str) -> None:
+    parts = pkg.split(".")
+    if len(parts) < 2:
+        raise ValueError(f"{label} inválido ('{pkg}'): use ao menos dois segmentos (ex.: com.exemplo.meuemu).")
+    for part in parts:
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", part) or part in JAVA_KEYWORDS:
+            raise ValueError(f"{label} inválido ('{pkg}'): segmento inválido '{part}'.")
+
+
+def validate_slug(slug: str) -> None:
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,31}", slug):
+        raise ValueError(f"--slug inválido ('{slug}'): use 2..32 caracteres [a-z0-9-] iniciando por letra.")
+
+
+def derive_slug(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if not slug or not slug[0].isalpha():
+        slug = "emu-" + slug
+    return slug[:32]
+
+
+def jni_escape(pkg: str) -> str:
+    return pkg.replace("_", "_1").replace(".", "_")
+
+
+def xml_escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def java_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def validate_image(path: pathlib.Path, magic: bytes, kind: str) -> None:
+    if not path.is_file():
+        raise ValueError(f"Arquivo de {kind} não encontrado: {path}")
+    head = path.read_bytes()[: len(magic)]
+    if head != magic:
+        raise ValueError(f"Arquivo inválido para {kind} (cabeçalho esperado não encontrado): {path}")
+
+
+def record_edit(plan: RebrandPlan, path: pathlib.Path, old_text: str, new_text: str) -> None:
+    if new_text != old_text:
+        plan.edits.append((path, old_text, new_text))
+
+
+def build_plan(
+    root: pathlib.Path,
+    *,
+    app_name: str,
+    new_pkg: str,
+    slogan: str,
+    slug: str,
+    vendor: str,
+    android_id: str,
+    icon_png: pathlib.Path | None,
+    icon_ico: pathlib.Path | None,
+    logo_png: pathlib.Path | None,
+) -> RebrandPlan:
+    old_pkg = "org.emu"
+    old_slash = "org/emu"
+    new_slash = new_pkg.replace(".", "/")
+    old_jni = "Java_org_emu_"
+    new_jni = f"Java_{jni_escape(new_pkg)}_"
+    pkg_changed = new_pkg != old_pkg
+    win_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{new_pkg}.{slug}.windows-installer"))
+
+    plan = RebrandPlan()
+
+    # 1. Java source files (all modules + Android)
+    java_roots = [root / m / "src" for m in MODULES] + [root / "android/app/src"]
+    for base in java_roots:
+        if not base.is_dir():
+            continue
+        for java_file in sorted(base.rglob("*.java")):
+            old_text = java_file.read_text(encoding="utf-8")
+            new_text = old_text
+            if pkg_changed:
+                new_text = new_text.replace(old_pkg, new_pkg)
+                new_text = new_text.replace(old_slash, new_slash)
+            if java_file.name == "AppInfo.java":
+                new_text = re.sub(
+                    r'(public static final String NAME\s*=\s*)"[^"]*";',
+                    lambda m: f'{m.group(1)}"{java_escape(app_name)}";',
+                    new_text,
+                )
+                new_text = re.sub(
+                    r'(public static final String SLOGAN\s*=\s*)"[^"]*";',
+                    lambda m: f'{m.group(1)}"{java_escape(slogan)}";',
+                    new_text,
+                )
+            record_edit(plan, java_file, old_text, new_text)
+
+    # 2. Native C bridges and CMakeLists.txt
+    for rel in (
+        "core/src/main/native/mgba_bridge.c",
+        "core/src/main/native/nes_bridge.c",
+        "core/src/main/native/touemu_vk.c",
+        "core/src/main/native/CMakeLists.txt",
+    ):
+        p = root / rel
+        if not p.is_file():
+            continue
+        old_text = p.read_text(encoding="utf-8")
+        new_text = old_text
+        if pkg_changed:
+            new_text = new_text.replace(old_jni, new_jni).replace(old_slash, new_slash)
+        record_edit(plan, p, old_text, new_text)
+
+    # 3. Maven POMs (root + 9 submodules)
+    pom_paths = [root / "pom.xml"] + [root / m / "pom.xml" for m in MODULES]
+    for pom in pom_paths:
+        if not pom.is_file():
+            continue
+        old_text = pom.read_text(encoding="utf-8")
+        new_text = old_text
+        if pkg_changed:
+            new_text = new_text.replace(old_pkg, new_pkg).replace(old_slash, new_slash)
+        if pom == root / "pom.xml":
+            new_text = re.sub(r"<artifactId>TouEmu</artifactId>", f"<artifactId>{xml_escape(slug)}</artifactId>", new_text, count=1)
+            new_text = re.sub(r"<name>TouEmu</name>", f"<name>{xml_escape(app_name)}</name>", new_text, count=1)
+            new_text = re.sub(
+                r"<description>[^<]*</description>",
+                f"<description>{xml_escape(slogan)}</description>",
+                new_text,
+                count=1,
+            )
+        else:
+            new_text = re.sub(r"<artifactId>TouEmu</artifactId>", f"<artifactId>{xml_escape(slug)}</artifactId>", new_text)
+        if pom == root / "ui/pom.xml":
+            new_text = new_text.replace(
+                "<argument>--name</argument><argument>TouEmu</argument>",
+                f"<argument>--name</argument><argument>{xml_escape(app_name)}</argument>",
+            )
+            new_text = new_text.replace(
+                "<argument>--vendor</argument><argument>TouEmu contributors</argument>",
+                f"<argument>--vendor</argument><argument>{xml_escape(vendor)}</argument>",
+            )
+            new_text = re.sub(
+                r"<argument>--description</argument><argument>[^<]*</argument>",
+                f"<argument>--description</argument><argument>{xml_escape(slogan)}</argument>",
+                new_text,
+            )
+        record_edit(plan, pom, old_text, new_text)
+
+    # 4. Desktop jpackage packaging args
+    linux_args = root / "ui/src/main/packaging/linux.args"
+    if linux_args.is_file():
+        old_text = linux_args.read_text(encoding="utf-8")
+        new_text = re.sub(r"(?m)^--linux-package-name\s+\S+", f"--linux-package-name {slug}", old_text)
+        record_edit(plan, linux_args, old_text, new_text)
+
+    win_args = root / "ui/src/main/packaging/windows.args"
+    if win_args.is_file():
+        old_text = win_args.read_text(encoding="utf-8")
+        new_text = re.sub(r"(?m)^--win-menu-group\s+.*$", f"--win-menu-group {app_name}", old_text)
+        new_text = re.sub(r"(?m)^--win-upgrade-uuid\s+\S+", f"--win-upgrade-uuid {win_uuid}", new_text)
+        record_edit(plan, win_args, old_text, new_text)
+
+    # 5. Android build.gradle, proguard-rules.pro, strings.xml
+    gradle = root / "android/app/build.gradle"
+    if gradle.is_file():
+        old_text = gradle.read_text(encoding="utf-8")
+        new_text = old_text
+        new_text = re.sub(r"namespace\s+'[^']+'", f"namespace '{new_pkg}.android'", new_text)
+        new_text = re.sub(r"applicationId\s+'[^']+'", f"applicationId '{android_id}'", new_text)
+        record_edit(plan, gradle, old_text, new_text)
+
+    proguard = root / "android/app/proguard-rules.pro"
+    if proguard.is_file() and pkg_changed:
+        old_text = proguard.read_text(encoding="utf-8")
+        new_text = old_text.replace(old_pkg, new_pkg)
+        record_edit(plan, proguard, old_text, new_text)
+
+    strings_xml = root / "android/app/src/main/res/values/strings.xml"
+    if strings_xml.is_file():
+        old_text = strings_xml.read_text(encoding="utf-8")
+        new_text = old_text
+        new_text = re.sub(r'(<string name="app_name">)[^<]*(</string>)', rf"\g<1>{xml_escape(app_name)}\g<2>", new_text)
+        new_text = re.sub(r'(<string name="app_description">)[^<]*(</string>)', rf"\g<1>{xml_escape(slogan)}\g<2>", new_text)
+        new_text = re.sub(r'(<string name="slogan">)[^<]*(</string>)', rf"\g<1>{xml_escape(slogan)}\g<2>", new_text)
+        record_edit(plan, strings_xml, old_text, new_text)
+
+    # 6. GitHub Actions workflow checks (package/JNI/app/slogan alignment)
+    wf = root / ".github/workflows/release.yml"
+    if wf.is_file():
+        old_text = wf.read_text(encoding="utf-8")
+        new_text = old_text
+        if pkg_changed:
+            new_text = new_text.replace(old_jni, new_jni).replace(old_slash, new_slash)
+        new_text = new_text.replace("package: name='org.emu'", f"package: name='{android_id}'")
+        new_text = new_text.replace("TouEmu, o emulador da nostalgia", slogan)
+        new_text = new_text.replace("/opt/touemu/", f"/opt/{slug}/")
+        new_text = new_text.replace(f"/opt/{slug}/bin/TouEmu", f"/opt/{slug}/bin/{app_name}")
+        new_text = new_text.replace("TouEmu\\TouEmu.exe", f"{app_name}\\{app_name}.exe")
+        new_text = new_text.replace("TouEmu\\app\\", f"{app_name}\\app\\")
+        record_edit(plan, wf, old_text, new_text)
+
+    # 7. Package directory moves (Java sources and module resources)
+    if pkg_changed:
+        rel_roots = []
+        for m in MODULES:
+            rel_roots.extend([
+                f"{m}/src/main/java",
+                f"{m}/src/test/java",
+                f"{m}/src/main/resources",
+                f"{m}/src/test/resources",
+            ])
+        rel_roots.extend(["android/app/src/main/java", "android/app/src/test/java"])
+        for rel in rel_roots:
+            src_dir = root / rel / old_slash
+            dst_dir = root / rel / new_slash
+            if src_dir.is_dir() and src_dir != dst_dir:
+                plan.moves.append((src_dir, dst_dir))
+
+    # 8. Optional icons and logo replacement (resolved at target path post-move)
+    art_dir = root / "ui/src/main/resources" / new_slash / "ui/art"
+    if icon_png is not None:
+        plan.copies.append((icon_png.resolve(), art_dir / "touemu-icon.png"))
+        plan.copies.append((icon_png.resolve(), root / "android/app/src/main/res/drawable-nodpi/touemu.png"))
+    if icon_ico is not None:
+        plan.copies.append((icon_ico.resolve(), art_dir / "touemu-icon.ico"))
+    if logo_png is not None:
+        plan.copies.append((logo_png.resolve(), art_dir / "touemu-logo.png"))
+
+    plan.notes.append(f"Novo Windows Upgrade UUID determinístico: {win_uuid}")
+    plan.notes.append("Preservados intocados: LICENSE (MIT, Copyright (c) 2026 SilvioSFS), THIRD-PARTY-NOTICES.md e licenças de terceiros.")
+    plan.notes.append("Lembrete: troque também os temas n64.json e nds.json se quiser substituir as artes base64 embutidas do wordmark 'TouEmu'.")
+    return plan
+
+
+def _prune_empty_parents(path: pathlib.Path, stop_at: pathlib.Path) -> None:
+    cur = path
+    while cur != stop_at and cur.is_dir():
+        try:
+            cur.rmdir()
+        except OSError:
+            break
+        cur = cur.parent
+
+
+def apply_plan(root: pathlib.Path, plan: RebrandPlan) -> None:
+    for path, _old, new_text in plan.edits:
+        path.write_text(new_text, encoding="utf-8")
+
+    for src_dir, dst_dir in plan.moves:
+        if dst_dir.exists():
+            raise FileExistsError(f"Diretório de destino já existe: {dst_dir}")
+        dst_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src_dir), str(dst_dir))
+        # Clean up empty old parent (e.g., .../java/org)
+        stop_at = src_dir.parents[1]
+        _prune_empty_parents(src_dir.parent, stop_at)
+
+    for src_file, dst_file in plan.copies:
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_file, dst_file)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="tools/rebrand",
+        description="Renomeia o TouEmu com segurança para criar sua própria versão (modo simulação --dry-run por padrão).",
+    )
+    parser.add_argument("--name", required=True, help="Novo nome do aplicativo (ex.: MeuEmu).")
+    parser.add_argument("--package", required=True, help="Novo pacote Java/Maven raiz (ex.: com.exemplo.meuemu).")
+    parser.add_argument("--slogan", help="Novo slogan do aplicativo (padrão: '<name>, emulador multiconsole').")
+    parser.add_argument("--slug", help="Identificador curto para pacote Linux/.deb (padrão derivado de --name).")
+    parser.add_argument("--vendor", help="Fabricante nos instaladores desktop (padrão: '<name> contributors').")
+    parser.add_argument("--android-id", help="applicationId Android (padrão: igual a --package).")
+    parser.add_argument("--icon-png", type=pathlib.Path, help="Novo ícone PNG (substitui desktop e Android).")
+    parser.add_argument("--icon-ico", type=pathlib.Path, help="Novo ícone ICO (Windows .exe).")
+    parser.add_argument("--logo-png", type=pathlib.Path, help="Novo logotipo PNG (tela inicial desktop).")
+    parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1],
+                        help="Raiz do repositório alvo (padrão: raiz deste projeto).")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Apenas simula e lista as alterações (padrão).")
+    mode.add_argument("--apply", action="store_true", help="Aplica as alterações no disco.")
+    args = parser.parse_args(argv)
+
+    app_name = args.name.strip()
+    if not app_name or len(app_name) > 48 or any(c in app_name for c in ('\n', '\r', '"', "'", '<', '>')):
+        print("ERRO: --name inválido (use 1..48 caracteres sem aspas ou < >).", file=sys.stderr)
+        return 2
+
+    slug = (args.slug or derive_slug(app_name)).strip().lower()
+    slogan = (args.slogan or f"{app_name}, emulador multiconsole").strip()
+    vendor = (args.vendor or f"{app_name} contributors").strip()
+    android_id = (args.android_id or args.package).strip()
+
+    try:
+        validate_package(args.package, "--package")
+        validate_package(android_id, "--android-id")
+        validate_slug(slug)
+        if args.icon_png:
+            validate_image(args.icon_png, PNG_MAGIC, "ícone PNG")
+        if args.icon_ico:
+            validate_image(args.icon_ico, ICO_MAGIC, "ícone ICO")
+        if args.logo_png:
+            validate_image(args.logo_png, PNG_MAGIC, "logotipo PNG")
+    except ValueError as err:
+        print(f"ERRO: {err}", file=sys.stderr)
+        return 2
+
+    root = args.root.resolve()
+    if not (root / "pom.xml").is_file() or not (root / "core").is_dir():
+        print(f"ERRO: raiz do projeto inválida (pom.xml ou core/ ausentes): {root}", file=sys.stderr)
+        return 2
+
+    plan = build_plan(
+        root,
+        app_name=app_name,
+        new_pkg=args.package,
+        slogan=slogan,
+        slug=slug,
+        vendor=vendor,
+        android_id=android_id,
+        icon_png=args.icon_png,
+        icon_ico=args.icon_ico,
+        logo_png=args.logo_png,
+    )
+
+    mode_label = "APLICAR (--apply)" if args.apply else "SIMULAÇÃO (--dry-run)"
+    print(f"=== TouEmu Rebrand [{mode_label}] ===")
+    print(f"Raiz:       {root}")
+    print(f"Nome:       TouEmu -> {app_name}")
+    print(f"Slogan:     {slogan}")
+    print(f"Slug (.deb): touemu -> {slug}")
+    print(f"Pacote:     org.emu -> {args.package}")
+    print(f"Android ID: org.emu -> {android_id}")
+    print(f"Arquivos a editar:   {len(plan.edits)}")
+    print(f"Diretórios a mover:  {len(plan.moves)}")
+    print(f"Ícones/logos copiar: {len(plan.copies)}")
+    print("")
+    for path, _old, _new in plan.edits[:25]:
+        print(f"  [EDIT] {path.relative_to(root)}")
+    if len(plan.edits) > 25:
+        print(f"  ... e mais {len(plan.edits) - 25} arquivo(s)")
+    for src, dst in plan.moves:
+        print(f"  [MOVE] {src.relative_to(root)} -> {dst.relative_to(root)}")
+    for src, dst in plan.copies:
+        print(f"  [COPY] {src} -> {dst.relative_to(root)}")
+    print("")
+    for note in plan.notes:
+        print(f"  * {note}")
+
+    if args.apply:
+        apply_plan(root, plan)
+        print("\nREBRAND_APPLIED_OK")
+    else:
+        print("\nREBRAND_DRY_RUN_OK (nenhum arquivo foi modificado; passe --apply para executar)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

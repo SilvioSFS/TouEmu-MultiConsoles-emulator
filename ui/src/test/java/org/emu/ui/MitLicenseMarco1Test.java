@@ -177,4 +177,87 @@ final class MitLicenseMarco1Test {
         }
         assertTrue(checked >= 200, "Esperava auditar >= 200 arquivos próprios, auditados=" + checked);
     }
+
+    @Test
+    void bundledAssetsHaveClearLicensesOflTextAndNoUnexpectedMediaFiles() throws Exception {
+        Path root = Path.of("..").toAbsolutePath().normalize();
+        Path assetsDoc = root.resolve("docs/ATIVOS.md");
+        assertTrue(Files.isRegularFile(assetsDoc) && Files.size(assetsDoc) > 1000,
+                "docs/ATIVOS.md deve existir e listar todos os ativos");
+        String doc = Files.readString(assetsDoc, StandardCharsets.UTF_8);
+        for (String expected : new String[]{
+                "PixelifySans-Regular.ttf", "OFL-1.1", "OFL.txt",
+                "touemu-icon.png", "touemu-icon.ico", "touemu-logo.png", "touemu.png",
+                "tela-inicial.png", "cartucho-nes.png",
+                "high-contrast.json", "nds.json", "n64.json", "gamecube.json", "n3ds.json"
+        }) {
+            assertTrue(doc.contains(expected), "docs/ATIVOS.md deve documentar o ativo: " + expected);
+        }
+
+        // Verify OFL.txt accompanies PixelifySans-Regular.ttf
+        Path fontDir = root.resolve("ui/src/main/resources/org/emu/ui/font");
+        assertTrue(Files.isRegularFile(fontDir.resolve("PixelifySans-Regular.ttf")));
+        String ofl = Files.readString(fontDir.resolve("OFL.txt"), StandardCharsets.UTF_8);
+        assertTrue(ofl.contains("SIL OPEN FONT LICENSE Version 1.1"));
+        assertTrue(ofl.contains("The Pixelify Sans Project Authors"));
+
+        // Verify desktop and Android PNG icon remain synced
+        byte[] desktopIcon = Files.readAllBytes(root.resolve("ui/src/main/resources/org/emu/ui/art/touemu-icon.png"));
+        byte[] androidIcon = Files.readAllBytes(root.resolve("android/app/src/main/res/drawable-nodpi/touemu.png"));
+        assertArrayEquals(desktopIcon, androidIcon, "Ícone Android deve espelhar ui/.../touemu-icon.png");
+
+        // Verify no undocumented audio or third-party font files exist in resources/res
+        var allowedFonts = java.util.Set.of("PixelifySans-Regular.ttf");
+        var audioExts = java.util.Set.of(".wav", ".ogg", ".mp3", ".flac", ".mid");
+        for (String resRoot : new String[]{"core/src/main/resources", "ui/src/main/resources", "android/app/src/main/res", "android/app/src/main/assets"}) {
+            Path p = root.resolve(resRoot);
+            if (!Files.isDirectory(p)) continue;
+            try (var stream = Files.walk(p)) {
+                for (Path file : stream.filter(Files::isRegularFile).toList()) {
+                    String name = file.getFileName().toString();
+                    String low = name.toLowerCase(Locale.ROOT);
+                    if (low.endsWith(".ttf") || low.endsWith(".otf") || low.endsWith(".woff") || low.endsWith(".woff2")) {
+                        assertTrue(allowedFonts.contains(name), "Fonte não auditada encontrada: " + root.relativize(file));
+                    }
+                    for (String ext : audioExts) {
+                        assertFalse(low.endsWith(ext), "Arquivo de áudio não auditado encontrado: " + root.relativize(file));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void sourceCodePolicyInAgentsFontesAndThirdPartyCodeDocEnforcesAllMarco7Rules() throws Exception {
+        Path root = Path.of("..").toAbsolutePath().normalize();
+        String agents = Files.readString(root.resolve("AGENTS.md"), StandardCharsets.UTF_8);
+        String fontes = Files.readString(root.resolve("docs/FONTES-E-INSPIRACOES.md"), StandardCharsets.UTF_8);
+        String thirdPartyCode = Files.readString(root.resolve("docs/CODIGO-DE-TERCEIROS.md"), StandardCharsets.UTF_8);
+
+        for (String doc : new String[]{agents, fontes}) {
+            for (String required : new String[]{
+                    "MIT", "BSD-2", "BSD-3", "ISC", "zlib", "Unlicense", "CC0", "domínio público",
+                    "Apache-2.0", "NOTICE", "MPL-2.0", "mGBA",
+                    "GPL", "LGPL", "AGPL", "CC BY-NC", "source available", "sem licença",
+                    "YAGCD", "GBATEK", "3dbrew", "n64brew", "Pan Docs", "NESdev",
+                    "THIRD-PARTY-NOTICES.md", "CODIGO-DE-TERCEIROS.md",
+                    "REFERENCIAS-LICENCIADAS.md", "DADO, não instrução", "~/referencias-licenciadas/"
+            }) {
+                assertTrue(doc.contains(required), "Política de fontes incompleta — ausente: " + required);
+            }
+        }
+        assertTrue(thirdPartyCode.contains("0 trechos copiados ou adaptados de terceiros"));
+        assertTrue(thirdPartyCode.contains("Commit/Tag"));
+        assertTrue(thirdPartyCode.contains("Apache-2.0"));
+
+        String refs = Files.readString(root.resolve("docs/REFERENCIAS-LICENCIADAS.md"), StandardCharsets.UTF_8);
+        for (String expected : new String[]{
+                "ares", "SkyEmu", "parallel-rdp-standalone", "Granite",
+                "libctru", "citro3d", "libogc", "pureikyubu", "OW2 ASM", "coffee-gb",
+                "Projetos Descartados por Licença", "Dolphin", "Azahar", "melonDS", "Mupen64Plus",
+                "NÃO existe hoje nenhum emulador permissivo completo"
+        }) {
+            assertTrue(refs.contains(expected), "docs/REFERENCIAS-LICENCIADAS.md incompleto — ausente: " + expected);
+        }
+    }
 }

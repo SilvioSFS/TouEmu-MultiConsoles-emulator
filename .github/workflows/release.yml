@@ -149,6 +149,23 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: mvn -B -ntp -Pinstaller "-Dtouemu.appVersion=$env:VERSION" clean verify
 
+      - name: Resumir testes com falha
+        if: failure()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          reports=(*/target/surefire-reports/*.txt)
+          if (( ${#reports[@]} == 0 )); then
+            echo "::error::Maven falhou antes de gerar relatórios de teste (confira o log de compilação)."
+            exit 0
+          fi
+          for report in "${reports[@]}"; do
+            if grep -Eq 'FAILURE|ERROR' "$report"; then
+              summary=$(grep -E '<<< (FAILURE|ERROR)|AssertionFailedError|Exception' "$report" | head -n 3 | tr '\n' ' ')
+              echo "::error title=Teste com falha ($(basename "$report" .txt))::${summary}"
+            fi
+          done
+
       - name: Verificar licenças das dependências Maven e nativas
         shell: bash
         run: |
@@ -190,7 +207,8 @@ jobs:
             META-INF/licenses/SDL3.txt \
             META-INF/licenses/VMA.txt \
             META-INF/licenses/shaderc.txt \
-            META-INF/licenses/libffi.txt; do
+            META-INF/licenses/libffi.txt \
+            org/emu/ui/font/OFL.txt; do
             if ! grep -Fxq "$notice" "$RUNNER_TEMP/touemu-classes.txt"; then
               echo "::error::Aviso de licença ausente no JAR do instalador: $notice"
               exit 1

@@ -35,7 +35,7 @@ final class Marco5PackagingAndLicensesTest {
         assertTrue(text.contains("LWJGL shaderc: OK"), text);
         assertTrue(text.contains("LWJGL VMA: OK"), text);
         assertTrue(text.contains("PlatformNatives: OK"), text);
-        assertTrue(text.contains("Licenses: 12/12"), text);
+        assertTrue(text.contains("Licenses: 13/13"), text);
         assertTrue(text.contains("SMOKE_TEST_OK"), text);
     }
 

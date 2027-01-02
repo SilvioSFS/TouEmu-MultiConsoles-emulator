@@ -52,7 +52,8 @@ final class SmokeTestRunner {
             "META-INF/licenses/SDL3.txt",
             "META-INF/licenses/VMA.txt",
             "META-INF/licenses/shaderc.txt",
-            "META-INF/licenses/libffi.txt"
+            "META-INF/licenses/libffi.txt",
+            "org/emu/ui/font/OFL.txt"
     };
 
     private SmokeTestRunner() { }
